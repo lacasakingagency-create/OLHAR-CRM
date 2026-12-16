@@ -1,0 +1,1095 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  AudioLines,
+  Bot,
+  MessageSquarePlus,
+  Mic,
+  MicOff,
+  Send,
+  Shield,
+  Square,
+  Users,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import {
+  AiContextResponse,
+  fetchAiAgents,
+  fetchAiAuditLogs,
+  fetchAiContext,
+  fetchAiConversations,
+  getAgentDisplayLabel,
+  sendAiChatMessage,
+  speakAiTextServer,
+  transcribeAiAudio,
+} from '../services/aiClient';
+import {
+  AgentId,
+  AgentWithRuntime,
+  AiAuditLog,
+  AiConversation,
+  AiLanguage,
+  AiMessage,
+  ExecutionMode,
+  InputChannel,
+  ProviderOrigin,
+} from '../types/ai';
+import {
+  AI_LANGUAGE_OPTIONS,
+  blobToBase64,
+  getSpeechRecognitionConstructor,
+  isMediaRecorderSupported,
+  isSpeechSynthesisSupported,
+  mapSpeechErrorToPortuguese,
+  SpeechRecognitionLike,
+  speakTextBrowser,
+} from '../utils/voiceEngine';
+import { AgentCardsPanel } from './AgentCardsPanel';
+import { VoiceModePanel } from './VoiceModePanel';
+
+type WorkspaceTab = 'chat' | 'agents' | 'audit';
+
+export function AiWorkspace() {
+  const [tab, setTab] = useState<WorkspaceTab>('chat');
+  const [agents, setAgents] = useState<AgentWithRuntime[]>([]);
+  const [providerOrigin, setProviderOrigin] =
+    useState<ProviderOrigin>('test-deterministic');
+  const [contextData, setContextData] = useState<AiContextResponse | null>(null);
+  const [selectedOrgId, setSelectedOrgId] = useState<string>('org-test-alfa');
+  const [selectedUserId, setSelectedUserId] = useState<string>(
+    'user-test-owner-alfa',
+  );
+
+  const [activeAgentId, setActiveAgentId] =
+    useState<AgentId>('olhar-orchestrator');
+  const [mode, setMode] = useState<ExecutionMode>('manual');
+  const [selectedLeadId, setSelectedLeadId] = useState<string>('');
+
+  const [conversations, setConversations] = useState<AiConversation[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<
+    string | undefined
+  >(undefined);
+  const [messages, setMessages] = useState<AiMessage[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AiAuditLog[]>([]);
+
+  const [inputText, setInputText] = useState('');
+  const [loadingInit, setLoadingInit] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Estado de Voz e Idioma (ditado no composer, leitura em voz alta e Modo Voz ao vivo)
+  const [selectedLanguage, setSelectedLanguage] = useState<AiLanguage>('pt-PT');
+  const [voiceModeOpen, setVoiceModeOpen] = useState(false);
+  const [dictating, setDictating] = useState(false);
+  const [autoSpeakReplies, setAutoSpeakReplies] = useState(false);
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const dictationRecRef = useRef<SpeechRecognitionLike | null>(null);
+  const dictationMediaRef = useRef<MediaRecorder | null>(null);
+  const dictationChunksRef = useRef<Blob[]>([]);
+  const stopTtsRef = useRef<(() => void) | null>(null);
+  const serverAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const loadWorkspaceData = useCallback(
+    async (orgId: string, userId: string, convId?: string) => {
+      setErrorMsg(null);
+      try {
+        const [agentsRes, ctxRes, convRes, auditRes] = await Promise.all([
+          fetchAiAgents(),
+          fetchAiContext(orgId, userId),
+          fetchAiConversations({
+            organizationId: orgId,
+            userId,
+            conversationId: convId,
+          }),
+          fetchAiAuditLogs({ organizationId: orgId, userId }),
+        ]);
+
+        setAgents(agentsRes.agents);
+        setProviderOrigin(agentsRes.providerOrigin);
+        setContextData(ctxRes);
+        setConversations(convRes.conversations);
+        setMessages(convRes.messages);
+        setAuditLogs(auditRes.logs);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : 'Falha ao carregar ambiente isolado OLHAR AI.',
+        );
+      } finally {
+        setLoadingInit(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    void loadWorkspaceData(selectedOrgId, selectedUserId, activeConversationId);
+  }, [selectedOrgId, selectedUserId, activeConversationId, loadWorkspaceData]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length]);
+
+  const handleSelectContext = (combined: string) => {
+    const [orgId, userId] = combined.split('::');
+    if (!orgId || !userId) return;
+    setSelectedOrgId(orgId);
+    setSelectedUserId(userId);
+    setActiveConversationId(undefined);
+    setSelectedLeadId('');
+    setMessages([]);
+  };
+
+  const handleNewConversation = (agentOverride?: AgentId) => {
+    if (agentOverride) setActiveAgentId(agentOverride);
+    setActiveConversationId(undefined);
+    setMessages([]);
+    setErrorMsg(null);
+    setTab('chat');
+  };
+
+  const handleAbort = () => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+      setSending(false);
+      setErrorMsg('Execução interrompida pelo utilizador.');
+    }
+  };
+
+  const stopDictation = useCallback(() => {
+    if (dictationRecRef.current) {
+      try {
+        dictationRecRef.current.onresult = null;
+        dictationRecRef.current.onend = null;
+        dictationRecRef.current.onerror = null;
+        dictationRecRef.current.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      dictationRecRef.current = null;
+    }
+    if (
+      dictationMediaRef.current &&
+      dictationMediaRef.current.state !== 'inactive'
+    ) {
+      try {
+        dictationMediaRef.current.stop();
+      } catch {
+        // Ignore stop errors
+      }
+    }
+    setDictating(false);
+  }, []);
+
+  const stopAnyAudioPlayback = useCallback(() => {
+    if (stopTtsRef.current) {
+      stopTtsRef.current();
+      stopTtsRef.current = null;
+    }
+    if (serverAudioRef.current) {
+      serverAudioRef.current.pause();
+      serverAudioRef.current.src = '';
+      serverAudioRef.current = null;
+    }
+    setSpeakingMessageId(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopDictation();
+      stopAnyAudioPlayback();
+    };
+  }, [stopAnyAudioPlayback, stopDictation]);
+
+  const handleToggleSpeakMessage = async (msg: AiMessage) => {
+    if (speakingMessageId === msg.id) {
+      stopAnyAudioPlayback();
+      return;
+    }
+    stopAnyAudioPlayback();
+    setSpeakingMessageId(msg.id);
+
+    if (providerOrigin === 'openai') {
+      try {
+        const tts = await speakAiTextServer({
+          organizationId: selectedOrgId,
+          userId: selectedUserId,
+          text: msg.content,
+          voice: 'nova',
+        });
+        const audio = new Audio(`data:${tts.mimeType};base64,${tts.audioBase64}`);
+        serverAudioRef.current = audio;
+        audio.onended = () => setSpeakingMessageId(null);
+        audio.onerror = () => {
+          stopTtsRef.current = speakTextBrowser(msg.content, {
+            lang: selectedLanguage,
+            onEnd: () => setSpeakingMessageId(null),
+            onError: (err) => {
+              setErrorMsg(err);
+              setSpeakingMessageId(null);
+            },
+          });
+        };
+        await audio.play();
+        return;
+      } catch {
+        // Fallback para Web Speech Synthesis do browser
+      }
+    }
+
+    stopTtsRef.current = speakTextBrowser(msg.content, {
+      lang: selectedLanguage,
+      onEnd: () => setSpeakingMessageId(null),
+      onError: (err) => {
+        setErrorMsg(err);
+        setSpeakingMessageId(null);
+      },
+    });
+  };
+
+  const handleToggleDictation = async () => {
+    if (dictating) {
+      stopDictation();
+      return;
+    }
+    setErrorMsg(null);
+    stopAnyAudioPlayback();
+
+    const Ctor = getSpeechRecognitionConstructor();
+    if (Ctor) {
+      const baseText = inputText.trim();
+      const rec = new Ctor();
+      rec.lang = selectedLanguage;
+      rec.continuous = true;
+      rec.interimResults = true;
+      let finalPart = '';
+
+      rec.onstart = () => setDictating(true);
+      rec.onresult = (ev) => {
+        let interim = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
+          const piece = ev.results[i][0]?.transcript || '';
+          if (ev.results[i].isFinal) {
+            finalPart = `${finalPart} ${piece}`.trim();
+          } else {
+            interim = `${interim} ${piece}`.trim();
+          }
+        }
+        const spoken = `${finalPart} ${interim}`.trim();
+        setInputText(baseText ? `${baseText} ${spoken}`.trim() : spoken);
+      };
+      rec.onerror = (ev) => {
+        const mapped = mapSpeechErrorToPortuguese(ev.error);
+        if (mapped) setErrorMsg(mapped);
+        setDictating(false);
+      };
+      rec.onend = () => {
+        setDictating(false);
+      };
+      dictationRecRef.current = rec;
+      try {
+        rec.start();
+      } catch {
+        setErrorMsg('Não foi possível iniciar o ditado por voz.');
+        setDictating(false);
+      }
+      return;
+    }
+
+    // Fallback para gravação + transcrição OpenAI no servidor
+    if (!isMediaRecorderSupported()) {
+      setErrorMsg(
+        'O seu browser não suporta reconhecimento de voz nem gravação de microfone.',
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : '';
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      dictationChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) dictationChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setDictating(false);
+        const blob = new Blob(dictationChunksRef.current, {
+          type: recorder.mimeType || 'audio/webm',
+        });
+        if (blob.size < 300) return;
+        try {
+          const audioBase64 = await blobToBase64(blob);
+          const whisperLang =
+            AI_LANGUAGE_OPTIONS.find((o) => o.id === selectedLanguage)
+              ?.whisperLang || 'pt';
+          const transcribed = await transcribeAiAudio({
+            organizationId: selectedOrgId,
+            userId: selectedUserId,
+            audioBase64,
+            mimeType: blob.type || 'audio/webm',
+            language: whisperLang,
+          });
+          if (transcribed.text) {
+            setInputText((prev) =>
+              prev.trim()
+                ? `${prev.trim()} ${transcribed.text}`
+                : transcribed.text,
+            );
+          }
+        } catch (err) {
+          setErrorMsg(
+            err instanceof Error
+              ? err.message
+              : 'Transcrição no servidor indisponível neste browser.',
+          );
+        }
+      };
+
+      dictationMediaRef.current = recorder;
+      recorder.start();
+      setDictating(true);
+    } catch {
+      setErrorMsg(
+        'Permissão do microfone recusada ou microfone indisponível.',
+      );
+      setDictating(false);
+    }
+  };
+
+  const dispatchMessage = async (
+    trimmed: string,
+    inputChannel: InputChannel,
+    signal: AbortSignal,
+  ) => {
+    const idempotencyKey = `ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const response = await sendAiChatMessage(
+      {
+        organizationId: selectedOrgId,
+        userId: selectedUserId,
+        conversationId: activeConversationId,
+        agentId: activeAgentId,
+        mode,
+        message: trimmed,
+        leadId: selectedLeadId || null,
+        idempotencyKey,
+        inputChannel,
+        language: selectedLanguage,
+      },
+      signal,
+    );
+
+    setActiveConversationId(response.conversation.id);
+    await loadWorkspaceData(
+      selectedOrgId,
+      selectedUserId,
+      response.conversation.id,
+    );
+    return response;
+  };
+
+  const handleSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = inputText.trim();
+    if (!trimmed || sending) return;
+
+    if (dictating) stopDictation();
+    setErrorMsg(null);
+    setSending(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const response = await dispatchMessage(trimmed, 'text', controller.signal);
+      setInputText('');
+      if (autoSpeakReplies) {
+        void handleToggleSpeakMessage(response.assistantMessage);
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') {
+        setErrorMsg('Pedido cancelado antes da conclusão.');
+      } else {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : 'Erro ao processar mensagem no OLHAR AI.',
+        );
+      }
+    } finally {
+      abortRef.current = null;
+      setSending(false);
+    }
+  };
+
+  const activeAgent = agents.find((a) => a.id === activeAgentId);
+  const activeOrg = contextData?.activeContext;
+
+  return (
+    <main
+      aria-label="Workspace OLHAR AI"
+      className="mx-auto max-w-[1440px] px-4 pt-4 pb-24 sm:px-6 md:pb-10"
+    >
+      {/* Cabeçalho OLHAR AI */}
+      <section className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 sm:p-5 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Bot className="h-5 w-5 text-[#6a381f] dark:text-[#ffffb3]" aria-hidden="true" />
+              <h1 className="font-display text-xl font-extrabold text-[#6a381f] dark:text-[#ffffb3]">
+                OLHAR AI
+              </h1>
+              <span className="text-xs font-medium text-[#6a381f]/75 dark:text-[#ffffb3]/75">
+                ·{' '}
+                {contextData?.authMode === 'supabase-auth'
+                  ? 'Supabase Auth + RLS'
+                  : 'Ambiente de Testes Isolado'}{' '}
+                ·{' '}
+                {providerOrigin === 'openai'
+                  ? 'Motor: OpenAI Server'
+                  : 'Motor: Provider de Testes Determinístico (OPENAI_API_KEY não configurada)'}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
+              Orquestrador central + 8 agentes especialistas · Agente ativo:{' '}
+              <strong className="text-[#6a381f] dark:text-[#ffffb3]">
+                {activeAgent?.name || activeAgentId}
+              </strong>{' '}
+              ({activeAgent?.specialty || 'Coordenação'})
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {contextData && (
+              <div className="flex items-center gap-1.5">
+                <Users
+                  className="h-4 w-4 text-[#6a381f]/75 dark:text-[#ffffb3]/75"
+                  aria-hidden="true"
+                />
+                <select
+                  aria-label="Selecionar organização e utilizador de teste"
+                  value={`${selectedOrgId}::${selectedUserId}`}
+                  onChange={(e) => handleSelectContext(e.target.value)}
+                  className="min-h-[38px] max-w-[290px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-2.5 text-xs font-medium text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
+                >
+                  {contextData.availableTestContexts.map((ctx) => (
+                    <option
+                      key={`${ctx.organizationId}::${ctx.userId}`}
+                      value={`${ctx.organizationId}::${ctx.userId}`}
+                    >
+                      {ctx.organizationName} — {ctx.userName} ({ctx.role})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div
+              role="tablist"
+              aria-label="Secções do OLHAR AI"
+              className="flex items-center gap-1 rounded-lg bg-[#f4f49e] p-1 dark:bg-[#1a0e08]"
+            >
+              {(
+                [
+                  { id: 'chat', label: 'Conversação' },
+                  { id: 'agents', label: `9 Agentes (${agents.length})` },
+                  { id: 'audit', label: `Auditoria (${auditLogs.length})` },
+                ] as { id: WorkspaceTab; label: string }[]
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === item.id}
+                  onClick={() => setTab(item.id)}
+                  className={`min-h-[34px] shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3 text-xs font-semibold tabular-nums transition-colors ${
+                    tab === item.id
+                      ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                      : 'text-[#6a381f]/75 hover:text-[#6a381f] dark:text-[#ffffb3]/75 dark:hover:text-[#ffffb3]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="mt-4 flex items-center gap-2 rounded-xl border border-[#C2410C]/40 bg-[#FDEADF] px-4 py-3 text-xs font-semibold text-[#9A3412] dark:border-[#F08A55]/40 dark:bg-[#3A2316] dark:text-[#FED7AA]"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {loadingInit ? (
+        <div className="mt-4 rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-8 text-center text-sm text-[#6a381f]/75 dark:border-[#ffffb3]/20 dark:bg-[#24140b] dark:text-[#ffffb3]/75">
+          A inicializar os nove agentes OLHAR AI...
+        </div>
+      ) : tab === 'agents' ? (
+        <section aria-label="Painel dos nove agentes" className="mt-4">
+          <AgentCardsPanel
+            agents={agents}
+            activeAgentId={activeAgentId}
+            onStartConversation={(agentId) => handleNewConversation(agentId)}
+          />
+        </section>
+      ) : tab === 'audit' ? (
+        <section
+          aria-label="Auditoria e contratos preparados"
+          className="mt-4 space-y-4"
+        >
+          <div className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
+            <div className="flex items-center gap-2">
+              <Shield className="h-4 w-4 text-[#6a381f] dark:text-[#ffffb3]" aria-hidden="true" />
+              <h2 className="font-display text-base font-bold text-[#6a381f] dark:text-[#ffffb3]">
+                Registo de auditoria ({activeOrg?.organizationName})
+              </h2>
+            </div>
+            {auditLogs.length === 0 ? (
+              <p className="mt-2 text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
+                Sem registos de execução nesta organização. Envie uma mensagem para gerar auditoria.
+              </p>
+            ) : (
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#6a381f]/20 text-[#6a381f]/75 dark:border-[#ffffb3]/20 dark:text-[#ffffb3]/75">
+                      <th className="py-2 pr-3">Hora</th>
+                      <th className="py-2 pr-3">Papel</th>
+                      <th className="py-2 pr-3">Agente</th>
+                      <th className="py-2 pr-3">Decisão</th>
+                      <th className="py-2">Detalhes</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#6a381f]/15 dark:divide-[#ffffb3]/15">
+                    {auditLogs.map((log) => (
+                      <tr key={log.id}>
+                        <td className="py-2 pr-3 font-mono-num whitespace-nowrap">
+                          {new Date(log.createdAt).toLocaleTimeString('pt-PT')}
+                        </td>
+                        <td className="py-2 pr-3 whitespace-nowrap">
+                          {log.actorRole}
+                        </td>
+                        <td className="py-2 pr-3 whitespace-nowrap font-medium">
+                          {getAgentDisplayLabel(agents, log.agentId)}
+                        </td>
+                        <td
+                          className={`py-2 pr-3 font-semibold whitespace-nowrap ${
+                            log.decision === 'allowed'
+                              ? 'text-[#15803D] dark:text-[#4CC38A]'
+                              : 'text-[#C2410C] dark:text-[#FB923C]'
+                          }`}
+                        >
+                          {log.decision}
+                        </td>
+                        <td className="py-2 text-[#6a381f]/80 dark:text-[#ffffb3]/80">
+                          {log.reason || log.action}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {contextData && (
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
+                <h3 className="font-display text-sm font-bold text-[#6a381f] dark:text-[#ffffb3]">
+                  Contratos Supabase preparados (sem migrations executadas)
+                </h3>
+                <p className="mt-1 text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
+                  Entidades isoladas por organization_id prontas para Fase 1 SQL:
+                </p>
+                <p className="mt-2 font-mono-num text-xs leading-relaxed text-[#6a381f] dark:text-[#ffffb3]">
+                  {contextData.supabaseReadyTables.join(' · ')}
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
+                <h3 className="font-display text-sm font-bold text-[#6a381f] dark:text-[#ffffb3]">
+                  Contratos Inngest preparados (sem execução externa)
+                </h3>
+                <ul className="mt-2 space-y-1.5 text-xs text-[#6a381f]/85 dark:text-[#ffffb3]/85">
+                  {contextData.inngestSpecs.map((spec) => (
+                    <li key={spec.id}>
+                      <span className="font-mono-num font-semibold text-[#6a381f] dark:text-[#ffffb3]">
+                        {spec.eventName}
+                      </span>{' '}
+                      · {spec.description}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          )}
+        </section>
+      ) : (
+        /* Área principal de Conversação */
+        <div className="mt-4 grid gap-4 lg:grid-cols-[280px_1fr]">
+          {/* Histórico de conversas */}
+          <aside className="flex flex-col rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-3.5 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
+            <button
+              type="button"
+              onClick={() => handleNewConversation()}
+              className="inline-flex min-h-[40px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[#6a381f] px-3 text-xs font-semibold text-[#ffffb3] transition-colors hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f] dark:hover:bg-[#f4f49e]"
+            >
+              <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
+              <span>Nova conversa</span>
+            </button>
+
+            <h2 className="mt-4 text-xs font-semibold text-[#6a381f]/75 dark:text-[#ffffb3]/75">
+              Histórico ({conversations.length})
+            </h2>
+
+            {conversations.length === 0 ? (
+              <p className="mt-2 text-xs text-[#6a381f]/70 dark:text-[#ffffb3]/70">
+                Nenhuma conversa guardada nesta sessão de teste.
+              </p>
+            ) : (
+              <ul className="mt-2 space-y-1.5">
+                {conversations.map((conv) => {
+                  const isCurrent = conv.id === activeConversationId;
+                  return (
+                    <li key={conv.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveConversationId(conv.id);
+                          setActiveAgentId(conv.activeAgentId);
+                        }}
+                        className={`w-full cursor-pointer rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                          isCurrent
+                            ? 'border-[#6a381f] bg-[#f4f49e] font-semibold text-[#6a381f] dark:border-[#ffffb3] dark:bg-[#2f1b0f] dark:text-[#ffffb3]'
+                            : 'border-[#6a381f]/15 bg-transparent text-[#6a381f]/85 hover:bg-[#f4f49e]/60 dark:border-[#ffffb3]/15 dark:text-[#ffffb3]/85 dark:hover:bg-[#2f1b0f]/60'
+                        }`}
+                      >
+                        <p className="truncate">{conv.title}</p>
+                        <p className="mt-0.5 truncate text-[11px] font-normal text-[#6a381f]/70 dark:text-[#ffffb3]/70">
+                          {getAgentDisplayLabel(agents, conv.activeAgentId)} ·{' '}
+                          {conv.mode}
+                        </p>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </aside>
+
+          {/* Painel de Chat ou Modo Voz */}
+          {voiceModeOpen ? (
+            <VoiceModePanel
+              agentName={activeAgent?.name || 'OLHAR Orquestrador'}
+              agentSpecialty={activeAgent?.specialty || 'Coordenação'}
+              organizationId={selectedOrgId}
+              userId={selectedUserId}
+              providerOrigin={providerOrigin}
+              agents={agents}
+              language={selectedLanguage}
+              onChangeLanguage={setSelectedLanguage}
+              onSendVoiceMessage={async (spokenText, signal) => {
+                const res = await dispatchMessage(spokenText, 'voice', signal);
+                const labels = res.assistantMessage.participatingAgents.map(
+                  (id) => getAgentDisplayLabel(agents, id),
+                );
+                return {
+                  replyText: res.assistantMessage.content,
+                  participatingLabels: labels,
+                  status: res.assistantMessage.status,
+                };
+              }}
+              onClose={() => setVoiceModeOpen(false)}
+            />
+          ) : (
+            <section className="flex min-h-[540px] flex-col rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
+              {/* Barra de seleção dos 9 agentes, modo e lead de contexto */}
+              <div className="flex flex-wrap items-center gap-2.5 border-b border-[#6a381f]/15 px-4 py-3 dark:border-[#ffffb3]/15">
+                <div className="min-w-[200px] flex-1">
+                  <label
+                    htmlFor="ai-agent-select"
+                    className="mb-1 block text-[11px] font-medium text-[#6a381f]/75 dark:text-[#ffffb3]/75"
+                  >
+                    Agente selecionado (9 disponíveis)
+                  </label>
+                  <select
+                    id="ai-agent-select"
+                    value={activeAgentId}
+                    onChange={(e) => setActiveAgentId(e.target.value as AgentId)}
+                    className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-2.5 text-xs font-semibold text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
+                  >
+                    {agents.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name} — {a.specialty}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <span className="mb-1 block text-[11px] font-medium text-[#6a381f]/75 dark:text-[#ffffb3]/75">
+                    Modo de operação
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Modo de funcionamento"
+                    className="flex items-center gap-1 rounded-lg bg-[#f4f49e] p-1 dark:bg-[#1a0e08]"
+                  >
+                    {(
+                      [
+                        { id: 'manual', label: 'Manual' },
+                        { id: 'assisted', label: 'Assistido' },
+                        { id: 'autonomous', label: 'Autónomo (Off)' },
+                      ] as { id: ExecutionMode; label: string }[]
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        aria-pressed={mode === m.id}
+                        onClick={() => setMode(m.id)}
+                        className={`min-h-[30px] cursor-pointer whitespace-nowrap rounded px-2.5 text-[11px] font-semibold transition-colors ${
+                          mode === m.id
+                            ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                            : 'text-[#6a381f]/75 hover:text-[#6a381f] dark:text-[#ffffb3]/75 dark:hover:text-[#ffffb3]'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {contextData && contextData.leads.length > 0 && (
+                  <div className="min-w-[180px]">
+                    <label
+                      htmlFor="ai-lead-context"
+                      className="mb-1 block text-[11px] font-medium text-[#6a381f]/75 dark:text-[#ffffb3]/75"
+                    >
+                      Lead de teste (opcional)
+                    </label>
+                    <select
+                      id="ai-lead-context"
+                      value={selectedLeadId}
+                      onChange={(e) => setSelectedLeadId(e.target.value)}
+                      className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-2.5 text-xs text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
+                    >
+                      <option value="">Toda a organização de teste</option>
+                      {contextData.leads.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.name} ({l.stage})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="ai-language-select"
+                    className="mb-1 block text-[11px] font-medium text-[#6a381f]/75 dark:text-[#ffffb3]/75"
+                  >
+                    Idioma (Texto e Voz)
+                  </label>
+                  <select
+                    id="ai-language-select"
+                    aria-label="Idioma do OLHAR AI"
+                    value={selectedLanguage}
+                    onChange={(e) =>
+                      setSelectedLanguage(e.target.value as AiLanguage)
+                    }
+                    className="min-h-[38px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-2.5 text-xs font-semibold text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
+                  >
+                    {AI_LANGUAGE_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {isSpeechSynthesisSupported() && (
+                  <div className="self-end">
+                    <button
+                      type="button"
+                      aria-pressed={autoSpeakReplies}
+                      onClick={() => {
+                        const next = !autoSpeakReplies;
+                        setAutoSpeakReplies(next);
+                        if (!next) stopAnyAudioPlayback();
+                      }}
+                      title="Ler respostas em voz alta automaticamente"
+                      className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors ${
+                        autoSpeakReplies
+                          ? 'border-[#6a381f] bg-[#6a381f] text-[#ffffb3] dark:border-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                          : 'border-[#6a381f]/25 bg-[#f4f49e] text-[#6a381f] hover:bg-[#e9e989] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]'
+                      }`}
+                    >
+                      {autoSpeakReplies ? (
+                        <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                      <span>Voz automática</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Mensagens */}
+              <div className="flex-1 space-y-4 overflow-y-auto p-4">
+                {messages.length === 0 ? (
+                  <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center">
+                    <Bot className="h-9 w-9 text-[#6a381f]/70 dark:text-[#ffffb3]/70" aria-hidden="true" />
+                    <h2 className="font-display mt-3 text-base font-bold text-[#6a381f] dark:text-[#ffffb3]">
+                      {activeAgent?.name || 'OLHAR Orquestrador'}
+                    </h2>
+                    <p className="mt-1 max-w-lg text-xs leading-relaxed text-[#6a381f]/75 dark:text-[#ffffb3]/75">
+                      {activeAgent?.description}
+                    </p>
+                    <div className="mt-4 flex flex-wrap justify-center gap-2">
+                      {(selectedLanguage === 'en-US' || selectedLanguage === 'en-GB'
+                        ? [
+                            'Analyse the sales pipeline and recommend next steps.',
+                            'What are our financial indicators, overdue management tasks, and marketing campaigns?',
+                            'Prepare a prospecting cadence and support reply for the priority client.',
+                          ]
+                        : [
+                            'Analise o pipeline de vendas e recomende próximos passos.',
+                            'Quais são os indicadores financeiros, atrasos de gestão e campanhas de marketing?',
+                            'Prepare um guião de prospecção e resposta de atendimento para o cliente prioritário.',
+                          ]
+                      ).map((prompt) => (
+                        <button
+                          key={prompt}
+                          type="button"
+                          onClick={() => setInputText(prompt)}
+                          className="cursor-pointer rounded-lg border border-[#6a381f]/20 bg-[#f4f49e] px-3 py-1.5 text-left text-xs text-[#6a381f] hover:bg-[#e9e989] dark:border-[#ffffb3]/20 dark:bg-[#1a0e08] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+                        >
+                          {prompt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  messages.map((msg) => {
+                    const isUser = msg.role === 'user';
+                    const isSpeakingThis = speakingMessageId === msg.id;
+                    return (
+                      <div
+                        key={msg.id}
+                        className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+                      >
+                        <div
+                          className={`max-w-[88%] rounded-xl border px-4 py-3 text-sm leading-relaxed ${
+                            isUser
+                              ? 'border-[#6a381f] bg-[#6a381f] text-[#ffffb3] dark:border-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                              : msg.status === 'refused' || msg.status === 'error'
+                                ? 'border-[#C2410C]/40 bg-[#FDEADF] text-[#9A3412] dark:border-[#F08A55]/40 dark:bg-[#3A2316] dark:text-[#FED7AA]'
+                                : 'border-[#6a381f]/20 bg-[#f4f49e] text-[#6a381f] dark:border-[#ffffb3]/20 dark:bg-[#1a0e08] dark:text-[#ffffb3]'
+                          }`}
+                        >
+                          {isUser && msg.inputChannel === 'voice' && (
+                            <div className="mb-1 inline-flex items-center gap-1 text-[10px] font-semibold opacity-80">
+                              <Mic className="h-3 w-3" aria-hidden="true" />
+                              <span>Enviado por voz</span>
+                            </div>
+                          )}
+
+                          {!isUser && (
+                            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold opacity-85">
+                              <div className="flex flex-wrap items-center gap-x-2">
+                                <span>
+                                  {msg.participatingAgents.length > 0
+                                    ? msg.participatingAgents
+                                        .map((id) => getAgentDisplayLabel(agents, id))
+                                        .join(' · ')
+                                    : getAgentDisplayLabel(agents, msg.agentId)}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span>
+                                  {msg.status === 'awaiting_approval'
+                                    ? 'Modo assistido (aguarda aprovação)'
+                                    : msg.status === 'refused'
+                                      ? 'Recusado por política'
+                                      : msg.status === 'error'
+                                        ? 'Erro de execução'
+                                        : 'Concluído'}
+                                </span>
+                                {msg.processingTimeMs ? (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-mono-num">
+                                      {msg.processingTimeMs} ms
+                                    </span>
+                                  </>
+                                ) : null}
+                                {msg.providerOrigin && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-mono-num">
+                                      {msg.providerOrigin === 'openai'
+                                        ? 'OpenAI'
+                                        : 'Provider Testes'}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+
+                              {(isSpeechSynthesisSupported() ||
+                                providerOrigin === 'openai') && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleToggleSpeakMessage(msg)}
+                                  aria-label={
+                                    isSpeakingThis
+                                      ? 'Parar leitura em voz'
+                                      : 'Ouvir resposta em voz'
+                                  }
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold hover:bg-[#6a381f]/10 dark:hover:bg-[#ffffb3]/10"
+                                >
+                                  {isSpeakingThis ? (
+                                    <>
+                                      <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                                      <span>Parar</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                      <span>Ouvir</span>
+                                    </>
+                                  )}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          <div className="whitespace-pre-wrap">{msg.content}</div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+                <div ref={messagesEndRef} />
+              </div>
+
+              {/* Composer com texto + ditar por voz + Modo Voz ao vivo */}
+              <form
+                onSubmit={handleSend}
+                className="border-t border-[#6a381f]/15 p-3.5 dark:border-[#ffffb3]/15"
+              >
+                {dictating && (
+                  <div className="mb-2 flex items-center justify-between rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-3 py-1.5 text-xs font-semibold text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Mic className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
+                      A ouvir ditado ({AI_LANGUAGE_OPTIONS.find((o) => o.id === selectedLanguage)?.label || selectedLanguage})... fale agora
+                    </span>
+                    <button
+                      type="button"
+                      onClick={stopDictation}
+                      className="cursor-pointer underline"
+                    >
+                      Concluir ditado
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-end gap-2">
+                  <textarea
+                    rows={2}
+                    value={inputText}
+                    onChange={(e) => setInputText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleSend(e);
+                      }
+                    }}
+                    placeholder={`Escreva ou fale com ${activeAgent?.name || 'OLHAR AI'}...`}
+                    aria-label="Mensagem para o OLHAR AI"
+                    className="min-w-[220px] flex-1 rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] placeholder:text-[#6a381f]/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3] dark:placeholder:text-[#ffffb3]/45"
+                  />
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleDictation()}
+                      aria-pressed={dictating}
+                      title={
+                        dictating
+                          ? 'Parar ditado por voz'
+                          : 'Ditar mensagem por voz (Microfone)'
+                      }
+                      aria-label={
+                        dictating ? 'Parar ditado' : 'Ditar por voz'
+                      }
+                      className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-colors ${
+                        dictating
+                          ? 'border-[#C2410C] bg-[#C2410C] text-[#ffffb3]'
+                          : 'border-[#6a381f]/25 bg-[#f4f49e] text-[#6a381f] hover:bg-[#e9e989] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]'
+                      }`}
+                    >
+                      {dictating ? (
+                        <MicOff className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Mic className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopDictation();
+                        stopAnyAudioPlayback();
+                        setVoiceModeOpen(true);
+                      }}
+                      title="Abrir modo conversa por voz em tempo real"
+                      className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#6a381f]/30 bg-[#f4f49e] px-3 text-xs font-semibold text-[#6a381f] transition-colors hover:bg-[#e9e989] dark:border-[#ffffb3]/30 dark:bg-[#1a0e08] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+                    >
+                      <AudioLines className="h-4 w-4" aria-hidden="true" />
+                      <span>Modo Voz</span>
+                    </button>
+
+                    {sending ? (
+                      <button
+                        type="button"
+                        onClick={handleAbort}
+                        className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[#C2410C] px-4 text-xs font-semibold text-[#ffffb3] hover:bg-[#9A3412]"
+                      >
+                        <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Interromper</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="submit"
+                        disabled={!inputText.trim()}
+                        className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[#6a381f] px-4 text-xs font-semibold text-[#ffffb3] transition-colors hover:bg-[#532a16] disabled:opacity-50 dark:bg-[#ffffb3] dark:text-[#6a381f] dark:hover:bg-[#f4f49e]"
+                      >
+                        <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Enviar</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </form>
+            </section>
+          )}
+        </div>
+      )}
+    </main>
+  );
+}

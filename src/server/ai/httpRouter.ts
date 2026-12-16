@@ -1,0 +1,573 @@
+import { z } from 'zod';
+import { AgentId, AgentWithRuntime } from '../../features/ai/types/ai';
+import {
+  getSupabaseServerConfig,
+  isSupabaseAuthRequired,
+  JwtVerifier,
+  redactSensitiveText,
+  RuntimeEnvironmentMode,
+  sharedHttpRateLimiter,
+  SlidingWindowRateLimiter,
+  verifyServerRequestAuth,
+} from '../auth/authMiddleware';
+import { executeOlharChat, OrchestrationError } from '../orchestration/orchestrator';
+import {
+  AiModelProvider,
+  isOpenAiConfiguredServer,
+  synthesizeSpeechServer,
+  transcribeAudioServer,
+} from '../providers/aiProvider';
+import { OLHAR_AGENTS } from './agents/definitions';
+import { INNGEST_FUNCTION_SPECS } from './inngestContracts';
+import { sharedIsolatedTestRepo } from './isolatedTestStore';
+import { AiPersistenceRepository } from './supabaseContracts';
+import { SupabasePersistenceError } from './supabaseRepository';
+
+const agentIdSchema = z.enum([
+  'olhar-orchestrator',
+  'olhar-sales',
+  'olhar-marketing',
+  'olhar-support',
+  'olhar-finance',
+  'olhar-intelligence',
+  'olhar-management',
+  'olhar-prospecting',
+  'olhar-automation',
+]);
+
+const chatSchema = z.object({
+  organizationId: z.string().min(1),
+  userId: z.string().min(1).optional(),
+  conversationId: z.string().min(1).optional(),
+  agentId: agentIdSchema,
+  mode: z.enum(['manual', 'assisted', 'autonomous']),
+  message: z.string().trim().min(1, 'A mensagem não pode estar vazia.').max(4000),
+  leadId: z.string().nullable().optional(),
+  idempotencyKey: z.string().min(4),
+  inputChannel: z.enum(['text', 'voice']).optional(),
+  language: z.enum(['pt-PT', 'pt-BR', 'en-US', 'en-GB']).optional(),
+});
+
+const transcribeSchema = z.object({
+  organizationId: z.string().min(1),
+  userId: z.string().min(1).optional(),
+  audioBase64: z.string().min(16, 'Áudio vazio ou inválido.').max(5_000_000),
+  mimeType: z.string().min(3).max(120).default('audio/webm'),
+  language: z.string().min(2).max(12).optional(),
+});
+
+const speakSchema = z.object({
+  organizationId: z.string().min(1),
+  userId: z.string().min(1).optional(),
+  text: z.string().trim().min(1, 'Texto vazio para leitura em voz.').max(3500),
+  voice: z
+    .enum(['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'])
+    .optional(),
+});
+
+export interface ApiResponseShape {
+  status: number;
+  headers?: Record<string, string>;
+  body: unknown;
+}
+
+export interface RouterRuntimeOptions {
+  headers?: Record<string, string | string[] | undefined>;
+  signal?: AbortSignal;
+  overrideAuthMode?: RuntimeEnvironmentMode;
+  jwtVerifier?: JwtVerifier;
+  repositoryFactory?: (jwt: string) => AiPersistenceRepository;
+  fallbackTestRepo?: AiPersistenceRepository;
+  rateLimiter?: SlidingWindowRateLimiter;
+  provider?: AiModelProvider;
+  requireRealOpenAi?: boolean;
+}
+
+export function handleGetHealth(): ApiResponseShape {
+  const supabaseConfigured = getSupabaseServerConfig() !== null;
+  const authRequired = isSupabaseAuthRequired();
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      service: 'olhar-ai-core',
+      environmentMode: authRequired ? 'supabase-auth' : 'isolated-test',
+      authRequired,
+      supabaseServerConfigured: supabaseConfigured,
+      providerConfigured: isOpenAiConfiguredServer(),
+      activeProvider: isOpenAiConfiguredServer()
+        ? 'openai'
+        : 'test-deterministic',
+      inngestSpecsRegistered: INNGEST_FUNCTION_SPECS.length,
+      timestamp: Date.now(),
+    },
+  };
+}
+
+export function handleGetAgents(
+  repo: AiPersistenceRepository = sharedIsolatedTestRepo,
+): ApiResponseShape {
+  const agents: AgentWithRuntime[] = OLHAR_AGENTS.map((a) => ({
+    ...a,
+    metrics: repo.getAgentMetrics(a.id as AgentId),
+  }));
+  return {
+    status: 200,
+    body: {
+      agents,
+      providerOrigin: isOpenAiConfiguredServer()
+        ? 'openai'
+        : 'test-deterministic',
+    },
+  };
+}
+
+export async function handleGetContext(
+  organizationId?: string,
+  userId?: string,
+  options?: RouterRuntimeOptions,
+): Promise<ApiResponseShape> {
+  const auth = await verifyServerRequestAuth({
+    headers: options?.headers,
+    requestedOrganizationId: organizationId,
+    requestedUserId: userId,
+    overrideMode: options?.overrideAuthMode,
+    jwtVerifier: options?.jwtVerifier,
+    repositoryFactory: options?.repositoryFactory,
+    fallbackTestRepo: options?.fallbackTestRepo,
+  });
+
+  if (!auth.ok) {
+    return { status: auth.status, body: { error: auth.error, code: auth.code } };
+  }
+
+  const { repository, orgContext, authMode } = auth.context;
+
+  try {
+    const [policy, leads] = await Promise.all([
+      repository.getPolicy(orgContext.organizationId),
+      repository.getLeadsForOrg(orgContext.organizationId),
+    ]);
+
+    return {
+      status: 200,
+      body: {
+        authMode,
+        availableTestContexts:
+          authMode === 'isolated-test'
+            ? sharedIsolatedTestRepo.getOrganizations()
+            : [orgContext],
+        activeContext: orgContext,
+        policy,
+        leads,
+        inngestSpecs: INNGEST_FUNCTION_SPECS,
+        supabaseReadyTables: [
+          'ai_agents',
+          'ai_agent_assignments',
+          'ai_conversations',
+          'ai_messages',
+          'ai_agent_runs',
+          'ai_execution_policies',
+          'ai_audit_logs',
+        ],
+      },
+    };
+  } catch (err) {
+    const status = err instanceof SupabasePersistenceError ? 503 : 500;
+    return {
+      status,
+      body: {
+        error: redactSensitiveText(
+          err instanceof Error
+            ? err.message
+            : 'Erro ao carregar contexto organizacional.',
+        ),
+      },
+    };
+  }
+}
+
+export async function handleGetConversations(
+  params: {
+    organizationId?: string;
+    userId?: string;
+    conversationId?: string;
+  },
+  options?: RouterRuntimeOptions,
+): Promise<ApiResponseShape> {
+  if (!params.organizationId) {
+    return {
+      status: 400,
+      body: { error: 'organizationId é obrigatório.' },
+    };
+  }
+
+  const auth = await verifyServerRequestAuth({
+    headers: options?.headers,
+    requestedOrganizationId: params.organizationId,
+    requestedUserId: params.userId,
+    overrideMode: options?.overrideAuthMode,
+    jwtVerifier: options?.jwtVerifier,
+    repositoryFactory: options?.repositoryFactory,
+    fallbackTestRepo: options?.fallbackTestRepo,
+  });
+
+  if (!auth.ok) {
+    return { status: auth.status, body: { error: auth.error, code: auth.code } };
+  }
+
+  const { repository, authenticatedUserId, organizationId } = auth.context;
+
+  try {
+    const conversations = await repository.listConversations(
+      organizationId,
+      authenticatedUserId,
+    );
+
+    if (params.conversationId) {
+      const conv = await repository.getConversation(
+        organizationId,
+        params.conversationId,
+      );
+      if (!conv) {
+        return {
+          status: 404,
+          body: { error: 'Conversa não encontrada nesta organização.' },
+        };
+      }
+      if (
+        conv.userId !== authenticatedUserId &&
+        auth.context.orgContext.role !== 'owner' &&
+        auth.context.orgContext.role !== 'admin'
+      ) {
+        return {
+          status: 403,
+          body: { error: 'Sem permissão para visualizar esta conversa.' },
+        };
+      }
+      const messages = await repository.listMessages(
+        organizationId,
+        params.conversationId,
+      );
+      return {
+        status: 200,
+        body: { conversations, activeConversation: conv, messages },
+      };
+    }
+
+    return {
+      status: 200,
+      body: { conversations, activeConversation: null, messages: [] },
+    };
+  } catch (err) {
+    const status = err instanceof SupabasePersistenceError ? 503 : 500;
+    return {
+      status,
+      body: {
+        error: redactSensitiveText(
+          err instanceof Error
+            ? err.message
+            : 'Erro ao carregar conversas.',
+        ),
+      },
+    };
+  }
+}
+
+export async function handleGetAuditLogs(
+  params: {
+    organizationId?: string;
+    userId?: string;
+  },
+  options?: RouterRuntimeOptions,
+): Promise<ApiResponseShape> {
+  if (!params.organizationId) {
+    return {
+      status: 400,
+      body: { error: 'organizationId é obrigatório.' },
+    };
+  }
+
+  const auth = await verifyServerRequestAuth({
+    headers: options?.headers,
+    requestedOrganizationId: params.organizationId,
+    requestedUserId: params.userId,
+    overrideMode: options?.overrideAuthMode,
+    jwtVerifier: options?.jwtVerifier,
+    repositoryFactory: options?.repositoryFactory,
+    fallbackTestRepo: options?.fallbackTestRepo,
+  });
+
+  if (!auth.ok) {
+    return { status: auth.status, body: { error: auth.error, code: auth.code } };
+  }
+
+  const { repository, orgContext, authenticatedUserId, organizationId } =
+    auth.context;
+
+  try {
+    const allLogs = await repository.listAuditLogs(organizationId);
+    const logs =
+      orgContext.role === 'owner' || orgContext.role === 'admin'
+        ? allLogs
+        : allLogs.filter((l) => l.actorUserId === authenticatedUserId);
+
+    return {
+      status: 200,
+      body: { logs },
+    };
+  } catch (err) {
+    const status = err instanceof SupabasePersistenceError ? 503 : 500;
+    return {
+      status,
+      body: {
+        error: redactSensitiveText(
+          err instanceof Error
+            ? err.message
+            : 'Erro ao consultar auditoria.',
+        ),
+      },
+    };
+  }
+}
+
+export async function handlePostChat(
+  rawBody: unknown,
+  signalOrOptions?: AbortSignal | RouterRuntimeOptions,
+): Promise<ApiResponseShape> {
+  const options: RouterRuntimeOptions =
+    signalOrOptions && 'aborted' in signalOrOptions
+      ? { signal: signalOrOptions }
+      : (signalOrOptions as RouterRuntimeOptions) || {};
+
+  const parsed = chatSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return {
+      status: 400,
+      body: {
+        error:
+          parsed.error.issues[0]?.message ||
+          'Payload inválido para execução OLHAR AI.',
+      },
+    };
+  }
+
+  const auth = await verifyServerRequestAuth({
+    headers: options.headers,
+    requestedOrganizationId: parsed.data.organizationId,
+    requestedUserId: parsed.data.userId,
+    overrideMode: options.overrideAuthMode,
+    jwtVerifier: options.jwtVerifier,
+    repositoryFactory: options.repositoryFactory,
+    fallbackTestRepo: options.fallbackTestRepo,
+  });
+
+  if (!auth.ok) {
+    return { status: auth.status, body: { error: auth.error, code: auth.code } };
+  }
+
+  const limiter = options.rateLimiter || sharedHttpRateLimiter;
+  const rate = limiter.check(
+    `chat:${auth.context.organizationId}:${auth.context.authenticatedUserId}`,
+  );
+  if (!rate.allowed) {
+    return {
+      status: 429,
+      headers: { 'Retry-After': String(rate.retryAfterSeconds) },
+      body: {
+        error: `Limite temporário de pedidos excedido. Tente novamente em ${rate.retryAfterSeconds}s.`,
+        code: 'HTTP_RATE_LIMIT',
+      },
+    };
+  }
+
+  try {
+    const result = await executeOlharChat(
+      {
+        organizationId: auth.context.organizationId,
+        userId: auth.context.authenticatedUserId,
+        conversationId: parsed.data.conversationId,
+        agentId: parsed.data.agentId,
+        mode: parsed.data.mode,
+        message: parsed.data.message,
+        leadId: parsed.data.leadId,
+        idempotencyKey: parsed.data.idempotencyKey,
+        inputChannel: parsed.data.inputChannel,
+        language: parsed.data.language,
+      },
+      {
+        repo: auth.context.repository,
+        provider: options.provider,
+        signal: options.signal,
+        requireRealOpenAi: options.requireRealOpenAi,
+      },
+    );
+    return { status: 200, body: result };
+  } catch (err) {
+    if (err instanceof OrchestrationError) {
+      return {
+        status: err.statusCode,
+        body: { error: redactSensitiveText(err.message), code: err.code },
+      };
+    }
+    if (err instanceof SupabasePersistenceError) {
+      return {
+        status: 503,
+        body: { error: redactSensitiveText(err.message), code: err.code },
+      };
+    }
+    const msg =
+      err instanceof Error ? err.message : 'Erro interno ao processar chat.';
+    return { status: 500, body: { error: redactSensitiveText(msg) } };
+  }
+}
+
+export async function handlePostTranscribe(
+  rawBody: unknown,
+  options?: RouterRuntimeOptions,
+): Promise<ApiResponseShape> {
+  const parsed = transcribeSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return {
+      status: 400,
+      body: {
+        error:
+          parsed.error.issues[0]?.message ||
+          'Dados de áudio inválidos para transcrição.',
+      },
+    };
+  }
+
+  const auth = await verifyServerRequestAuth({
+    headers: options?.headers,
+    requestedOrganizationId: parsed.data.organizationId,
+    requestedUserId: parsed.data.userId,
+    overrideMode: options?.overrideAuthMode,
+    jwtVerifier: options?.jwtVerifier,
+    repositoryFactory: options?.repositoryFactory,
+    fallbackTestRepo: options?.fallbackTestRepo,
+  });
+
+  if (!auth.ok) {
+    return { status: auth.status, body: { error: auth.error, code: auth.code } };
+  }
+
+  if (auth.context.orgContext.role === 'viewer') {
+    return {
+      status: 403,
+      body: {
+        error:
+          'Utilizadores com papel "viewer" não têm permissão para enviar comandos de voz.',
+      },
+    };
+  }
+
+  const limiter = options?.rateLimiter || sharedHttpRateLimiter;
+  const rate = limiter.check(
+    `voice:${auth.context.organizationId}:${auth.context.authenticatedUserId}`,
+  );
+  if (!rate.allowed) {
+    return {
+      status: 429,
+      headers: { 'Retry-After': String(rate.retryAfterSeconds) },
+      body: {
+        error: `Limite de pedidos de voz excedido. Tente novamente em ${rate.retryAfterSeconds}s.`,
+        code: 'HTTP_RATE_LIMIT',
+      },
+    };
+  }
+
+  if (!isOpenAiConfiguredServer()) {
+    return {
+      status: 501,
+      body: {
+        error:
+          'Transcrição no servidor via OpenAI indisponível (OPENAI_API_KEY não configurada). Utilize um browser compatível com reconhecimento de voz nativo (Chrome/Edge/Safari).',
+        code: 'VOICE_SERVER_NOT_CONFIGURED',
+      },
+    };
+  }
+
+  try {
+    const audioBuffer = Buffer.from(parsed.data.audioBase64, 'base64');
+    const result = await transcribeAudioServer({
+      audioBuffer,
+      mimeType: parsed.data.mimeType,
+      language: parsed.data.language,
+    });
+    return {
+      status: 200,
+      body: {
+        text: result.text,
+        model: result.model,
+        providerOrigin: 'openai',
+      },
+    };
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : 'Erro ao transcrever áudio.';
+    return { status: 500, body: { error: redactSensitiveText(msg) } };
+  }
+}
+
+export async function handlePostSpeak(
+  rawBody: unknown,
+  options?: RouterRuntimeOptions,
+): Promise<ApiResponseShape> {
+  const parsed = speakSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return {
+      status: 400,
+      body: {
+        error:
+          parsed.error.issues[0]?.message ||
+          'Payload inválido para síntese de voz.',
+      },
+    };
+  }
+
+  const auth = await verifyServerRequestAuth({
+    headers: options?.headers,
+    requestedOrganizationId: parsed.data.organizationId,
+    requestedUserId: parsed.data.userId,
+    overrideMode: options?.overrideAuthMode,
+    jwtVerifier: options?.jwtVerifier,
+    repositoryFactory: options?.repositoryFactory,
+    fallbackTestRepo: options?.fallbackTestRepo,
+  });
+
+  if (!auth.ok) {
+    return { status: auth.status, body: { error: auth.error, code: auth.code } };
+  }
+
+  if (!isOpenAiConfiguredServer()) {
+    return {
+      status: 501,
+      body: {
+        error:
+          'Síntese de voz no servidor OpenAI indisponível (OPENAI_API_KEY não configurada). A utilizar voz nativa do browser.',
+        code: 'VOICE_TTS_SERVER_NOT_CONFIGURED',
+      },
+    };
+  }
+
+  try {
+    const result = await synthesizeSpeechServer({
+      text: parsed.data.text,
+      voice: parsed.data.voice,
+    });
+    return {
+      status: 200,
+      body: {
+        audioBase64: result.audioBase64,
+        mimeType: result.mimeType,
+        model: result.model,
+        providerOrigin: 'openai',
+      },
+    };
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : 'Erro ao sintetizar voz no servidor.';
+    return { status: 500, body: { error: redactSensitiveText(msg) } };
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Prospecção CRM",
+  "description": "CRM profissional de prospecção comercial com funil Kanban, agenda de follow-ups, histórico de chamadas, WhatsApp e visitas.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

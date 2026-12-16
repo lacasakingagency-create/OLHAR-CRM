@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<title>CRM de prospecção</title>
+<meta name="claude:search" content="Protótipo de CRM de prospecção em português: funil Kanban de leads, ficha do lead com linha do tempo de chamadas, WhatsApp e visitas, resultado de cada contacto, marcações e lembretes de follow-up. Semelhante a um mini Pipedrive para telemóvel.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef1f5;--surface:#fff;--ink:#14213d;--mute:#5b6779;--line:#d9dfe8;--brand:#14213d;--onbrand:#fff;--hot:#e8a317;--ok:#1f8a5b;--bad:#c2410c;--okbg:#e2f4ec;--badbg:#fdeadf;--hotbg:#fdf1d3;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1522;--surface:#18223a;--ink:#e8edf6;--mute:#98a4b8;--line:#2a3652;--brand:#e8a317;--onbrand:#14213d;--okbg:#14352a;--badbg:#3a2316;--hotbg:#3a2f12;--ok:#4cc38a;--bad:#f08a55}}
+:root[data-theme="dark"]{--bg:#0e1522;--surface:#18223a;--ink:#e8edf6;--mute:#98a4b8;--line:#2a3652;--brand:#e8a317;--onbrand:#14213d;--okbg:#14352a;--badbg:#3a2316;--hotbg:#3a2f12;--ok:#4cc38a;--bad:#f08a55}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 "Bricolage Grotesque",system-ui,-apple-system,"Segoe UI",sans-serif}
+header{padding:18px 16px 8px}
+h1{font-size:22px;font-weight:800;margin:0 0 10px;letter-spacing:-.02em}
+.today{background:var(--brand);color:var(--onbrand);border-radius:14px;padding:12px 14px;display:flex;gap:18px;flex-wrap:wrap;align-items:baseline}
+.today b{font-size:24px;font-weight:800;margin-right:4px}
+.board{display:flex;gap:12px;overflow-x:auto;padding:10px 16px 24px;scroll-snap-type:x proximity}
+.col{flex:0 0 260px;scroll-snap-align:start}
+.col h2{font-size:14px;font-weight:600;margin:6px 2px 8px;display:flex;justify-content:space-between;color:var(--mute)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin-bottom:8px;cursor:pointer;width:100%;text-align:left;font:inherit;color:inherit;display:block}
+.card:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--hot);outline-offset:2px}
+.card strong{display:block;font-weight:600}
+.sub{color:var(--mute);font-size:13px}
+.tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;margin-top:6px;margin-right:4px;background:var(--bg)}
+.tag.ok{background:var(--okbg);color:var(--ok)}.tag.bad{background:var(--badbg);color:var(--bad)}.tag.hot{background:var(--hotbg);color:var(--ink)}
+.sheet{position:fixed;inset:0;background:rgba(10,15,25,.55);display:none;z-index:20}
+.sheet.open{display:flex;justify-content:center;align-items:flex-end}
+.panel{background:var(--bg);width:100%;max-width:560px;max-height:92%;overflow-y:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(20px + env(safe-area-inset-bottom,0px))}
+@media(min-width:700px){.sheet.open{align-items:center}.panel{border-radius:18px;max-height:88%}}
+.top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.top h3{margin:0;font-size:20px;font-weight:800}
+.x{background:none;border:0;font-size:26px;line-height:1;color:var(--mute);cursor:pointer}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.btn{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:10px;padding:9px 12px;font:inherit;cursor:pointer;text-decoration:none}
+.btn.main{background:var(--brand);color:var(--onbrand);border-color:var(--brand)}
+.seg button{flex:1}.seg button[aria-pressed="true"]{background:var(--brand);color:var(--onbrand);border-color:var(--brand)}
+.next{background:var(--hotbg);border-radius:10px;padding:9px 12px;margin:10px 0}
+.warn{color:var(--bad);font-weight:600}
+label{display:block;font-size:13px;color:var(--mute);margin-top:10px}
+input,select,textarea{width:100%;font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:9px 10px}
+.tl{list-style:none;margin:8px 0 0;padding:0 0 0 14px;border-left:2px solid var(--line)}
+.tl li{position:relative;padding:0 0 14px 12px}
+.tl li::before{content:"";position:absolute;left:-21px;top:5px;width:10px;height:10px;border-radius:50%;background:var(--mute)}
+.tl li.ok::before{background:var(--ok)}.tl li.bad::before{background:var(--bad)}.tl li.hot::before{background:var(--hot)}
+h4{margin:16px 0 4px;font-size:15px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Prospecção</h1>
+  <div class="today" id="today" aria-live="polite"></div>
+</header>
+<main class="board" id="board"></main>
+
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="Ficha do lead">
+  <div class="panel" id="panel"></div>
+</div>
+
+<script>
+const STAGES=['Novo lead','Contactado','Visita agendada','Proposta','Negociação','Ganho','Perdido'];
+const H=36e5,D=24*H,now=Date.now();
+const ev=(h,type,res,note,appt)=>({t:now+h*H,type,res,note:note||'',appt:appt?now+appt*H:null});
+let leads=[
+ {id:1,name:'Colégio Johutaya',contact:'Direção',phone:'244900000001',product:'RedeAula',stage:'Visita agendada',source:'Visita',
+  events:[ev(-48,'Chamada','Atendeu','Interessados na gestão escolar. Visita marcada.',50),ev(-72,'WhatsApp','Respondeu','Pediu apresentação.')],next:{t:now+50*H,label:'Visita ao colégio'}},
+ {id:2,name:'Colégio Twapandula',contact:'Secretaria',phone:'244900000002',product:'RedeAula',stage:'Contactado',source:'Google Maps',
+  events:[ev(-20,'Chamada','Não atendeu'),ev(-44,'WhatsApp','Visto sem resposta')],next:{t:now+4*H,label:'Tentar de novo'}},
+ {id:3,name:'Clínica Vida',contact:'Dra. Marta',phone:'244900000003',product:'Resolve Express',stage:'Proposta',source:'Indicação',
+  events:[ev(-24,'Visita','Atendeu','Proposta enviada por email.'),ev(-120,'Chamada','Atendeu','Marcou visita.')],next:{t:now+24*H,label:'Follow-up da proposta'}},
+ {id:4,name:'Escola Horizonte',contact:'',phone:'244900000004',product:'RedeAula',stage:'Novo lead',source:'Redes sociais',events:[],next:null},
+ {id:5,name:'Loja Mwangolé',contact:'Sr. Paulo',phone:'244900000005',product:'Resolve Express',stage:'Contactado',source:'Visita',
+  events:[ev(-170,'Chamada','Não atendeu'),ev(-146,'Chamada','Não atendeu'),ev(-122,'WhatsApp','Visto sem resposta')],next:null}
+];
+let cur=null,chan='Chamada';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=t=>new Date(t).toLocaleString('pt-PT',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+const cls=r=>['Atendeu','Respondeu','Marcou'].includes(r)?'ok':['Não atendeu','Visto sem resposta','Recusou'].includes(r)?'bad':'';
+const sorted=l=>[...l.events].sort((a,b)=>b.t-a.t);
+const fails=l=>{let n=0;for(const e of sorted(l)){if(['Não atendeu','Visto sem resposta'].includes(e.res))n++;else break}return n};
+const idle=l=>l.events.length?Math.floor((Date.now()-sorted(l)[0].t)/D):null;
+
+function render(){
+  const endDay=new Date();endDay.setHours(23,59,59,999);
+  const due=leads.filter(l=>l.next&&l.next.t<=endDay);
+  const vis=due.filter(l=>/visita|demo|reuni/i.test(l.next.label)).length;
+  $('#today').innerHTML=`<span><b>${due.length-vis}</b>follow-ups hoje</span><span><b>${vis}</b>visitas hoje</span><span><b>${leads.filter(l=>l.stage!=='Ganho'&&l.stage!=='Perdido').length}</b>no funil</span>`;
+  $('#board').innerHTML=STAGES.map(s=>{
+    const items=leads.filter(l=>l.stage===s);
+    return `<section class="col"><h2>${s}<span>${items.length}</span></h2>`+items.map(l=>{
+      const last=sorted(l)[0],f=fails(l),i=idle(l);
+      return `<button class="card" data-id="${l.id}"><strong>${esc(l.name)}</strong><span class="sub">${esc(l.product)}</span><br>`+
+      (last?`<span class="tag ${cls(last.res)}">${last.type}: ${last.res}</span>`:'<span class="tag">Sem contacto</span>')+
+      (f>=2?`<span class="tag bad">${f} sem resposta</span>`:'')+
+      (l.next?`<span class="tag hot">${esc(l.next.label)} · ${fmt(l.next.t)}</span>`:'')+
+      (i!==null&&i>=5&&!['Ganho','Perdido'].includes(l.stage)?`<span class="tag bad">parado há ${i} dias</span>`:'')+`</button>`}).join('')+`</section>`}).join('');
+}
+
+function openLead(id){cur=leads.find(l=>l.id===id);panel();$('#sheet').classList.add('open')}
+function panel(){
+  const l=cur,f=fails(l);
+  $('#panel').innerHTML=`
+  <div class="top"><div><h3>${esc(l.name)}</h3><div class="sub">${esc(l.contact||'Sem contacto definido')} · ${esc(l.product)} · origem: ${esc(l.source)}</div></div><button class="x" aria-label="Fechar" id="close">×</button></div>
+  <div class="row"><a class="btn main" target="_blank" rel="noopener" href="https://wa.me/${l.phone}?text=${encodeURIComponent('Olá! Fala o Abismar. Posso apresentar-lhe a nossa solução?')}">WhatsApp</a><a class="btn" href="tel:+${l.phone}">Ligar</a>
+  <select id="stage" aria-label="Etapa" style="width:auto;flex:1">${STAGES.map(s=>`<option ${s===l.stage?'selected':''}>${s}</option>`).join('')}</select></div>
+  ${l.next?`<div class="next"><b>Próxima ação:</b> ${esc(l.next.label)} · ${fmt(l.next.t)}</div>`:''}
+  ${f>=3?`<div class="warn">${f} tentativas sem resposta: mude de canal ou arquive.</div>`:f?`<div class="sub">${f} tentativa(s) sem resposta seguida(s)</div>`:''}
+  <h4>Registar contacto</h4>
+  <div class="row seg" id="chan">${['Chamada','WhatsApp','Visita'].map(c=>`<button class="btn" aria-pressed="${c===chan}" data-c="${c}">${c}</button>`).join('')}</div>
+  <div class="row" id="res">${['Atendeu','Não atendeu','Respondeu','Visto sem resposta','Marcou','Recusou'].map(r=>`<button class="btn" data-r="${r}">${r}</button>`).join('')}</div>
+  <label for="when">Data e hora da marcação (só para "Marcou")</label><input type="datetime-local" id="when">
+  <label for="note">Nota (opcional)</label><textarea id="note" rows="2"></textarea>
+  <h4>Histórico</h4>
+  ${l.events.length?`<ul class="tl">${sorted(l).map(e=>`<li class="${cls(e.res)}"><b>${fmt(e.t)}</b> · ${e.type}: ${e.res}${e.note?`<br><span class="sub">${esc(e.note)}</span>`:''}${e.appt?`<br><span class="tag hot">Marcado para ${fmt(e.appt)}</span>`:''}</li>`).join('')}</ul>`:'<p class="sub">Ainda sem contactos. Registe o primeiro acima.</p>'}`;
+}
+
+function log(res){
+  const l=cur,note=$('#note').value.trim(),w=$('#when').value;
+  let appt=null;
+  if(res==='Marcou'){ if(!w){$('#when').focus();$('#when').setCustomValidity('x');alert('Escolha a data e hora da marcação.');return} appt=new Date(w).getTime() }
+  l.events.push({t:Date.now(),type:chan,res,note,appt});
+  if(['Não atendeu','Visto sem resposta'].includes(res)){l.next={t:Date.now()+D,label:'Tentar de novo'}}
+  else if(res==='Marcou'){l.next={t:appt,label:'Visita/reunião marcada'};l.stage='Visita agendada'}
+  else if(res==='Recusou'){l.next=null;l.stage='Perdido'}
+  else {l.next={t:Date.now()+2*D,label:'Follow-up'};if(l.stage==='Novo lead')l.stage='Contactado'}
+  panel();render();
+}
+
+document.addEventListener('click',e=>{
+  const c=e.target.closest('.card');if(c)return openLead(+c.dataset.id);
+  if(e.target.id==='close'||e.target.id==='sheet')return $('#sheet').classList.remove('open');
+  const ch=e.target.closest('[data-c]');if(ch){chan=ch.dataset.c;return panel()}
+  const r=e.target.closest('[data-r]');if(r)log(r.dataset.r);
+});
+document.addEventListener('change',e=>{if(e.target.id==='stage'){cur.stage=e.target.value;render()}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#sheet').classList.remove('open')});
+render();
+</script>
+</body>
+</html>
