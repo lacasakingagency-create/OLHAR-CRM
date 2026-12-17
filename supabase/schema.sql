@@ -8,7 +8,7 @@ create table if not exists public.leads (
   contact text not null default '',
   phone text not null default '',
   email text,
-  product text not null default 'RedeAula',
+  product text not null default 'Serviço Principal',
   stage text not null default 'Novo lead',
   source text not null default 'Visita',
   estimated_value numeric,
@@ -33,10 +33,10 @@ create table if not exists public.lead_events (
 
 create table if not exists public.crm_settings (
   user_id uuid primary key references auth.users(id) on delete cascade,
-  seller_name text not null default 'Abismar',
-  whatsapp_template text not null default 'Olá! Fala o {vendedor}. Posso apresentar-lhe a nossa solução {produto} para a {empresa}?',
+  seller_name text not null default '',
+  whatsapp_template text not null default 'Olá! Fala {vendedor}. Posso apresentar-lhe a nossa solução {produto} para a {empresa}?',
   currency_symbol text not null default 'Kz',
-  products jsonb not null default '["RedeAula","Resolve Express","Gestão Pro","Consultoria Comercial"]'::jsonb,
+  products jsonb not null default '["Serviço Principal","Consultoria","Plano Empresarial"]'::jsonb,
   sources jsonb not null default '["Visita","Google Maps","Indicação","Redes sociais","Chamada fria","Website"]'::jsonb,
   theme text not null default 'light'
 );

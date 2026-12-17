@@ -520,7 +520,7 @@ export function LeadDrawer({
                     type="text"
                     value={editContact}
                     onChange={(e) => setEditContact(e.target.value)}
-                    placeholder="Ex: Direção, Dra. Marta"
+                    placeholder="Ex: Direção Comercial, Ana Silva"
                     className="w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
                   />
                 </div>

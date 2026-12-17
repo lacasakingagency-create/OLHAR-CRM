@@ -303,7 +303,7 @@ export function AgendaView({
                 type="text"
                 value={bookingLabel}
                 onChange={(e) => setBookingLabel(e.target.value)}
-                placeholder="Ex: Visita ao colégio"
+                placeholder="Ex: Reunião comercial com cliente"
                 className="min-h-[40px] w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 text-sm text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
               />
             </div>

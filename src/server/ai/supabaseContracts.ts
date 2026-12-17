@@ -12,12 +12,12 @@ import {
   IsolatedLeadRecord,
   IsolatedMarketingMetric,
   IsolatedOrgContext,
+  LivePlatformSnapshot,
   OrgRole,
 } from '../../features/ai/types/ai';
 
 /**
- * Contratos relacionais preparados para persistência no Supabase PostgreSQL.
- * Implementados por IsolatedTestRepository (testes) e SupabaseAiRepository (staging/produção).
+ * Contratos relacionais para persistência do OLHAR CRM + OLHAR AI.
  */
 
 export interface SupabaseAiAgentRow {
@@ -120,11 +120,17 @@ export interface SupabaseAiAuditLogRow {
 }
 
 export interface AiPersistenceRepository {
-  readonly mode: 'isolated-test' | 'supabase';
+  readonly mode: 'live-workspace' | 'isolated-test' | 'supabase';
   resolveOrgContext(
     organizationId: string,
     userId: string,
   ): Promise<IsolatedOrgContext | null>;
+  syncPlatformSnapshot?(
+    organizationId: string,
+    userId: string,
+    snapshot: LivePlatformSnapshot,
+  ): void;
+  getPlatformSnapshot?(organizationId: string): LivePlatformSnapshot | null;
   getLeadsForOrg(organizationId: string): Promise<IsolatedLeadRecord[]>;
   getLeadForOrg(
     organizationId: string,

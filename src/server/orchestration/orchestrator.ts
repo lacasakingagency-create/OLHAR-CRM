@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import {
   AgentId,
   AgentInternalResponse,
@@ -6,6 +7,7 @@ import {
   AiMessage,
   ChatRequestPayload,
   ChatResponsePayload,
+  CrmAiMutation,
 } from '../../features/ai/types/ai';
 import { getAgentById } from '../ai/agents/definitions';
 import {
@@ -19,42 +21,101 @@ import { redactSensitiveText } from '../auth/authMiddleware';
 import { evaluateAgentExecutionPolicy } from '../policies/policyEngine';
 import {
   AiModelProvider,
+  AiProviderUnavailableError,
+  GEMINI_TEXT_MODEL,
   OpenAiProviderUnavailableError,
   resolveServerAiProvider,
 } from '../providers/aiProvider';
 
 const MAX_SPECIALISTS_PER_RUN = 5;
 
+const crmMutationSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('create_lead'),
+    name: z.string().trim().min(1).max(160),
+    contact: z.string().max(120).optional(),
+    phone: z.string().max(40).optional(),
+    email: z.string().max(120).optional(),
+    product: z.string().max(120).optional(),
+    source: z.string().max(80).optional(),
+    stage: z.string().max(60).optional(),
+    estimatedValue: z.number().nonnegative().optional(),
+    generalNotes: z.string().max(2000).optional(),
+  }),
+  z.object({
+    type: z.literal('log_event'),
+    leadId: z.string().min(1),
+    leadName: z.string().min(1),
+    channel: z.string().min(1).max(40),
+    result: z.string().min(1).max(40),
+    note: z.string().max(2000),
+    appointmentTs: z.number().nullable().optional(),
+  }),
+  z.object({
+    type: z.literal('add_contact'),
+    leadId: z.string().min(1),
+    leadName: z.string().min(1),
+    contactName: z.string().min(1).max(120),
+    phone: z.string().min(1).max(40),
+    email: z.string().max(120).optional(),
+    role: z.string().max(80).optional(),
+    preferredChannel: z.string().max(40).optional(),
+  }),
+]);
+
+function extractAndStripCrmMutations(rawText: string): {
+  cleanText: string;
+  mutations: CrmAiMutation[];
+} {
+  const mutations: CrmAiMutation[] = [];
+  const cleanText = rawText
+    .replace(/<OLHAR_CRM_ACTION>([\s\S]*?)<\/OLHAR_CRM_ACTION>/g, (_m, jsonStr) => {
+      try {
+        const parsed = crmMutationSchema.safeParse(JSON.parse(String(jsonStr).trim()));
+        if (parsed.success) {
+          mutations.push(parsed.data);
+        }
+      } catch {
+        // Ignore malformed AI tag
+      }
+      return '';
+    })
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return { cleanText, mutations };
+}
+
 const SPECIALIST_RULES: { agentId: AgentId; pattern: RegExp }[] = [
   {
     agentId: 'olhar-sales',
     pattern:
-      /\b(venda|vendas|pipeline|neg[oó]cio|convers[aã]o|proposta|upsell|cross-sell|perda|priorit[áa]rio|fechar|funil|sales|deals?|conversion|proposal|funnel)\b/i,
+      /\b(venda|vendas|pipeline|neg[oó]cio|convers[aã]o|proposta|upsell|cross-sell|perda|priorit[áa]rio|fechar|funil|kanban|etapas?|sales|deals?|conversion|proposal|funnel)\b/i,
   },
   {
     agentId: 'olhar-marketing',
     pattern:
-      /\b(marketing|campanha|campanhas|an[uú]ncio|an[uú]ncios|aquisi[çc][aã]o|segmenta[çc][aã]o|publicit[áa]rio|copy|canal de aquisi[çc][aã]o|campaigns?|ads?|acquisition)\b/i,
+      /\b(marketing|campanha|campanhas|an[uú]ncio|an[uú]ncios|aquisi[çc][aã]o|segmenta[çc][aã]o|publicit[áa]rio|copy|canal de aquisi[çc][aã]o|origens?|campaigns?|ads?|acquisition)\b/i,
   },
   {
     agentId: 'olhar-support',
     pattern:
-      /\b(atendimento|suporte|reclama[çc][aã]o|reclama[çc][õo]es|resposta ao cliente|responder cliente|triagem|acompanhamento de cliente|support|customer\s+reply|complaint|triage)\b/i,
+      /\b(atendimento|suporte|reclama[çc][aã]o|reclama[çc][õo]es|resposta ao cliente|responder cliente|triagem|acompanhamento de cliente|whatsapp|notas?|contactos?\s+salvos?|support|customer\s+reply|complaint|triage)\b/i,
   },
   {
     agentId: 'olhar-finance',
     pattern:
-      /\b(financeir|faturamento|receita|despesa|ticket m[eé]dio|previs[aã]o financeira|fluxo de caixa|contabil|margem|lucro|financ|revenue|expenses?|cash\s+flow|forecast|profit|margin)\b/i,
+      /\b(financeir|faturamento|receita|despesa|ticket m[eé]dio|previs[aã]o financeira|fluxo de caixa|contabil|margem|lucro|valor(?:es)?|financ|revenue|expenses?|cash\s+flow|forecast|profit|margin)\b/i,
   },
   {
     agentId: 'olhar-intelligence',
     pattern:
-      /\b(intelig[eê]ncia|padr[õo]es|anomalia|anomalias|tend[eê]ncia|tend[eê]ncias|relat[oó]rio estrat[eé]gico|desempenho da organiza[çc][aã]o|cruzar dados|intelligence|patterns?|anomal|trends?|strategic\s+report)\b/i,
+      /\b(intelig[eê]ncia|padr[õo]es|anomalia|anomalias|tend[eê]ncia|tend[eê]ncias|relat[oó]rio estrat[eé]gico|desempenho da organiza[çc][aã]o|cruzar dados|base de dados|banco de dados|supabase|postgres|postgresql|tabelas?|schema|sql|sec[çc][õo]es|se[çc][õo]es|plataforma|defini[çc][õo]es|configura[çc][õo]es|lista|database|tables?|sections?|platform|settings|intelligence|patterns?|anomal|trends?|strategic\s+report)\b/i,
   },
   {
     agentId: 'olhar-management',
     pattern:
-      /\b(gest[aã]o|produtividade|atraso|atrasos|equipa|objetivos|meta|metas|distribui[çc][aã]o de trabalho|gerencial|management|productivity|overdue|delays?|team|goals?)\b/i,
+      /\b(gest[aã]o|produtividade|atraso|atrasos|equipa|objetivos|meta|metas|distribui[çc][aã]o de trabalho|gerencial|agenda|marca[çc][aã]o|marca[çc][õo]es|calend[áa]rio|reuni[aã]o|reuni[õo]es|visitas?|hoje|management|productivity|overdue|delays?|team|goals?|schedule|appointments?|calendar|today)\b/i,
   },
   {
     agentId: 'olhar-prospecting',
@@ -193,19 +254,30 @@ async function executeOlharChatInternal(
   },
 ): Promise<ChatResponsePayload> {
   const repo: AiPersistenceRepository = options?.repo || sharedIsolatedTestRepo;
+  if (payload.platformSnapshot && repo.syncPlatformSnapshot) {
+    repo.syncPlatformSnapshot(
+      payload.organizationId,
+      payload.userId,
+      payload.platformSnapshot,
+    );
+  }
+
   let provider: AiModelProvider;
   try {
     provider = resolveServerAiProvider(options?.provider, {
       requireRealOpenAi: options?.requireRealOpenAi,
     });
   } catch (err) {
-    if (err instanceof OpenAiProviderUnavailableError) {
+    if (
+      err instanceof OpenAiProviderUnavailableError ||
+      err instanceof AiProviderUnavailableError
+    ) {
       throw new OrchestrationError(err.message, 503, err.code);
     }
     throw err;
   }
 
-  const timeoutMs = options?.timeoutMs ?? 15000;
+  const timeoutMs = options?.timeoutMs ?? 35000;
   const startedAt = Date.now();
 
   // 1. Validar contexto organizacional (isolamento multi-tenant obrigatório)
@@ -455,12 +527,18 @@ async function executeOlharChatInternal(
     );
   }
 
+  const platformSnapshot =
+    repo.getPlatformSnapshot?.(payload.organizationId) ??
+    payload.platformSnapshot ??
+    null;
+
   const execContext: SpecialistExecutionContext = {
     orgContext,
     leads: orgLeads,
     marketingMetrics,
     financeRecords,
     focusedLead,
+    platformSnapshot,
     history,
     mode: payload.mode,
     language: payload.language,
@@ -516,10 +594,8 @@ async function executeOlharChatInternal(
     } else {
       const targetSpecialistIds = selectSpecialistsForIntent(payload.message);
       const visitedSpecialists = new Set<AgentId>();
-      const outputs: AgentInternalResponse[] = [];
-
+      const dedupedTargets: AgentId[] = [];
       for (const specId of targetSpecialistIds) {
-        // Proteção contra ciclos e duplicação entre especialistas no mesmo turno
         if (
           specId === 'olhar-orchestrator' ||
           visitedSpecialists.has(specId) ||
@@ -528,76 +604,92 @@ async function executeOlharChatInternal(
           continue;
         }
         visitedSpecialists.add(specId);
-
-        const specAgent = getAgentById(specId);
-        if (!specAgent) continue;
-
-        const specPolicy = evaluateAgentExecutionPolicy({
-          orgContext,
-          agent: specAgent,
-          mode: payload.mode,
-          message: payload.message,
-          policy,
-          recentRunsLastHour: recentRuns,
-        });
-
-        if (!specPolicy.allowed) {
-          outputs.push({
-            agentId: specAgent.id,
-            agentName: specAgent.name,
-            receivedRequest: payload.message,
-            result: specPolicy.reason || 'Recusado por política.',
-            dataUsed: [],
-            limitations: [specPolicy.reason || 'Acesso negado'],
-            status: 'refused',
-            processingTimeMs: 1,
-            providerOrigin: provider.origin,
-            model: specAgent.defaultModel,
-          });
-          repo.recordAgentMetric(specAgent.id, 'refused', 1);
-          continue;
-        }
-
-        // Isolamento de falha por especialista: uma falha isolada não derruba toda a coordenação
-        try {
-          const res = await runSpecialistAgent({
-            agent: specAgent,
-            userMessage: payload.message,
-            context: execContext,
-            provider,
-          });
-          outputs.push(res.response);
-          totalTokensIn += res.tokensIn;
-          totalTokensOut += res.tokensOut;
-          modelUsed = res.response.model;
-          anySpecialistSuccess = true;
-          repo.recordAgentMetric(
-            specAgent.id,
-            res.response.status,
-            res.response.processingTimeMs,
-          );
-        } catch (specErr) {
-          const reason = redactSensitiveText(
-            specErr instanceof Error
-              ? specErr.message
-              : 'Falha ao executar especialista.',
-          );
-          if (!firstErrorReason) firstErrorReason = reason;
-          outputs.push({
-            agentId: specAgent.id,
-            agentName: specAgent.name,
-            receivedRequest: payload.message,
-            result: `Especialista indisponível nesta execução: ${reason}`,
-            dataUsed: [],
-            limitations: [reason],
-            status: 'error',
-            processingTimeMs: Math.max(1, Date.now() - startedAt),
-            providerOrigin: provider.origin,
-            model: specAgent.defaultModel,
-          });
-          repo.recordAgentMetric(specAgent.id, 'error', 1);
-        }
+        dedupedTargets.push(specId);
       }
+
+      const outputs = await Promise.all(
+        dedupedTargets.map(async (specId): Promise<AgentInternalResponse> => {
+          const specAgent = getAgentById(specId);
+          if (!specAgent) {
+            return {
+              agentId: specId,
+              agentName: specId,
+              receivedRequest: payload.message,
+              result: 'Especialista não encontrado.',
+              dataUsed: [],
+              limitations: ['Especialista desconhecido'],
+              status: 'error',
+              processingTimeMs: 1,
+              providerOrigin: provider.origin,
+              model: requestedAgent.defaultModel,
+            };
+          }
+
+          const specPolicy = evaluateAgentExecutionPolicy({
+            orgContext,
+            agent: specAgent,
+            mode: payload.mode,
+            message: payload.message,
+            policy,
+            recentRunsLastHour: recentRuns,
+          });
+
+          if (!specPolicy.allowed) {
+            repo.recordAgentMetric(specAgent.id, 'refused', 1);
+            return {
+              agentId: specAgent.id,
+              agentName: specAgent.name,
+              receivedRequest: payload.message,
+              result: specPolicy.reason || 'Recusado por política.',
+              dataUsed: [],
+              limitations: [specPolicy.reason || 'Acesso negado'],
+              status: 'refused',
+              processingTimeMs: 1,
+              providerOrigin: provider.origin,
+              model: specAgent.defaultModel,
+            };
+          }
+
+          try {
+            const res = await runSpecialistAgent({
+              agent: specAgent,
+              userMessage: payload.message,
+              context: execContext,
+              provider,
+            });
+            totalTokensIn += res.tokensIn;
+            totalTokensOut += res.tokensOut;
+            modelUsed = res.response.model;
+            anySpecialistSuccess = true;
+            repo.recordAgentMetric(
+              specAgent.id,
+              res.response.status,
+              res.response.processingTimeMs,
+            );
+            return res.response;
+          } catch (specErr) {
+            const reason = redactSensitiveText(
+              specErr instanceof Error
+                ? specErr.message
+                : 'Falha ao executar especialista.',
+            );
+            if (!firstErrorReason) firstErrorReason = reason;
+            repo.recordAgentMetric(specAgent.id, 'error', 1);
+            return {
+              agentId: specAgent.id,
+              agentName: specAgent.name,
+              receivedRequest: payload.message,
+              result: `Especialista indisponível nesta execução: ${reason}`,
+              dataUsed: [],
+              limitations: [reason],
+              status: 'error',
+              processingTimeMs: Math.max(1, Date.now() - startedAt),
+              providerOrigin: provider.origin,
+              model: specAgent.defaultModel,
+            };
+          }
+        }),
+      );
 
       if (!anySpecialistSuccess && firstErrorReason) {
         throw new Error(firstErrorReason);
@@ -636,6 +728,11 @@ async function executeOlharChatInternal(
       );
     }
 
+    const extracted =
+      payload.mode === 'manual' && orgContext.role !== 'viewer'
+        ? extractAndStripCrmMutations(finalContent)
+        : { cleanText: finalContent, mutations: [] };
+
     const totalLatency = Math.max(1, Date.now() - startedAt);
     const assistantId = `msg-a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -648,7 +745,7 @@ async function executeOlharChatInternal(
       conversationId: conversation.id,
       userId: payload.userId,
       role: 'assistant',
-      content: finalContent,
+      content: extracted.cleanText,
       agentId: payload.agentId,
       mode: payload.mode,
       participatingAgents,
@@ -691,7 +788,11 @@ async function executeOlharChatInternal(
         resourceType: 'ai_conversation',
         resourceId: conversation.id,
         decision: 'allowed',
-        reason: `Canal: ${inputChannel} | Participantes: ${participatingAgents.join(', ')}`,
+        reason: `Canal: ${inputChannel} | Participantes: ${participatingAgents.join(', ')}${
+          extracted.mutations.length > 0
+            ? ` | Ações CRM: ${extracted.mutations.map((m) => m.type).join(', ')}`
+            : ''
+        }`,
       }),
     );
 
@@ -701,6 +802,8 @@ async function executeOlharChatInternal(
       assistantMessage,
       run,
       deduplicated: false,
+      crmMutations:
+        extracted.mutations.length > 0 ? extracted.mutations : undefined,
     };
   } catch (err) {
     const latency = Math.max(1, Date.now() - startedAt);
@@ -714,6 +817,11 @@ async function executeOlharChatInternal(
     const assistantId = `msg-err-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const runId = `run-err-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
+    const errorModel =
+      provider.origin === 'gemini'
+        ? GEMINI_TEXT_MODEL
+        : requestedAgent.defaultModel;
+
     const errorMessageObj: AiMessage = {
       id: assistantId,
       organizationId: payload.organizationId,
@@ -725,7 +833,7 @@ async function executeOlharChatInternal(
       mode: payload.mode,
       participatingAgents: [payload.agentId],
       providerOrigin: provider.origin,
-      model: requestedAgent.defaultModel,
+      model: errorModel,
       status,
       inputChannel,
       processingTimeMs: latency,
@@ -742,7 +850,7 @@ async function executeOlharChatInternal(
       userId: payload.userId,
       idempotencyKey: payload.idempotencyKey,
       providerOrigin: provider.origin,
-      model: requestedAgent.defaultModel,
+      model: errorModel,
       status,
       tokensIn: 0,
       tokensOut: 0,

@@ -25,7 +25,13 @@ export interface AuthUser {
   createdAt: number;
 }
 
-export type ViewMode = 'funil' | 'hoje' | 'agenda' | 'lista' | 'ai';
+export type ViewMode =
+  | 'funil'
+  | 'hoje'
+  | 'agenda'
+  | 'lista'
+  | 'comunicacao'
+  | 'ai';
 
 export type ThemePreference = 'light' | 'dark';
 

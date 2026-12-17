@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, LogOut, Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react';
+import { Download, LogOut, Plus, Trash2, Upload, X } from 'lucide-react';
 import { AuthUser, CrmSettings, Lead } from '../types/crm';
 
 interface SettingsModalProps {
@@ -11,7 +11,6 @@ interface SettingsModalProps {
   onUpdateSettings: (next: CrmSettings) => void;
   onExportCsv: () => void;
   onImportLeads: (imported: Lead[]) => void;
-  onResetDemo: () => void;
   onLogout: () => void;
 }
 
@@ -24,7 +23,6 @@ export function SettingsModal({
   onUpdateSettings,
   onExportCsv,
   onImportLeads,
-  onResetDemo,
   onLogout,
 }: SettingsModalProps) {
   const [sellerName, setSellerName] = useState(settings.sellerName);
@@ -34,7 +32,6 @@ export function SettingsModal({
   const [currencySymbol, setCurrencySymbol] = useState(settings.currencySymbol);
   const [products, setProducts] = useState<string[]>(settings.products);
   const [newProduct, setNewProduct] = useState('');
-  const [confirmReset, setConfirmReset] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -45,7 +42,6 @@ export function SettingsModal({
     setCurrencySymbol(settings.currencySymbol);
     setProducts(settings.products);
     setNewProduct('');
-    setConfirmReset(false);
     setImportError(null);
   }, [isOpen, settings]);
 
@@ -309,43 +305,6 @@ export function SettingsModal({
                 {importError}
               </p>
             )}
-
-            <div className="pt-1">
-              {!confirmReset ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(true)}
-                  className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 text-xs font-medium text-[#C2410C] hover:underline dark:text-[#FB923C]"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Repor dados de demonstração iniciais</span>
-                </button>
-              ) : (
-                <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[#FDEADF] p-2.5 text-xs dark:bg-[#3A2316]">
-                  <span className="font-medium text-[#9A3412] dark:text-[#FED7AA]">
-                    Substituir leads atuais pelos exemplos iniciais?
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmReset(false)}
-                    className="cursor-pointer rounded border border-[#6a381f]/25 bg-[#ffffb3] px-2.5 py-1 font-semibold text-[#6a381f]"
-                  >
-                    Não
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onResetDemo();
-                      setConfirmReset(false);
-                      onClose();
-                    }}
-                    className="cursor-pointer rounded bg-[#C2410C] px-2.5 py-1 font-semibold text-[#ffffb3]"
-                  >
-                    Sim, repor
-                  </button>
-                </div>
-              )}
-            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#6a381f]/15 pt-3 dark:border-[#ffffb3]/15">

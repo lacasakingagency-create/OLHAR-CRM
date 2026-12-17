@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { AgentId, AgentWithRuntime } from '../../features/ai/types/ai';
+import {
+  AgentId,
+  AgentWithRuntime,
+  LivePlatformSnapshot,
+} from '../../features/ai/types/ai';
 import {
   getSupabaseServerConfig,
   isSupabaseAuthRequired,
@@ -13,13 +17,14 @@ import {
 import { executeOlharChat, OrchestrationError } from '../orchestration/orchestrator';
 import {
   AiModelProvider,
-  isOpenAiConfiguredServer,
+  getActiveServerProviderInfo,
   synthesizeSpeechServer,
   transcribeAudioServer,
 } from '../providers/aiProvider';
 import { OLHAR_AGENTS } from './agents/definitions';
 import { INNGEST_FUNCTION_SPECS } from './inngestContracts';
 import { sharedIsolatedTestRepo } from './isolatedTestStore';
+import { sharedLiveWorkspaceRepo } from './liveWorkspaceStore';
 import { AiPersistenceRepository } from './supabaseContracts';
 import { SupabasePersistenceError } from './supabaseRepository';
 
@@ -46,6 +51,13 @@ const chatSchema = z.object({
   idempotencyKey: z.string().min(4),
   inputChannel: z.enum(['text', 'voice']).optional(),
   language: z.enum(['pt-PT', 'pt-BR', 'en-US', 'en-GB']).optional(),
+  platformSnapshot: z.record(z.string(), z.unknown()).optional(),
+});
+
+const syncSchema = z.object({
+  organizationId: z.string().min(1),
+  userId: z.string().min(1).optional(),
+  platformSnapshot: z.record(z.string(), z.unknown()),
 });
 
 const transcribeSchema = z.object({
@@ -63,12 +75,14 @@ const speakSchema = z.object({
   voice: z
     .enum(['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'])
     .optional(),
+  language: z.enum(['pt-PT', 'pt-BR', 'en-US', 'en-GB']).optional(),
 });
 
 export interface ApiResponseShape {
   status: number;
   headers?: Record<string, string>;
   body: unknown;
+  rawBody?: string;
 }
 
 export interface RouterRuntimeOptions {
@@ -86,18 +100,17 @@ export interface RouterRuntimeOptions {
 export function handleGetHealth(): ApiResponseShape {
   const supabaseConfigured = getSupabaseServerConfig() !== null;
   const authRequired = isSupabaseAuthRequired();
+  const providerInfo = getActiveServerProviderInfo();
   return {
     status: 200,
     body: {
       ok: true,
       service: 'olhar-ai-core',
-      environmentMode: authRequired ? 'supabase-auth' : 'isolated-test',
+      environmentMode: authRequired ? 'supabase-auth' : 'live-workspace',
       authRequired,
       supabaseServerConfigured: supabaseConfigured,
-      providerConfigured: isOpenAiConfiguredServer(),
-      activeProvider: isOpenAiConfiguredServer()
-        ? 'openai'
-        : 'test-deterministic',
+      providerConfigured: providerInfo.configured,
+      activeProvider: providerInfo.origin,
       inngestSpecsRegistered: INNGEST_FUNCTION_SPECS.length,
       timestamp: Date.now(),
     },
@@ -105,19 +118,18 @@ export function handleGetHealth(): ApiResponseShape {
 }
 
 export function handleGetAgents(
-  repo: AiPersistenceRepository = sharedIsolatedTestRepo,
+  repo: AiPersistenceRepository = sharedLiveWorkspaceRepo,
 ): ApiResponseShape {
   const agents: AgentWithRuntime[] = OLHAR_AGENTS.map((a) => ({
     ...a,
     metrics: repo.getAgentMetrics(a.id as AgentId),
   }));
+  const providerInfo = getActiveServerProviderInfo();
   return {
     status: 200,
     body: {
       agents,
-      providerOrigin: isOpenAiConfiguredServer()
-        ? 'openai'
-        : 'test-deterministic',
+      providerOrigin: providerInfo.origin,
     },
   };
 }
@@ -142,6 +154,7 @@ export async function handleGetContext(
   }
 
   const { repository, orgContext, authMode } = auth.context;
+  const supabaseServerConfigured = getSupabaseServerConfig() !== null;
 
   try {
     const [policy, leads] = await Promise.all([
@@ -153,7 +166,8 @@ export async function handleGetContext(
       status: 200,
       body: {
         authMode,
-        availableTestContexts:
+        supabaseServerConfigured,
+        availableContexts:
           authMode === 'isolated-test'
             ? sharedIsolatedTestRepo.getOrganizations()
             : [orgContext],
@@ -162,6 +176,12 @@ export async function handleGetContext(
         leads,
         inngestSpecs: INNGEST_FUNCTION_SPECS,
         supabaseReadyTables: [
+          'leads',
+          'lead_events',
+          'crm_settings',
+          'client_contacts',
+          'organizations',
+          'organization_members',
           'ai_agents',
           'ai_agent_assignments',
           'ai_conversations',
@@ -185,6 +205,55 @@ export async function handleGetContext(
       },
     };
   }
+}
+
+export async function handlePostSyncContext(
+  rawBody: unknown,
+  options?: RouterRuntimeOptions,
+): Promise<ApiResponseShape> {
+  const parsed = syncSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return {
+      status: 400,
+      body: {
+        error:
+          parsed.error.issues[0]?.message ||
+          'Payload inválido para sincronização de contexto.',
+      },
+    };
+  }
+
+  const auth = await verifyServerRequestAuth({
+    headers: options?.headers,
+    requestedOrganizationId: parsed.data.organizationId,
+    requestedUserId: parsed.data.userId,
+    overrideMode: options?.overrideAuthMode,
+    jwtVerifier: options?.jwtVerifier,
+    repositoryFactory: options?.repositoryFactory,
+    fallbackTestRepo: options?.fallbackTestRepo,
+  });
+
+  if (!auth.ok) {
+    return { status: auth.status, body: { error: auth.error, code: auth.code } };
+  }
+
+  const snapshot = parsed.data.platformSnapshot as unknown as LivePlatformSnapshot;
+  auth.context.repository.syncPlatformSnapshot?.(
+    auth.context.organizationId,
+    auth.context.authenticatedUserId,
+    snapshot,
+  );
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      syncedAt: Date.now(),
+      organizationId: auth.context.organizationId,
+      supabaseServerConfigured: getSupabaseServerConfig() !== null,
+      leadCount: Array.isArray(snapshot.leads) ? snapshot.leads.length : 0,
+    },
+  };
 }
 
 export async function handleGetConversations(
@@ -394,6 +463,9 @@ export async function handlePostChat(
         idempotencyKey: parsed.data.idempotencyKey,
         inputChannel: parsed.data.inputChannel,
         language: parsed.data.language,
+        platformSnapshot: parsed.data.platformSnapshot as
+          | LivePlatformSnapshot
+          | undefined,
       },
       {
         repo: auth.context.repository,
@@ -477,12 +549,16 @@ export async function handlePostTranscribe(
     };
   }
 
-  if (!isOpenAiConfiguredServer()) {
+  const voiceConfigured =
+    process.env.OLHAR_AI_DETERMINISTIC_TEST !== 'true' &&
+    getActiveServerProviderInfo().configured;
+
+  if (!voiceConfigured) {
     return {
       status: 501,
       body: {
         error:
-          'Transcrição no servidor via OpenAI indisponível (OPENAI_API_KEY não configurada). Utilize um browser compatível com reconhecimento de voz nativo (Chrome/Edge/Safari).',
+          'Transcrição no servidor indisponível (defina GEMINI_API_KEY ou OPENAI_API_KEY). Utilize um browser compatível com reconhecimento de voz nativo.',
         code: 'VOICE_SERVER_NOT_CONFIGURED',
       },
     };
@@ -500,7 +576,7 @@ export async function handlePostTranscribe(
       body: {
         text: result.text,
         model: result.model,
-        providerOrigin: 'openai',
+        providerOrigin: result.providerOrigin,
       },
     };
   } catch (err) {
@@ -540,12 +616,16 @@ export async function handlePostSpeak(
     return { status: auth.status, body: { error: auth.error, code: auth.code } };
   }
 
-  if (!isOpenAiConfiguredServer()) {
+  const voiceConfigured =
+    process.env.OLHAR_AI_DETERMINISTIC_TEST !== 'true' &&
+    getActiveServerProviderInfo().configured;
+
+  if (!voiceConfigured) {
     return {
       status: 501,
       body: {
         error:
-          'Síntese de voz no servidor OpenAI indisponível (OPENAI_API_KEY não configurada). A utilizar voz nativa do browser.',
+          'Síntese de voz no servidor indisponível (defina GEMINI_API_KEY ou OPENAI_API_KEY). A utilizar voz nativa do browser.',
         code: 'VOICE_TTS_SERVER_NOT_CONFIGURED',
       },
     };
@@ -555,6 +635,7 @@ export async function handlePostSpeak(
     const result = await synthesizeSpeechServer({
       text: parsed.data.text,
       voice: parsed.data.voice,
+      language: parsed.data.language,
     });
     return {
       status: 200,
@@ -562,7 +643,7 @@ export async function handlePostSpeak(
         audioBase64: result.audioBase64,
         mimeType: result.mimeType,
         model: result.model,
-        providerOrigin: 'openai',
+        providerOrigin: result.providerOrigin,
       },
     };
   } catch (err) {

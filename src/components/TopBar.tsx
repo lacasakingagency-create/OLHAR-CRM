@@ -7,6 +7,7 @@ import {
   Columns3,
   List,
   LogOut,
+  PhoneCall,
   Plus,
   Settings,
   User,
@@ -60,6 +61,7 @@ export function TopBar({
     { id: 'hoje', label: urgentCount > 0 ? `Hoje (${urgentCount})` : 'Hoje' },
     { id: 'agenda', label: agendaCount > 0 ? `Agenda (${agendaCount})` : 'Agenda' },
     { id: 'lista', label: 'Lista' },
+    { id: 'comunicacao', label: 'Comunicação' },
     { id: 'ai', label: 'OLHAR AI' },
   ];
 
@@ -84,7 +86,7 @@ export function TopBar({
           {/* Zone 2: Clean single-line text navigation links */}
           <nav
             aria-label="Navegação principal"
-            className="hidden items-center gap-7 md:flex"
+            className="hidden items-center gap-6 lg:gap-7 md:flex"
           >
             {navItems.map((item) => {
               const active = view === item.id;
@@ -112,7 +114,7 @@ export function TopBar({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="shrink-0 cursor-pointer whitespace-nowrap py-4 text-sm font-medium text-[#6a381f]/70 transition-colors hover:text-[#6a381f] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:text-[#ffffb3]/70 dark:hover:text-[#ffffb3]"
+              className="hidden shrink-0 cursor-pointer whitespace-nowrap py-4 text-sm font-medium text-[#6a381f]/70 transition-colors hover:text-[#6a381f] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:text-[#ffffb3]/70 dark:hover:text-[#ffffb3] xl:inline-flex"
             >
               Definições
             </button>
@@ -254,6 +256,18 @@ export function TopBar({
           </button>
           <button
             type="button"
+            onClick={() => onChangeView('comunicacao')}
+            className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+              view === 'comunicacao'
+                ? 'font-bold text-[#6a381f] dark:text-[#ffffb3]'
+                : 'text-[#6a381f]/70 dark:text-[#ffffb3]/70'
+            }`}
+          >
+            <PhoneCall className="h-5 w-5" aria-hidden="true" />
+            <span>Comun.</span>
+          </button>
+          <button
+            type="button"
             onClick={() => onChangeView('ai')}
             className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
               view === 'ai'
@@ -263,14 +277,6 @@ export function TopBar({
           >
             <Bot className="h-5 w-5" aria-hidden="true" />
             <span>OLHAR AI</span>
-          </button>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-[#6a381f]/70 dark:text-[#ffffb3]/70"
-          >
-            <Settings className="h-5 w-5" aria-hidden="true" />
-            <span>Config.</span>
           </button>
         </div>
       </nav>

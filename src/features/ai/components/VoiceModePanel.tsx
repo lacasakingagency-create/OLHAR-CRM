@@ -34,7 +34,7 @@ interface VoiceModePanelProps {
   agentSpecialty: string;
   organizationId: string;
   userId: string;
-  providerOrigin: ProviderOrigin;
+  providerOrigin: ProviderOrigin | 'unavailable';
   agents: AgentWithRuntime[];
   language: AiLanguage;
   onChangeLanguage: (lang: AiLanguage) => void;
@@ -225,14 +225,15 @@ export function VoiceModePanel({
         }
       };
 
-      // Tenta síntese OpenAI no servidor quando configurada
-      if (providerOrigin === 'openai') {
+      // Tenta síntese no servidor (OpenAI ou Gemini) quando configurada
+      if (providerOrigin === 'openai' || providerOrigin === 'gemini') {
         try {
           const res = await speakAiTextServer({
             organizationId,
             userId,
             text: replyText,
             voice: 'nova',
+            language,
           });
           if (!mountedRef.current) return;
           const audio = new Audio(`data:${res.mimeType};base64,${res.audioBase64}`);
@@ -526,7 +527,7 @@ export function VoiceModePanel({
               {agentSpecialty} ·{' '}
               {isSpeechRecognitionSupported()
                 ? 'Reconhecimento de voz em tempo real'
-                : 'Gravação de áudio (requer OpenAI Whisper no servidor)'}
+                : 'Gravação e transcrição inteligente no servidor'}
             </p>
           </div>
         </div>

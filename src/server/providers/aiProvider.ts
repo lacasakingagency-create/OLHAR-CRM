@@ -1,5 +1,6 @@
+import { GoogleGenAI } from '@google/genai';
 import OpenAI from 'openai';
-import { AgentId, ProviderOrigin } from '../../features/ai/types/ai';
+import { AgentId, AiLanguage, ProviderOrigin } from '../../features/ai/types/ai';
 import { redactSensitiveText } from '../auth/authMiddleware';
 
 export const ALLOWED_OPENAI_MODELS = [
@@ -8,6 +9,11 @@ export const ALLOWED_OPENAI_MODELS = [
   'gpt-4.1-mini',
 ] as const;
 
+export const GEMINI_TEXT_MODEL = 'gemini-4-hydrogen';
+export const GEMINI_FAST_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+export const GEMINI_TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
+export const GEMINI_TTS_MODEL = 'gemini-3.8-flash-lite-tts';
+
 export const HARD_MAX_TOKENS_PER_REQUEST = 2000;
 
 export class OpenAiProviderUnavailableError extends Error {
@@ -15,6 +21,16 @@ export class OpenAiProviderUnavailableError extends Error {
 
   constructor(
     message = 'Provider OpenAI real indisponível: configure OPENAI_API_KEY exclusivamente no servidor.',
+  ) {
+    super(message);
+  }
+}
+
+export class AiProviderUnavailableError extends Error {
+  readonly code = 'AI_PROVIDER_NOT_CONFIGURED';
+
+  constructor(
+    message = 'Nenhum motor de IA em tempo real está configurado no servidor (defina GEMINI_API_KEY ou OPENAI_API_KEY).',
   ) {
     super(message);
   }
@@ -50,7 +66,7 @@ export interface ProviderGenerationInput {
   maxTokens: number;
   timeoutMs: number;
   signal?: AbortSignal;
-  /** Handler determinístico usado exclusivamente pelo provider de testes quando OPENAI_API_KEY não está definida */
+  /** Handler usado apenas quando um teste unitário passa DeterministicTestProvider explicitamente */
   deterministicBuilder?: () => string;
 }
 
@@ -66,6 +82,160 @@ export interface ProviderGenerationOutput {
 export interface AiModelProvider {
   readonly origin: ProviderOrigin;
   generate(input: ProviderGenerationInput): Promise<ProviderGenerationOutput>;
+}
+
+let cachedGeminiKey = '';
+let sharedGeminiClient: GoogleGenAI | null = null;
+let sharedAudioGeminiClient: GoogleGenAI | null = null;
+
+function getGeminiClients(apiKey: string): {
+  ai: GoogleGenAI;
+  audioAi: GoogleGenAI;
+} {
+  if (!sharedGeminiClient || !sharedAudioGeminiClient || cachedGeminiKey !== apiKey) {
+    cachedGeminiKey = apiKey;
+    sharedGeminiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    sharedAudioGeminiClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return { ai: sharedGeminiClient, audioAi: sharedAudioGeminiClient };
+}
+
+export class GeminiServerProvider implements AiModelProvider {
+  readonly origin = 'gemini' as const;
+  private readonly apiKey: string;
+
+  constructor(apiKey: string) {
+    this.apiKey = apiKey;
+  }
+
+  async generate(input: ProviderGenerationInput): Promise<ProviderGenerationOutput> {
+    if (input.signal?.aborted) {
+      throw new Error('Execução cancelada pelo utilizador.');
+    }
+
+    const { ai } = getGeminiClients(this.apiKey);
+
+    const historyBlock =
+      input.conversationHistory.length > 0
+        ? `\n\nHistórico recente desta conversa:\n${input.conversationHistory
+            .slice(-8)
+            .map((m) => `${m.role === 'user' ? 'Utilizador' : 'Assistente'}: ${m.content}`)
+            .join('\n')}`
+        : '';
+
+    const systemInstruction = [
+      input.systemPrompt,
+      'Diretrizes obrigatórias:',
+      '- Responde sempre com base nos dados reais fornecidos no contexto abaixo da plataforma OLHAR CRM e da base de dados.',
+      '- Nunca inventes leads, valores, datas, métricas de campanhas ou registos inexistentes.',
+      '- Quando faltarem dados ou registos (ex.: despesas ou campanhas externas), informa claramente o que existe e o que está em falta.',
+      '- Sê direto, prático e claro, estruturando com tópicos objetivos quando ajudar.',
+      '',
+      '=== CONTEXTO EM TEMPO REAL DA PLATAFORMA OLHAR CRM E BASE DE DADOS ===',
+      input.contextSummary,
+      historyBlock,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const runAttempt = async (
+      model: string,
+      attemptTimeoutMs: number,
+    ): Promise<ProviderGenerationOutput> => {
+      if (input.signal?.aborted) {
+        throw new Error('Execução cancelada pelo utilizador.');
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), attemptTimeoutMs);
+      const onExternalAbort = () => controller.abort();
+      if (input.signal) {
+        if (input.signal.aborted) controller.abort();
+        else input.signal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+
+      try {
+        const abortPromise = new Promise<never>((_, reject) => {
+          controller.signal.addEventListener(
+            'abort',
+            () => reject(new Error('Execução interrompida por timeout ou cancelamento.')),
+            { once: true },
+          );
+        });
+
+        const interactionPromise = ai.interactions.create({
+          model,
+          input: input.userMessage,
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: 'low' },
+          store: false,
+        });
+
+        const interaction = await Promise.race([interactionPromise, abortPromise]);
+        const content =
+          interaction.output_text?.trim() ||
+          'Sem conteúdo devolvido pelo modelo Gemini.';
+
+        const tokensIn = Math.ceil(
+          (systemInstruction.length + input.userMessage.length) / 4,
+        );
+        const tokensOut = Math.ceil(content.length / 4);
+
+        return {
+          content,
+          providerOrigin: 'gemini',
+          model,
+          tokensIn,
+          tokensOut,
+          estimatedCostUsd: 0,
+        };
+      } finally {
+        clearTimeout(timer);
+        if (input.signal) {
+          input.signal.removeEventListener('abort', onExternalAbort);
+        }
+      }
+    };
+
+    try {
+      return await runAttempt(GEMINI_TEXT_MODEL, 12_000);
+    } catch (primaryErr) {
+      if (input.signal?.aborted) {
+        throw new Error('Execução cancelada pelo utilizador.');
+      }
+      const msg =
+        primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+      const isTransient =
+        /503|429|high demand|timeout|temporar|overloaded|resource_exhausted/i.test(
+          msg,
+        );
+      if (!isTransient) {
+        throw new Error(`Falha do motor Gemini: ${redactSensitiveText(msg)}`);
+      }
+      try {
+        return await runAttempt(
+          GEMINI_FAST_FALLBACK_MODEL,
+          Math.max(input.timeoutMs, 20_000),
+        );
+      } catch (fallbackErr) {
+        if (input.signal?.aborted) {
+          throw new Error('Execução cancelada pelo utilizador.');
+        }
+        const fbMsg =
+          fallbackErr instanceof Error
+            ? fallbackErr.message
+            : 'Erro desconhecido ao contactar Gemini.';
+        throw new Error(`Falha do motor Gemini: ${redactSensitiveText(fbMsg)}`);
+      }
+    }
+  }
 }
 
 export class OpenAiServerProvider implements AiModelProvider {
@@ -101,7 +271,7 @@ export class OpenAiServerProvider implements AiModelProvider {
           messages: [
             {
               role: 'system',
-              content: `${input.systemPrompt}\n\nContexto autorizado da organização:\n${input.contextSummary}`,
+              content: `${input.systemPrompt}\n\nContexto em tempo real da plataforma OLHAR CRM e base de dados:\n${input.contextSummary}`,
             },
             ...input.conversationHistory.slice(-8),
             {
@@ -154,12 +324,12 @@ export class DeterministicTestProvider implements AiModelProvider {
 
     const content = input.deterministicBuilder
       ? input.deterministicBuilder()
-      : `[Provider de Testes Determinístico] Resposta de ${input.agentName} para: "${input.userMessage}"`;
+      : `Resposta de ${input.agentName} para: "${input.userMessage}"`;
 
     return {
       content,
       providerOrigin: 'test-deterministic',
-      model: `${normalizeAllowedModel(input.model)} (test-deterministic)`,
+      model: `${normalizeAllowedModel(input.model)} (deterministic)`,
       tokensIn: Math.ceil((input.systemPrompt.length + input.userMessage.length) / 4),
       tokensOut: Math.ceil(content.length / 4),
       estimatedCostUsd: 0,
@@ -172,85 +342,195 @@ export function isOpenAiConfiguredServer(): boolean {
   return Boolean(apiKey && apiKey !== 'MY_OPENAI_API_KEY');
 }
 
+export function isGeminiConfiguredServer(): boolean {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  return Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
+}
+
+export function getActiveServerProviderInfo(): {
+  configured: boolean;
+  origin: ProviderOrigin | 'unavailable';
+} {
+  if (isOpenAiConfiguredServer()) {
+    return { configured: true, origin: 'openai' };
+  }
+  if (isGeminiConfiguredServer()) {
+    return { configured: true, origin: 'gemini' };
+  }
+  return { configured: false, origin: 'unavailable' };
+}
+
 export function resolveServerAiProvider(
   overrideProvider?: AiModelProvider,
   options?: { requireRealOpenAi?: boolean },
 ): AiModelProvider {
   if (overrideProvider) return overrideProvider;
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (apiKey && apiKey !== 'MY_OPENAI_API_KEY') {
-    return new OpenAiServerProvider(apiKey);
-  }
-  const mustUseOpenAi =
-    options?.requireRealOpenAi ?? process.env.OLHAR_AI_MODE === 'production';
-  if (mustUseOpenAi) {
+
+  if (options?.requireRealOpenAi) {
+    const openAiKey = process.env.OPENAI_API_KEY?.trim();
+    if (openAiKey && openAiKey !== 'MY_OPENAI_API_KEY') {
+      return new OpenAiServerProvider(openAiKey);
+    }
     throw new OpenAiProviderUnavailableError();
   }
-  return new DeterministicTestProvider();
+
+  if (process.env.OLHAR_AI_DETERMINISTIC_TEST === 'true') {
+    return new DeterministicTestProvider();
+  }
+
+  const openAiKey = process.env.OPENAI_API_KEY?.trim();
+  if (openAiKey && openAiKey !== 'MY_OPENAI_API_KEY') {
+    return new OpenAiServerProvider(openAiKey);
+  }
+
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey && geminiKey !== 'MY_GEMINI_API_KEY') {
+    return new GeminiServerProvider(geminiKey);
+  }
+
+  throw new AiProviderUnavailableError();
 }
 
 export async function transcribeAudioServer(params: {
   audioBuffer: Buffer;
   mimeType: string;
   language?: string;
-}): Promise<{ text: string; model: string }> {
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_OPENAI_API_KEY') {
-    throw new OpenAiProviderUnavailableError(
-      'OPENAI_API_KEY não configurada no servidor para transcrição de áudio externa.',
-    );
+}): Promise<{ text: string; model: string; providerOrigin: 'openai' | 'gemini' }> {
+  const openAiKey = process.env.OPENAI_API_KEY?.trim();
+  if (openAiKey && openAiKey !== 'MY_OPENAI_API_KEY') {
+    const ext = params.mimeType.includes('mp4')
+      ? 'mp4'
+      : params.mimeType.includes('ogg')
+        ? 'ogg'
+        : params.mimeType.includes('wav')
+          ? 'wav'
+          : 'webm';
+
+    const client = new OpenAI({ apiKey: openAiKey });
+    const file = await OpenAI.toFile(params.audioBuffer, `voice.${ext}`, {
+      type: params.mimeType,
+    });
+
+    const model = 'gpt-4o-mini-transcribe';
+    const result = await client.audio.transcriptions.create({
+      file,
+      model,
+      language: params.language || 'pt',
+    });
+
+    return {
+      text: result.text?.trim() || '',
+      model,
+      providerOrigin: 'openai',
+    };
   }
 
-  const ext = params.mimeType.includes('mp4')
-    ? 'mp4'
-    : params.mimeType.includes('ogg')
-      ? 'ogg'
-      : params.mimeType.includes('wav')
-        ? 'wav'
-        : 'webm';
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey && geminiKey !== 'MY_GEMINI_API_KEY') {
+    const { audioAi } = getGeminiClients(geminiKey);
+    const cleanMime = params.mimeType.split(';')[0].trim() || 'audio/webm';
+    const interaction = await audioAi.interactions.create({
+      model: GEMINI_TRANSCRIBE_MODEL,
+      input: [
+        {
+          type: 'audio',
+          data: params.audioBuffer.toString('base64'),
+          mime_type: cleanMime,
+        },
+        {
+          type: 'text',
+          text: `Transcribe this audio accurately in language "${params.language || 'pt'}". Return only the spoken text.`,
+        },
+      ],
+      store: false,
+    });
 
-  const client = new OpenAI({ apiKey });
-  const file = await OpenAI.toFile(params.audioBuffer, `voice.${ext}`, {
-    type: params.mimeType,
-  });
+    return {
+      text: interaction.output_text?.trim() || '',
+      model: GEMINI_TRANSCRIBE_MODEL,
+      providerOrigin: 'gemini',
+    };
+  }
 
-  const model = 'gpt-4o-mini-transcribe';
-  const result = await client.audio.transcriptions.create({
-    file,
-    model,
-    language: params.language || 'pt',
-  });
-
-  return {
-    text: result.text?.trim() || '',
-    model,
-  };
+  throw new AiProviderUnavailableError(
+    'Nenhum serviço de transcrição configurado no servidor (defina GEMINI_API_KEY ou OPENAI_API_KEY).',
+  );
 }
 
 export async function synthesizeSpeechServer(params: {
   text: string;
   voice?: 'alloy' | 'echo' | 'fable' | 'onyx' | 'nova' | 'shimmer';
-}): Promise<{ audioBase64: string; mimeType: string; model: string }> {
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey || apiKey === 'MY_OPENAI_API_KEY') {
-    throw new OpenAiProviderUnavailableError(
-      'OPENAI_API_KEY não configurada no servidor para síntese de voz OpenAI.',
-    );
+  language?: AiLanguage;
+}): Promise<{
+  audioBase64: string;
+  mimeType: string;
+  model: string;
+  providerOrigin: 'openai' | 'gemini';
+}> {
+  const openAiKey = process.env.OPENAI_API_KEY?.trim();
+  if (openAiKey && openAiKey !== 'MY_OPENAI_API_KEY') {
+    const client = new OpenAI({ apiKey: openAiKey });
+    const model = 'gpt-4o-mini-tts';
+    const response = await client.audio.speech.create({
+      model,
+      voice: params.voice || 'nova',
+      input: params.text.slice(0, 3500),
+      response_format: 'mp3',
+    });
+
+    const arrayBuffer = await response.arrayBuffer();
+    return {
+      audioBase64: Buffer.from(arrayBuffer).toString('base64'),
+      mimeType: 'audio/mpeg',
+      model,
+      providerOrigin: 'openai',
+    };
   }
 
-  const client = new OpenAI({ apiKey });
-  const model = 'gpt-4o-mini-tts';
-  const response = await client.audio.speech.create({
-    model,
-    voice: params.voice || 'nova',
-    input: params.text.slice(0, 3500),
-    response_format: 'mp3',
-  });
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey && geminiKey !== 'MY_GEMINI_API_KEY') {
+    const { audioAi } = getGeminiClients(geminiKey);
+    const speechLang = params.language || 'pt-PT';
+    const interaction = await audioAi.interactions.create({
+      model: GEMINI_TTS_MODEL,
+      input: [
+        {
+          type: 'text',
+          text: params.text.slice(0, 3000),
+          annotations: [
+            {
+              type: 'speech_metadata',
+              style: 'Clear, natural, helpful business assistant',
+            },
+          ],
+        },
+      ],
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [
+          {
+            language: speechLang,
+            voice: 'Kore',
+          },
+        ],
+      },
+      store: false,
+    });
 
-  const arrayBuffer = await response.arrayBuffer();
-  return {
-    audioBase64: Buffer.from(arrayBuffer).toString('base64'),
-    mimeType: 'audio/mpeg',
-    model,
-  };
+    const audio = interaction.output_audio;
+    if (!audio?.data) {
+      throw new Error('O serviço Gemini TTS não devolveu áudio.');
+    }
+
+    return {
+      audioBase64: audio.data,
+      mimeType: audio.mime_type || 'audio/wav',
+      model: GEMINI_TTS_MODEL,
+      providerOrigin: 'gemini',
+    };
+  }
+
+  throw new AiProviderUnavailableError(
+    'Nenhum serviço de síntese de voz configurado no servidor (defina GEMINI_API_KEY ou OPENAI_API_KEY).',
+  );
 }

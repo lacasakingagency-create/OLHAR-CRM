@@ -14,9 +14,11 @@ import {
   IsolatedLeadRecord,
   IsolatedMarketingMetric,
   IsolatedOrgContext,
+  LivePlatformSnapshot,
   OrgRole,
   ProviderOrigin,
 } from '../../features/ai/types/ai';
+import { sharedLiveWorkspaceRepo } from './liveWorkspaceStore';
 import {
   AiPersistenceRepository,
   SupabaseAiAgentRunRow,
@@ -47,10 +49,20 @@ function throwIfError(
   }
 }
 
+function isMissingRelationError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return (
+    error.code === '42P01' ||
+    error.code === 'PGRST205' ||
+    /does not exist|schema cache/i.test(error.message || '')
+  );
+}
+
 export class SupabaseAiRepository implements AiPersistenceRepository {
   readonly mode = 'supabase' as const;
   private client: SupabaseClient;
   private runtimeMetrics = new Map<AgentId, AgentMetrics>();
+  private snapshots = new Map<string, LivePlatformSnapshot>();
 
   constructor(client: SupabaseClient) {
     this.client = client;
@@ -75,10 +87,39 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     return new SupabaseAiRepository(client);
   }
 
+  syncPlatformSnapshot(
+    organizationId: string,
+    _userId: string,
+    snapshot: LivePlatformSnapshot,
+  ): void {
+    this.snapshots.set(organizationId, {
+      ...snapshot,
+      syncedAt: Date.now(),
+    });
+  }
+
+  getPlatformSnapshot(organizationId: string): LivePlatformSnapshot | null {
+    return this.snapshots.get(organizationId) || null;
+  }
+
   async resolveOrgContext(
     organizationId: string,
     userId: string,
   ): Promise<IsolatedOrgContext | null> {
+    if (organizationId.startsWith('user-')) {
+      if (organizationId !== `user-${userId}`) return null;
+      const snap = this.snapshots.get(organizationId);
+      return {
+        organizationId,
+        organizationName: snap?.crmSettings?.sellerName
+          ? `OLHAR CRM — ${snap.crmSettings.sellerName}`
+          : 'OLHAR CRM (Supabase)',
+        userId,
+        userName: snap?.user?.name || userId,
+        role: 'owner',
+      };
+    }
+
     const { data: membership, error: memberErr } = await this.client
       .from('organization_members')
       .select('organization_id, user_id, role, status, display_name')
@@ -109,18 +150,24 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
   }
 
   async getLeadsForOrg(organizationId: string): Promise<IsolatedLeadRecord[]> {
+    const isPersonal = organizationId.startsWith('user-');
+    const filterCol = isPersonal ? 'user_id' : 'organization_id';
+    const filterVal = isPersonal
+      ? organizationId.slice('user-'.length)
+      : organizationId;
+
     const [{ data: leadRows, error: leadsErr }, { data: eventRows, error: evErr }] =
       await Promise.all([
         this.client
           .from('leads')
           .select('*')
-          .eq('organization_id', organizationId)
+          .eq(filterCol, filterVal)
           .order('updated_at', { ascending: false })
           .limit(100),
         this.client
           .from('lead_events')
           .select('*')
-          .eq('organization_id', organizationId)
+          .eq(filterCol, filterVal)
           .order('t', { ascending: true })
           .limit(500),
       ]);
@@ -138,13 +185,14 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
         type: String(ev.type),
         res: String(ev.res),
         note: String(ev.note || ''),
+        appt: ev.appt !== null && ev.appt !== undefined ? Number(ev.appt) : null,
       });
       eventsByLead.set(lid, list);
     }
 
     return (leadRows || []).map((row) => ({
       id: String(row.id),
-      organizationId: String(row.organization_id),
+      organizationId: String(row.organization_id || organizationId),
       name: String(row.name),
       contact: String(row.contact || ''),
       phone: String(row.phone || ''),
@@ -158,6 +206,7 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
           : undefined,
       generalNotes: row.general_notes ? String(row.general_notes) : undefined,
       nextActionLabel: row.next_label ? String(row.next_label) : undefined,
+      nextActionTopic: row.next_topic ? String(row.next_topic) : undefined,
       nextActionAt:
         row.next_t !== null && row.next_t !== undefined
           ? Number(row.next_t)
@@ -172,18 +221,24 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     organizationId: string,
     leadId: string,
   ): Promise<IsolatedLeadRecord | null> {
+    const isPersonal = organizationId.startsWith('user-');
+    const filterCol = isPersonal ? 'user_id' : 'organization_id';
+    const filterVal = isPersonal
+      ? organizationId.slice('user-'.length)
+      : organizationId;
+
     const [{ data: row, error: leadErr }, { data: eventRows, error: evErr }] =
       await Promise.all([
         this.client
           .from('leads')
           .select('*')
-          .eq('organization_id', organizationId)
+          .eq(filterCol, filterVal)
           .eq('id', leadId)
           .maybeSingle(),
         this.client
           .from('lead_events')
           .select('*')
-          .eq('organization_id', organizationId)
+          .eq(filterCol, filterVal)
           .eq('lead_id', leadId)
           .order('t', { ascending: true }),
       ]);
@@ -194,7 +249,7 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
 
     return {
       id: String(row.id),
-      organizationId: String(row.organization_id),
+      organizationId: String(row.organization_id || organizationId),
       name: String(row.name),
       contact: String(row.contact || ''),
       phone: String(row.phone || ''),
@@ -208,6 +263,7 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
           : undefined,
       generalNotes: row.general_notes ? String(row.general_notes) : undefined,
       nextActionLabel: row.next_label ? String(row.next_label) : undefined,
+      nextActionTopic: row.next_topic ? String(row.next_topic) : undefined,
       nextActionAt:
         row.next_t !== null && row.next_t !== undefined
           ? Number(row.next_t)
@@ -218,6 +274,7 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
         type: String(ev.type),
         res: String(ev.res),
         note: String(ev.note || ''),
+        appt: ev.appt !== null && ev.appt !== undefined ? Number(ev.appt) : null,
       })),
       createdAt: Number(row.created_at),
       updatedAt: Number(row.updated_at),
@@ -227,8 +284,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
   async getMarketingForOrg(
     _organizationId: string,
   ): Promise<IsolatedMarketingMetric[]> {
-    // Enquanto a tabela de campanhas de marketing não existir em schema,
-    // devolve array vazio sem fabricar métricas.
     return [];
   }
 
@@ -236,6 +291,8 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     organizationId: string,
   ): Promise<IsolatedFinanceRecord[]> {
     const leads = await this.getLeadsForOrg(organizationId);
+    const currency =
+      this.snapshots.get(organizationId)?.crmSettings?.currencySymbol || 'Kz';
     const wonValue = leads
       .filter((l) => l.stage === 'Ganho')
       .reduce((sum, l) => sum + (l.estimatedValue || 0), 0);
@@ -253,7 +310,7 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
         type: 'revenue',
         label: 'Negócios ganhos no CRM',
         amount: wonValue,
-        currency: 'Kz',
+        currency,
         periodLabel: 'Acumulado CRM',
       });
     }
@@ -264,7 +321,7 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
         type: 'forecast',
         label: 'Pipeline ativo em negociação',
         amount: activeForecast,
-        currency: 'Kz',
+        currency,
         periodLabel: 'Pipeline atual',
       });
     }
@@ -276,6 +333,7 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     userId: string,
     agentId: AgentId,
   ): Promise<boolean> {
+    if (organizationId.startsWith('user-')) return true;
     const { data, error } = await this.client
       .from('ai_agent_assignments')
       .select('can_use')
@@ -284,14 +342,16 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
       .eq('agent_id', agentId)
       .maybeSingle();
 
+    if (isMissingRelationError(error)) return true;
     throwIfError(error, 'ai_agent_assignments');
-    // Se não houver registo explícito de restrição, permite por omissão para membros ativos;
-    // se houver registo com can_use === false, nega explicitamente.
     if (!data) return true;
     return Boolean(data.can_use);
   }
 
   async getPolicy(organizationId: string): Promise<AiExecutionPolicy> {
+    if (organizationId.startsWith('user-')) {
+      return sharedLiveWorkspaceRepo.getPolicy(organizationId);
+    }
     const { data, error } = await this.client
       .from('ai_execution_policies')
       .select('*')
@@ -319,7 +379,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
       organizationId: row.organization_id,
       allowChat: Boolean(row.allow_chat),
       allowAssistedMode: Boolean(row.allow_assisted ?? true),
-      // Nesta fase permanece sempre false no código mesmo se tabela existir
       allowAutonomousMode: false,
       allowExternalActions: false,
       maxTokensPerRequest: Number(row.max_tokens_per_request || 1400),
@@ -331,6 +390,9 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     organizationId: string,
     conversationId: string,
   ): Promise<AiConversation | null> {
+    if (organizationId.startsWith('user-')) {
+      return sharedLiveWorkspaceRepo.getConversation(organizationId, conversationId);
+    }
     const { data, error } = await this.client
       .from('ai_conversations')
       .select('*')
@@ -359,6 +421,9 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     organizationId: string,
     userId: string,
   ): Promise<AiConversation[]> {
+    if (organizationId.startsWith('user-')) {
+      return sharedLiveWorkspaceRepo.listConversations(organizationId, userId);
+    }
     const { data, error } = await this.client
       .from('ai_conversations')
       .select('*')
@@ -384,6 +449,10 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
   }
 
   async saveConversation(conversation: AiConversation): Promise<void> {
+    if (conversation.organizationId.startsWith('user-')) {
+      await sharedLiveWorkspaceRepo.saveConversation(conversation);
+      return;
+    }
     const row: SupabaseAiConversationRow = {
       id: conversation.id,
       organization_id: conversation.organizationId,
@@ -405,6 +474,9 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     organizationId: string,
     conversationId: string,
   ): Promise<AiMessage[]> {
+    if (organizationId.startsWith('user-')) {
+      return sharedLiveWorkspaceRepo.listMessages(organizationId, conversationId);
+    }
     const { data, error } = await this.client
       .from('ai_messages')
       .select('*')
@@ -446,6 +518,10 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
   }
 
   async saveMessage(message: AiMessage): Promise<void> {
+    if (message.organizationId.startsWith('user-')) {
+      await sharedLiveWorkspaceRepo.saveMessage(message);
+      return;
+    }
     const row: SupabaseAiMessageRow = {
       id: message.id,
       organization_id: message.organizationId,
@@ -477,6 +553,12 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     organizationId: string,
     idempotencyKey: string,
   ): Promise<AiAgentRun | null> {
+    if (organizationId.startsWith('user-')) {
+      return sharedLiveWorkspaceRepo.findRunByIdempotencyKey(
+        organizationId,
+        idempotencyKey,
+      );
+    }
     const { data, error } = await this.client
       .from('ai_agent_runs')
       .select('*')
@@ -510,6 +592,9 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     organizationId: string,
     userId: string,
   ): Promise<number> {
+    if (organizationId.startsWith('user-')) {
+      return sharedLiveWorkspaceRepo.countRunsLastHour(organizationId, userId);
+    }
     const oneHourAgoIso = new Date(Date.now() - 3600 * 1000).toISOString();
     const { count, error } = await this.client
       .from('ai_agent_runs')
@@ -523,6 +608,10 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
   }
 
   async saveRun(run: AiAgentRun): Promise<void> {
+    if (run.organizationId.startsWith('user-')) {
+      await sharedLiveWorkspaceRepo.saveRun(run);
+      return;
+    }
     const row: SupabaseAiAgentRunRow = {
       id: run.id,
       organization_id: run.organizationId,
@@ -585,6 +674,10 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
   }
 
   async appendAuditLog(log: AiAuditLog): Promise<void> {
+    if (log.organizationId.startsWith('user-')) {
+      await sharedLiveWorkspaceRepo.appendAuditLog(log);
+      return;
+    }
     const row: SupabaseAiAuditLogRow = {
       id: log.id,
       organization_id: log.organizationId,
@@ -606,6 +699,9 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
   }
 
   async listAuditLogs(organizationId: string): Promise<AiAuditLog[]> {
+    if (organizationId.startsWith('user-')) {
+      return sharedLiveWorkspaceRepo.listAuditLogs(organizationId);
+    }
     const { data, error } = await this.client
       .from('ai_audit_logs')
       .select('*')

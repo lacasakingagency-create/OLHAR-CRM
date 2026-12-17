@@ -22,7 +22,9 @@ export function NewLeadModal({
   const [contact, setContact] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [product, setProduct] = useState(settings.products[0] || 'RedeAula');
+  const [product, setProduct] = useState(
+    settings.products[0] || 'Serviço Principal',
+  );
   const [source, setSource] = useState(settings.sources[0] || 'Visita');
   const [stage, setStage] = useState<Stage>(defaultStage);
   const [estimatedValue, setEstimatedValue] = useState('');
@@ -37,7 +39,7 @@ export function NewLeadModal({
     setContact('');
     setPhone('');
     setEmail('');
-    setProduct(settings.products[0] || 'RedeAula');
+    setProduct(settings.products[0] || 'Serviço Principal');
     setSource(settings.sources[0] || 'Visita');
     setStage(defaultStage);
     setEstimatedValue('');
@@ -151,7 +153,7 @@ export function NewLeadModal({
                 autoFocus
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Ex: Colégio Esperança"
+                placeholder="Ex: Empresa Horizonte Lda"
                 className="min-h-[42px] w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
               />
             </div>
@@ -317,7 +319,7 @@ export function NewLeadModal({
                   type="text"
                   value={nextLabel}
                   onChange={(e) => setNextLabel(e.target.value)}
-                  placeholder="Ex: Ligar para apresentar RedeAula"
+                  placeholder="Ex: Ligar para apresentar proposta comercial"
                   className="min-h-[42px] w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
                 />
               </div>

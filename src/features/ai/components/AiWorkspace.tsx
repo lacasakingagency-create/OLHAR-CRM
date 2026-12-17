@@ -1,18 +1,29 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   AudioLines,
   Bot,
+  Database,
   MessageSquarePlus,
   Mic,
   MicOff,
   Send,
   Shield,
   Square,
-  Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { STAGES } from '../../../data/initialData';
+import { AuthUser, CrmSettings, Lead, ViewMode } from '../../../types/crm';
+import {
+  formatFullDateTimePt,
+  getActionTiming,
+  getConsecutiveFails,
+  getEndOfToday,
+  getIdleDays,
+  isTerminalStage,
+  sortEventsDesc,
+} from '../../../utils/crmHelpers';
 import {
   AiContextResponse,
   fetchAiAgents,
@@ -22,6 +33,7 @@ import {
   getAgentDisplayLabel,
   sendAiChatMessage,
   speakAiTextServer,
+  syncAiPlatformSnapshot,
   transcribeAiAudio,
 } from '../services/aiClient';
 import {
@@ -31,8 +43,11 @@ import {
   AiConversation,
   AiLanguage,
   AiMessage,
+  CrmAiMutation,
   ExecutionMode,
   InputChannel,
+  LivePlatformAgendaEntry,
+  LivePlatformSnapshot,
   ProviderOrigin,
 } from '../types/ai';
 import {
@@ -50,16 +65,48 @@ import { VoiceModePanel } from './VoiceModePanel';
 
 type WorkspaceTab = 'chat' | 'agents' | 'audit';
 
-export function AiWorkspace() {
+interface AiWorkspaceProps {
+  authUser: AuthUser;
+  leads: Lead[];
+  settings: CrmSettings;
+  activeView: ViewMode;
+  isSupabaseClientConfigured: boolean;
+  onApplyCrmMutations?: (mutations: CrmAiMutation[]) => void;
+}
+
+const DEFAULT_DB_TABLES = [
+  'leads',
+  'lead_events',
+  'crm_settings',
+  'client_contacts',
+  'organizations',
+  'organization_members',
+  'ai_agents',
+  'ai_agent_assignments',
+  'ai_conversations',
+  'ai_messages',
+  'ai_agent_runs',
+  'ai_execution_policies',
+  'ai_audit_logs',
+];
+
+export function AiWorkspace({
+  authUser,
+  leads,
+  settings,
+  activeView,
+  isSupabaseClientConfigured,
+  onApplyCrmMutations,
+}: AiWorkspaceProps) {
+  const organizationId = `user-${authUser.id}`;
+  const userId = authUser.id;
+
   const [tab, setTab] = useState<WorkspaceTab>('chat');
   const [agents, setAgents] = useState<AgentWithRuntime[]>([]);
-  const [providerOrigin, setProviderOrigin] =
-    useState<ProviderOrigin>('test-deterministic');
+  const [providerOrigin, setProviderOrigin] = useState<
+    ProviderOrigin | 'unavailable'
+  >('gemini');
   const [contextData, setContextData] = useState<AiContextResponse | null>(null);
-  const [selectedOrgId, setSelectedOrgId] = useState<string>('org-test-alfa');
-  const [selectedUserId, setSelectedUserId] = useState<string>(
-    'user-test-owner-alfa',
-  );
 
   const [activeAgentId, setActiveAgentId] =
     useState<AgentId>('olhar-orchestrator');
@@ -71,6 +118,9 @@ export function AiWorkspace() {
     string | undefined
   >(undefined);
   const [messages, setMessages] = useState<AiMessage[]>([]);
+  const [optimisticUserMessage, setOptimisticUserMessage] = useState<string | null>(
+    null,
+  );
   const [auditLogs, setAuditLogs] = useState<AiAuditLog[]>([]);
 
   const [inputText, setInputText] = useState('');
@@ -93,19 +143,247 @@ export function AiWorkspace() {
   const stopTtsRef = useRef<(() => void) | null>(null);
   const serverAudioRef = useRef<HTMLAudioElement | null>(null);
 
+  const platformSnapshot: LivePlatformSnapshot = useMemo(() => {
+    const now = Date.now();
+    const endDay = getEndOfToday(now);
+
+    const byStage: Record<string, { count: number; value: number }> = {};
+    for (const s of STAGES) {
+      byStage[s] = { count: 0, value: 0 };
+    }
+
+    let activePipelineValue = 0;
+    let wonValue = 0;
+    let overdueCount = 0;
+    let dueTodayCount = 0;
+    let firstTouchCount = 0;
+    let stalledCount = 0;
+    let upcomingCount = 0;
+    const urgentLeadNames: string[] = [];
+    const agendaEntries: LivePlatformAgendaEntry[] = [];
+
+    for (const lead of leads) {
+      const val = lead.estimatedValue || 0;
+      if (!byStage[lead.stage]) {
+        byStage[lead.stage] = { count: 0, value: 0 };
+      }
+      byStage[lead.stage].count += 1;
+      byStage[lead.stage].value += val;
+
+      if (!isTerminalStage(lead.stage)) {
+        activePipelineValue += val;
+
+        let isUrgent = false;
+        const timing = getActionTiming(lead.next, now);
+        if (timing === 'overdue') {
+          overdueCount += 1;
+          isUrgent = true;
+        } else if (timing === 'today') {
+          dueTodayCount += 1;
+          isUrgent = true;
+        } else if (timing === 'upcoming') {
+          upcomingCount += 1;
+        }
+
+        if (lead.events.length === 0) {
+          firstTouchCount += 1;
+          isUrgent = true;
+        }
+
+        const idle = getIdleDays(lead, now);
+        const fails = getConsecutiveFails(lead);
+        if ((idle !== null && idle >= 5) || fails >= 3) {
+          stalledCount += 1;
+          isUrgent = true;
+        }
+
+        if (isUrgent) {
+          urgentLeadNames.push(lead.name);
+        }
+      } else if (lead.stage === 'Ganho') {
+        wonValue += val;
+      }
+
+      const spokenNotes = sortEventsDesc(lead.events)
+        .filter((ev) => ev.note && ev.note.trim().length > 0)
+        .map(
+          (ev) =>
+            `[${formatFullDateTimePt(ev.t)} · ${ev.type}] ${ev.note.trim()}`,
+        );
+
+      if (lead.next) {
+        const timing = getActionTiming(lead.next, now) || 'upcoming';
+        const status =
+          isTerminalStage(lead.stage) && lead.next.t < now ? 'past' : timing;
+        agendaEntries.push({
+          leadId: lead.id,
+          leadName: lead.name,
+          title: lead.next.label,
+          timestamp: lead.next.t,
+          dateTimeFormatted: formatFullDateTimePt(lead.next.t),
+          status,
+          whatWasSpoken: spokenNotes,
+          whatWillBeTreated:
+            lead.next.topic?.trim() ||
+            lead.generalNotes?.trim() ||
+            lead.next.label,
+        });
+      }
+
+      for (const ev of lead.events) {
+        if (
+          ev.appt &&
+          (!lead.next || Math.abs(ev.appt - lead.next.t) > 60000)
+        ) {
+          const isPast = ev.appt < now;
+          agendaEntries.push({
+            leadId: lead.id,
+            leadName: lead.name,
+            title: `${ev.type} · Marcação`,
+            timestamp: ev.appt,
+            dateTimeFormatted: formatFullDateTimePt(ev.appt),
+            status: isPast
+              ? 'past'
+              : getActionTiming({ t: ev.appt, label: '' }, now) || 'upcoming',
+            whatWasSpoken: spokenNotes,
+            whatWillBeTreated:
+              ev.note?.trim() ||
+              lead.generalNotes?.trim() ||
+              'Atendimento agendado',
+          });
+        }
+      }
+    }
+
+    agendaEntries.sort((a, b) => a.timestamp - b.timestamp);
+
+    const supabaseServerConfigured = Boolean(
+      contextData?.supabaseServerConfigured,
+    );
+    const useSupabase = isSupabaseClientConfigured || supabaseServerConfigured;
+    const tables =
+      contextData?.supabaseReadyTables &&
+      contextData.supabaseReadyTables.length > 0
+        ? contextData.supabaseReadyTables
+        : DEFAULT_DB_TABLES;
+
+    return {
+      syncedAt: now,
+      user: {
+        id: authUser.id,
+        name: authUser.name,
+        identifier: authUser.identifier,
+      },
+      activeSection: activeView,
+      database: {
+        supabaseClientConfigured: isSupabaseClientConfigured,
+        supabaseServerConfigured,
+        storageMode: useSupabase
+          ? 'supabase-postgres'
+          : 'local-browser-and-server',
+        tables,
+      },
+      crmSettings: {
+        sellerName: settings.sellerName,
+        currencySymbol: settings.currencySymbol,
+        products: settings.products,
+        sources: settings.sources,
+        theme: settings.theme,
+        whatsappTemplate: settings.whatsappTemplate,
+      },
+      funilSummary: {
+        totalLeads: leads.length,
+        activePipelineValue,
+        wonValue,
+        byStage,
+      },
+      hojeSummary: {
+        overdueCount,
+        dueTodayCount,
+        firstTouchCount,
+        stalledCount,
+        upcomingCount,
+        urgentLeadNames,
+      },
+      agendaEntries,
+      leads: leads.map((l) => ({
+        id: l.id,
+        organizationId,
+        name: l.name,
+        contact: l.contact,
+        phone: l.phone,
+        email: l.email,
+        contacts: (l.contacts || []).map((c) => ({
+          id: c.id,
+          name: c.name,
+          phone: c.phone,
+          email: c.email,
+          role: c.role,
+          preferredChannel: c.preferredChannel,
+        })),
+        product: l.product,
+        stage: l.stage,
+        source: l.source,
+        estimatedValue: l.estimatedValue,
+        generalNotes: l.generalNotes,
+        nextActionLabel: l.next?.label,
+        nextActionTopic: l.next?.topic,
+        nextActionAt: l.next?.t ?? null,
+        events: l.events.map((ev) => ({
+          id: ev.id,
+          t: ev.t,
+          type: ev.type,
+          res: ev.res,
+          note: ev.note,
+          appt: ev.appt,
+        })),
+        createdAt: l.createdAt,
+        updatedAt: l.updatedAt,
+      })),
+    };
+  }, [
+    activeView,
+    authUser.id,
+    authUser.identifier,
+    authUser.name,
+    contextData?.supabaseReadyTables,
+    contextData?.supabaseServerConfigured,
+    isSupabaseClientConfigured,
+    leads,
+    organizationId,
+    settings,
+  ]);
+
+  const platformSnapshotRef = useRef<LivePlatformSnapshot>(platformSnapshot);
+  useEffect(() => {
+    platformSnapshotRef.current = platformSnapshot;
+  }, [platformSnapshot]);
+
+  // Sincronização em tempo real do estado completo da plataforma para o servidor OLHAR AI
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void syncAiPlatformSnapshot({
+        organizationId,
+        userId,
+        platformSnapshot,
+      }).catch(() => undefined);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [organizationId, platformSnapshot, userId]);
+
   const loadWorkspaceData = useCallback(
-    async (orgId: string, userId: string, convId?: string) => {
+    async (orgId: string, uid: string, convId?: string) => {
       setErrorMsg(null);
       try {
         const [agentsRes, ctxRes, convRes, auditRes] = await Promise.all([
           fetchAiAgents(),
-          fetchAiContext(orgId, userId),
+          fetchAiContext(orgId, uid),
           fetchAiConversations({
             organizationId: orgId,
-            userId,
+            userId: uid,
             conversationId: convId,
           }),
-          fetchAiAuditLogs({ organizationId: orgId, userId }),
+          fetchAiAuditLogs({ organizationId: orgId, userId: uid }),
         ]);
 
         setAgents(agentsRes.agents);
@@ -118,7 +396,7 @@ export function AiWorkspace() {
         setErrorMsg(
           err instanceof Error
             ? err.message
-            : 'Falha ao carregar ambiente isolado OLHAR AI.',
+            : 'Falha ao carregar o workspace OLHAR AI.',
         );
       } finally {
         setLoadingInit(false);
@@ -128,27 +406,18 @@ export function AiWorkspace() {
   );
 
   useEffect(() => {
-    void loadWorkspaceData(selectedOrgId, selectedUserId, activeConversationId);
-  }, [selectedOrgId, selectedUserId, activeConversationId, loadWorkspaceData]);
+    void loadWorkspaceData(organizationId, userId, activeConversationId);
+  }, [organizationId, userId, activeConversationId, loadWorkspaceData]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
-
-  const handleSelectContext = (combined: string) => {
-    const [orgId, userId] = combined.split('::');
-    if (!orgId || !userId) return;
-    setSelectedOrgId(orgId);
-    setSelectedUserId(userId);
-    setActiveConversationId(undefined);
-    setSelectedLeadId('');
-    setMessages([]);
-  };
+  }, [messages.length, optimisticUserMessage, sending]);
 
   const handleNewConversation = (agentOverride?: AgentId) => {
     if (agentOverride) setActiveAgentId(agentOverride);
     setActiveConversationId(undefined);
     setMessages([]);
+    setOptimisticUserMessage(null);
     setErrorMsg(null);
     setTab('chat');
   };
@@ -158,6 +427,7 @@ export function AiWorkspace() {
       abortRef.current.abort();
       abortRef.current = null;
       setSending(false);
+      setOptimisticUserMessage(null);
       setErrorMsg('Execução interrompida pelo utilizador.');
     }
   };
@@ -215,13 +485,14 @@ export function AiWorkspace() {
     stopAnyAudioPlayback();
     setSpeakingMessageId(msg.id);
 
-    if (providerOrigin === 'openai') {
+    if (providerOrigin === 'openai' || providerOrigin === 'gemini') {
       try {
         const tts = await speakAiTextServer({
-          organizationId: selectedOrgId,
-          userId: selectedUserId,
+          organizationId,
+          userId,
           text: msg.content,
           voice: 'nova',
+          language: selectedLanguage,
         });
         const audio = new Audio(`data:${tts.mimeType};base64,${tts.audioBase64}`);
         serverAudioRef.current = audio;
@@ -302,7 +573,7 @@ export function AiWorkspace() {
       return;
     }
 
-    // Fallback para gravação + transcrição OpenAI no servidor
+    // Fallback para gravação + transcrição inteligente no servidor
     if (!isMediaRecorderSupported()) {
       setErrorMsg(
         'O seu browser não suporta reconhecimento de voz nem gravação de microfone.',
@@ -336,8 +607,8 @@ export function AiWorkspace() {
             AI_LANGUAGE_OPTIONS.find((o) => o.id === selectedLanguage)
               ?.whisperLang || 'pt';
           const transcribed = await transcribeAiAudio({
-            organizationId: selectedOrgId,
-            userId: selectedUserId,
+            organizationId,
+            userId,
             audioBase64,
             mimeType: blob.type || 'audio/webm',
             language: whisperLang,
@@ -377,8 +648,8 @@ export function AiWorkspace() {
     const idempotencyKey = `ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const response = await sendAiChatMessage(
       {
-        organizationId: selectedOrgId,
-        userId: selectedUserId,
+        organizationId,
+        userId,
         conversationId: activeConversationId,
         agentId: activeAgentId,
         mode,
@@ -387,16 +658,16 @@ export function AiWorkspace() {
         idempotencyKey,
         inputChannel,
         language: selectedLanguage,
+        platformSnapshot: platformSnapshotRef.current,
       },
       signal,
     );
 
     setActiveConversationId(response.conversation.id);
-    await loadWorkspaceData(
-      selectedOrgId,
-      selectedUserId,
-      response.conversation.id,
-    );
+    if (response.crmMutations && response.crmMutations.length > 0 && onApplyCrmMutations) {
+      onApplyCrmMutations(response.crmMutations);
+    }
+    await loadWorkspaceData(organizationId, userId, response.conversation.id);
     return response;
   };
 
@@ -408,16 +679,21 @@ export function AiWorkspace() {
     if (dictating) stopDictation();
     setErrorMsg(null);
     setSending(true);
+    setOptimisticUserMessage(trimmed);
+    setInputText('');
+
     const controller = new AbortController();
     abortRef.current = controller;
 
     try {
       const response = await dispatchMessage(trimmed, 'text', controller.signal);
-      setInputText('');
+      setOptimisticUserMessage(null);
       if (autoSpeakReplies) {
         void handleToggleSpeakMessage(response.assistantMessage);
       }
     } catch (err) {
+      setOptimisticUserMessage(null);
+      setInputText(trimmed);
       if ((err as { name?: string })?.name === 'AbortError') {
         setErrorMsg('Pedido cancelado antes da conclusão.');
       } else {
@@ -435,6 +711,23 @@ export function AiWorkspace() {
 
   const activeAgent = agents.find((a) => a.id === activeAgentId);
   const activeOrg = contextData?.activeContext;
+  const supabaseActive =
+    isSupabaseClientConfigured || Boolean(contextData?.supabaseServerConfigured);
+
+  const engineLabel =
+    providerOrigin === 'gemini'
+      ? 'Motor: Gemini IA (Tempo Real)'
+      : providerOrigin === 'openai'
+        ? 'Motor: OpenAI (Tempo Real)'
+        : providerOrigin === 'unavailable'
+          ? 'Motor IA não configurado no servidor'
+          : 'Motor: Determinístico';
+
+  const dbLabel = supabaseActive
+    ? 'Base de Dados: Supabase PostgreSQL (Tempo Real)'
+    : 'Base de Dados: Sincronização Local + Servidor (Tempo Real)';
+
+  const urgentTotal = platformSnapshot.hojeSummary.urgentLeadNames.length;
 
   return (
     <main
@@ -446,55 +739,48 @@ export function AiWorkspace() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
-              <Bot className="h-5 w-5 text-[#6a381f] dark:text-[#ffffb3]" aria-hidden="true" />
+              <Bot
+                className="h-5 w-5 text-[#6a381f] dark:text-[#ffffb3]"
+                aria-hidden="true"
+              />
               <h1 className="font-display text-xl font-extrabold text-[#6a381f] dark:text-[#ffffb3]">
                 OLHAR AI
               </h1>
               <span className="text-xs font-medium text-[#6a381f]/75 dark:text-[#ffffb3]/75">
-                ·{' '}
-                {contextData?.authMode === 'supabase-auth'
-                  ? 'Supabase Auth + RLS'
-                  : 'Ambiente de Testes Isolado'}{' '}
-                ·{' '}
-                {providerOrigin === 'openai'
-                  ? 'Motor: OpenAI Server'
-                  : 'Motor: Provider de Testes Determinístico (OPENAI_API_KEY não configurada)'}
+                · {dbLabel} · {engineLabel}
               </span>
             </div>
             <p className="mt-1 text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
-              Orquestrador central + 8 agentes especialistas · Agente ativo:{' '}
+              Orquestrador central + 8 agentes especialistas com acesso em tempo real a todas as secções e à base de dados · Agente ativo:{' '}
               <strong className="text-[#6a381f] dark:text-[#ffffb3]">
                 {activeAgent?.name || activeAgentId}
               </strong>{' '}
               ({activeAgent?.specialty || 'Coordenação'})
             </p>
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-semibold text-[#6a381f]/80 dark:text-[#ffffb3]/80">
+              <span className="inline-flex items-center gap-1">
+                <Database className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  Contexto sincronizado ({authUser.name}):
+                </span>
+              </span>
+              <span className="font-mono-num">
+                Funil ({platformSnapshot.funilSummary.totalLeads} leads)
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-num">Hoje ({urgentTotal} urgentes)</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-num">
+                Agenda ({platformSnapshot.agendaEntries.length} marcações)
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-num">
+                BD ({platformSnapshot.database.tables.length} tabelas)
+              </span>
+            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {contextData && (
-              <div className="flex items-center gap-1.5">
-                <Users
-                  className="h-4 w-4 text-[#6a381f]/75 dark:text-[#ffffb3]/75"
-                  aria-hidden="true"
-                />
-                <select
-                  aria-label="Selecionar organização e utilizador de teste"
-                  value={`${selectedOrgId}::${selectedUserId}`}
-                  onChange={(e) => handleSelectContext(e.target.value)}
-                  className="min-h-[38px] max-w-[290px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-2.5 text-xs font-medium text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
-                >
-                  {contextData.availableTestContexts.map((ctx) => (
-                    <option
-                      key={`${ctx.organizationId}::${ctx.userId}`}
-                      value={`${ctx.organizationId}::${ctx.userId}`}
-                    >
-                      {ctx.organizationName} — {ctx.userName} ({ctx.role})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
             <div
               role="tablist"
               aria-label="Secções do OLHAR AI"
@@ -539,7 +825,7 @@ export function AiWorkspace() {
 
       {loadingInit ? (
         <div className="mt-4 rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-8 text-center text-sm text-[#6a381f]/75 dark:border-[#ffffb3]/20 dark:bg-[#24140b] dark:text-[#ffffb3]/75">
-          A inicializar os nove agentes OLHAR AI...
+          A inicializar os nove agentes OLHAR AI em tempo real...
         </div>
       ) : tab === 'agents' ? (
         <section aria-label="Painel dos nove agentes" className="mt-4">
@@ -551,19 +837,22 @@ export function AiWorkspace() {
         </section>
       ) : tab === 'audit' ? (
         <section
-          aria-label="Auditoria e contratos preparados"
+          aria-label="Auditoria e estrutura da base de dados"
           className="mt-4 space-y-4"
         >
           <div className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
             <div className="flex items-center gap-2">
-              <Shield className="h-4 w-4 text-[#6a381f] dark:text-[#ffffb3]" aria-hidden="true" />
+              <Shield
+                className="h-4 w-4 text-[#6a381f] dark:text-[#ffffb3]"
+                aria-hidden="true"
+              />
               <h2 className="font-display text-base font-bold text-[#6a381f] dark:text-[#ffffb3]">
-                Registo de auditoria ({activeOrg?.organizationName})
+                Registo de auditoria ({activeOrg?.organizationName || authUser.name})
               </h2>
             </div>
             {auditLogs.length === 0 ? (
               <p className="mt-2 text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
-                Sem registos de execução nesta organização. Envie uma mensagem para gerar auditoria.
+                Sem registos de execução ainda. Envie uma mensagem para gerar auditoria.
               </p>
             ) : (
               <div className="mt-3 overflow-x-auto">
@@ -613,10 +902,10 @@ export function AiWorkspace() {
             <div className="grid gap-4 md:grid-cols-2">
               <div className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
                 <h3 className="font-display text-sm font-bold text-[#6a381f] dark:text-[#ffffb3]">
-                  Contratos Supabase preparados (sem migrations executadas)
+                  Estrutura da Base de Dados ({supabaseActive ? 'Supabase PostgreSQL Ativo' : 'Schema SQL Preparado'})
                 </h3>
                 <p className="mt-1 text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
-                  Entidades isoladas por organization_id prontas para Fase 1 SQL:
+                  Tabelas conhecidas pelo OLHAR AI para consulta e rastreio de CRM, contactos, agenda e agentes:
                 </p>
                 <p className="mt-2 font-mono-num text-xs leading-relaxed text-[#6a381f] dark:text-[#ffffb3]">
                   {contextData.supabaseReadyTables.join(' · ')}
@@ -624,7 +913,7 @@ export function AiWorkspace() {
               </div>
               <div className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
                 <h3 className="font-display text-sm font-bold text-[#6a381f] dark:text-[#ffffb3]">
-                  Contratos Inngest preparados (sem execução externa)
+                  Fluxos de Orquestração e Automação
                 </h3>
                 <ul className="mt-2 space-y-1.5 text-xs text-[#6a381f]/85 dark:text-[#ffffb3]/85">
                   {contextData.inngestSpecs.map((spec) => (
@@ -660,7 +949,7 @@ export function AiWorkspace() {
 
             {conversations.length === 0 ? (
               <p className="mt-2 text-xs text-[#6a381f]/70 dark:text-[#ffffb3]/70">
-                Nenhuma conversa guardada nesta sessão de teste.
+                Nenhuma conversa guardada ainda.
               </p>
             ) : (
               <ul className="mt-2 space-y-1.5">
@@ -698,8 +987,8 @@ export function AiWorkspace() {
             <VoiceModePanel
               agentName={activeAgent?.name || 'OLHAR Orquestrador'}
               agentSpecialty={activeAgent?.specialty || 'Coordenação'}
-              organizationId={selectedOrgId}
-              userId={selectedUserId}
+              organizationId={organizationId}
+              userId={userId}
               providerOrigin={providerOrigin}
               agents={agents}
               language={selectedLanguage}
@@ -719,7 +1008,7 @@ export function AiWorkspace() {
             />
           ) : (
             <section className="flex min-h-[540px] flex-col rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
-              {/* Barra de seleção dos 9 agentes, modo e lead de contexto */}
+              {/* Barra de seleção dos 9 agentes, modo e lead em foco */}
               <div className="flex flex-wrap items-center gap-2.5 border-b border-[#6a381f]/15 px-4 py-3 dark:border-[#ffffb3]/15">
                 <div className="min-w-[200px] flex-1">
                   <label
@@ -775,13 +1064,13 @@ export function AiWorkspace() {
                   </div>
                 </div>
 
-                {contextData && contextData.leads.length > 0 && (
+                {leads.length > 0 && (
                   <div className="min-w-[180px]">
                     <label
                       htmlFor="ai-lead-context"
                       className="mb-1 block text-[11px] font-medium text-[#6a381f]/75 dark:text-[#ffffb3]/75"
                     >
-                      Lead de teste (opcional)
+                      Lead / Cliente em foco (opcional)
                     </label>
                     <select
                       id="ai-lead-context"
@@ -789,8 +1078,8 @@ export function AiWorkspace() {
                       onChange={(e) => setSelectedLeadId(e.target.value)}
                       className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-2.5 text-xs text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
                     >
-                      <option value="">Toda a organização de teste</option>
-                      {contextData.leads.map((l) => (
+                      <option value="">Toda a plataforma e base de dados</option>
+                      {leads.map((l) => (
                         <option key={l.id} value={l.id}>
                           {l.name} ({l.stage})
                         </option>
@@ -853,9 +1142,12 @@ export function AiWorkspace() {
 
               {/* Mensagens */}
               <div className="flex-1 space-y-4 overflow-y-auto p-4">
-                {messages.length === 0 ? (
+                {messages.length === 0 && !optimisticUserMessage ? (
                   <div className="flex h-full min-h-[260px] flex-col items-center justify-center text-center">
-                    <Bot className="h-9 w-9 text-[#6a381f]/70 dark:text-[#ffffb3]/70" aria-hidden="true" />
+                    <Bot
+                      className="h-9 w-9 text-[#6a381f]/70 dark:text-[#ffffb3]/70"
+                      aria-hidden="true"
+                    />
                     <h2 className="font-display mt-3 text-base font-bold text-[#6a381f] dark:text-[#ffffb3]">
                       {activeAgent?.name || 'OLHAR Orquestrador'}
                     </h2>
@@ -863,16 +1155,17 @@ export function AiWorkspace() {
                       {activeAgent?.description}
                     </p>
                     <div className="mt-4 flex flex-wrap justify-center gap-2">
-                      {(selectedLanguage === 'en-US' || selectedLanguage === 'en-GB'
+                      {(selectedLanguage === 'en-US' ||
+                      selectedLanguage === 'en-GB'
                         ? [
-                            'Analyse the sales pipeline and recommend next steps.',
-                            'What are our financial indicators, overdue management tasks, and marketing campaigns?',
-                            'Prepare a prospecting cadence and support reply for the priority client.',
+                            'Give me a complete summary of all CRM sections (Funnel, Today, Agenda, List) and database state.',
+                            'What appointments are on the Agenda, what was spoken, and what needs to be treated next?',
+                            'Analyse our sales pipeline, urgent leads, and suggest the next commercial action.',
                           ]
                         : [
-                            'Analise o pipeline de vendas e recomende próximos passos.',
-                            'Quais são os indicadores financeiros, atrasos de gestão e campanhas de marketing?',
-                            'Prepare um guião de prospecção e resposta de atendimento para o cliente prioritário.',
+                            'Faça um resumo completo de todas as secções da plataforma (Funil, Hoje, Agenda, Lista) e da base de dados.',
+                            'Quais são as marcações na Agenda, o que se falou e o que será tratado?',
+                            'Analise o pipeline de vendas, os leads urgentes e recomende os próximos passos.',
                           ]
                       ).map((prompt) => (
                         <button
@@ -887,102 +1180,144 @@ export function AiWorkspace() {
                     </div>
                   </div>
                 ) : (
-                  messages.map((msg) => {
-                    const isUser = msg.role === 'user';
-                    const isSpeakingThis = speakingMessageId === msg.id;
-                    return (
-                      <div
-                        key={msg.id}
-                        className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
-                      >
+                  <>
+                    {messages.map((msg) => {
+                      const isUser = msg.role === 'user';
+                      const isSpeakingThis = speakingMessageId === msg.id;
+                      return (
                         <div
-                          className={`max-w-[88%] rounded-xl border px-4 py-3 text-sm leading-relaxed ${
-                            isUser
-                              ? 'border-[#6a381f] bg-[#6a381f] text-[#ffffb3] dark:border-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
-                              : msg.status === 'refused' || msg.status === 'error'
-                                ? 'border-[#C2410C]/40 bg-[#FDEADF] text-[#9A3412] dark:border-[#F08A55]/40 dark:bg-[#3A2316] dark:text-[#FED7AA]'
-                                : 'border-[#6a381f]/20 bg-[#f4f49e] text-[#6a381f] dark:border-[#ffffb3]/20 dark:bg-[#1a0e08] dark:text-[#ffffb3]'
-                          }`}
+                          key={msg.id}
+                          className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                         >
-                          {isUser && msg.inputChannel === 'voice' && (
-                            <div className="mb-1 inline-flex items-center gap-1 text-[10px] font-semibold opacity-80">
-                              <Mic className="h-3 w-3" aria-hidden="true" />
-                              <span>Enviado por voz</span>
-                            </div>
-                          )}
-
-                          {!isUser && (
-                            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold opacity-85">
-                              <div className="flex flex-wrap items-center gap-x-2">
-                                <span>
-                                  {msg.participatingAgents.length > 0
-                                    ? msg.participatingAgents
-                                        .map((id) => getAgentDisplayLabel(agents, id))
-                                        .join(' · ')
-                                    : getAgentDisplayLabel(agents, msg.agentId)}
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <span>
-                                  {msg.status === 'awaiting_approval'
-                                    ? 'Modo assistido (aguarda aprovação)'
-                                    : msg.status === 'refused'
-                                      ? 'Recusado por política'
-                                      : msg.status === 'error'
-                                        ? 'Erro de execução'
-                                        : 'Concluído'}
-                                </span>
-                                {msg.processingTimeMs ? (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span className="font-mono-num">
-                                      {msg.processingTimeMs} ms
-                                    </span>
-                                  </>
-                                ) : null}
-                                {msg.providerOrigin && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span className="font-mono-num">
-                                      {msg.providerOrigin === 'openai'
-                                        ? 'OpenAI'
-                                        : 'Provider Testes'}
-                                    </span>
-                                  </>
-                                )}
+                          <div
+                            className={`max-w-[88%] rounded-xl border px-4 py-3 text-sm leading-relaxed ${
+                              isUser
+                                ? 'border-[#6a381f] bg-[#6a381f] text-[#ffffb3] dark:border-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                                : msg.status === 'refused' ||
+                                    msg.status === 'error'
+                                  ? 'border-[#C2410C]/40 bg-[#FDEADF] text-[#9A3412] dark:border-[#F08A55]/40 dark:bg-[#3A2316] dark:text-[#FED7AA]'
+                                  : 'border-[#6a381f]/20 bg-[#f4f49e] text-[#6a381f] dark:border-[#ffffb3]/20 dark:bg-[#1a0e08] dark:text-[#ffffb3]'
+                            }`}
+                          >
+                            {isUser && msg.inputChannel === 'voice' && (
+                              <div className="mb-1 inline-flex items-center gap-1 text-[10px] font-semibold opacity-80">
+                                <Mic className="h-3 w-3" aria-hidden="true" />
+                                <span>Enviado por voz</span>
                               </div>
+                            )}
 
-                              {(isSpeechSynthesisSupported() ||
-                                providerOrigin === 'openai') && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleToggleSpeakMessage(msg)}
-                                  aria-label={
-                                    isSpeakingThis
-                                      ? 'Parar leitura em voz'
-                                      : 'Ouvir resposta em voz'
-                                  }
-                                  className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold hover:bg-[#6a381f]/10 dark:hover:bg-[#ffffb3]/10"
-                                >
-                                  {isSpeakingThis ? (
+                            {!isUser && (
+                              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold opacity-85">
+                                <div className="flex flex-wrap items-center gap-x-2">
+                                  <span>
+                                    {msg.participatingAgents.length > 0
+                                      ? msg.participatingAgents
+                                          .map((id) =>
+                                            getAgentDisplayLabel(agents, id),
+                                          )
+                                          .join(' · ')
+                                      : getAgentDisplayLabel(agents, msg.agentId)}
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>
+                                    {msg.status === 'awaiting_approval'
+                                      ? 'Modo assistido (aguarda aprovação)'
+                                      : msg.status === 'refused'
+                                        ? 'Recusado por política'
+                                        : msg.status === 'error'
+                                          ? 'Erro de execução'
+                                          : 'Concluído'}
+                                  </span>
+                                  {msg.processingTimeMs ? (
                                     <>
-                                      <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
-                                      <span>Parar</span>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="font-mono-num">
+                                        {msg.processingTimeMs} ms
+                                      </span>
                                     </>
-                                  ) : (
+                                  ) : null}
+                                  {msg.providerOrigin && (
                                     <>
-                                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                      <span>Ouvir</span>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="font-mono-num">
+                                        {msg.providerOrigin === 'gemini'
+                                          ? 'Gemini IA'
+                                          : msg.providerOrigin === 'openai'
+                                            ? 'OpenAI'
+                                            : 'Motor Local'}
+                                      </span>
                                     </>
                                   )}
-                                </button>
-                              )}
+                                </div>
+
+                                {(isSpeechSynthesisSupported() ||
+                                  providerOrigin === 'openai' ||
+                                  providerOrigin === 'gemini') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleToggleSpeakMessage(msg)}
+                                    aria-label={
+                                      isSpeakingThis
+                                        ? 'Parar leitura em voz'
+                                        : 'Ouvir resposta em voz'
+                                    }
+                                    className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold hover:bg-[#6a381f]/10 dark:hover:bg-[#ffffb3]/10"
+                                  >
+                                    {isSpeakingThis ? (
+                                      <>
+                                        <VolumeX
+                                          className="h-3.5 w-3.5"
+                                          aria-hidden="true"
+                                        />
+                                        <span>Parar</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Volume2
+                                          className="h-3.5 w-3.5"
+                                          aria-hidden="true"
+                                        />
+                                        <span>Ouvir</span>
+                                      </>
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                            <div className="whitespace-pre-wrap">
+                              {msg.content}
                             </div>
-                          )}
-                          <div className="whitespace-pre-wrap">{msg.content}</div>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    {optimisticUserMessage && (
+                      <div className="flex flex-col items-end">
+                        <div className="max-w-[88%] rounded-xl border border-[#6a381f] bg-[#6a381f] px-4 py-3 text-sm leading-relaxed text-[#ffffb3] dark:border-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]">
+                          <div className="whitespace-pre-wrap">
+                            {optimisticUserMessage}
+                          </div>
                         </div>
                       </div>
-                    );
-                  })
+                    )}
+
+                    {sending && (
+                      <div className="flex flex-col items-start">
+                        <div className="max-w-[88%] rounded-xl border border-[#6a381f]/20 bg-[#f4f49e] px-4 py-3 text-xs font-semibold text-[#6a381f]/85 dark:border-[#ffffb3]/20 dark:bg-[#1a0e08] dark:text-[#ffffb3]/85">
+                          <span className="inline-flex items-center gap-2">
+                            <Bot
+                              className="h-4 w-4 animate-pulse"
+                              aria-hidden="true"
+                            />
+                            <span>
+                              OLHAR AI a analisar a plataforma e a base de dados...
+                            </span>
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
                 <div ref={messagesEndRef} />
               </div>
@@ -996,7 +1331,10 @@ export function AiWorkspace() {
                   <div className="mb-2 flex items-center justify-between rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-3 py-1.5 text-xs font-semibold text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]">
                     <span className="inline-flex items-center gap-1.5">
                       <Mic className="h-3.5 w-3.5 animate-pulse" aria-hidden="true" />
-                      A ouvir ditado ({AI_LANGUAGE_OPTIONS.find((o) => o.id === selectedLanguage)?.label || selectedLanguage})... fale agora
+                      A ouvir ditado (
+                      {AI_LANGUAGE_OPTIONS.find((o) => o.id === selectedLanguage)
+                        ?.label || selectedLanguage}
+                      )... fale agora
                     </span>
                     <button
                       type="button"

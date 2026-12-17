@@ -1,6 +1,7 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import {
   Channel,
+  ClientContact,
   ContactResult,
   CrmSettings,
   Lead,
@@ -53,21 +54,41 @@ interface DbEventRow {
   appt: number | null;
 }
 
+interface DbClientContactRow {
+  id: string;
+  lead_id: string;
+  user_id: string;
+  name: string;
+  phone: string;
+  email: string | null;
+  role: string | null;
+  preferred_channel?: string | null;
+  created_at: number;
+}
+
 export async function fetchSupabaseLeads(userId: string): Promise<Lead[] | null> {
   if (!supabase) return null;
-  const [{ data: leadRows, error: leadsError }, { data: eventRows, error: eventsError }] =
-    await Promise.all([
-      supabase
-        .from('leads')
-        .select('*')
-        .eq('user_id', userId)
-        .order('updated_at', { ascending: false }),
-      supabase
-        .from('lead_events')
-        .select('*')
-        .eq('user_id', userId)
-        .order('t', { ascending: true }),
-    ]);
+  const [
+    { data: leadRows, error: leadsError },
+    { data: eventRows, error: eventsError },
+    { data: contactRows },
+  ] = await Promise.all([
+    supabase
+      .from('leads')
+      .select('*')
+      .eq('user_id', userId)
+      .order('updated_at', { ascending: false }),
+    supabase
+      .from('lead_events')
+      .select('*')
+      .eq('user_id', userId)
+      .order('t', { ascending: true }),
+    supabase
+      .from('client_contacts')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: true }),
+  ]);
 
   if (leadsError || eventsError || !leadRows) {
     return null;
@@ -87,12 +108,28 @@ export async function fetchSupabaseLeads(userId: string): Promise<Lead[] | null>
     eventsByLead.set(row.lead_id, list);
   }
 
+  const contactsByLead = new Map<string, ClientContact[]>();
+  for (const row of (contactRows || []) as DbClientContactRow[]) {
+    const list = contactsByLead.get(row.lead_id) || [];
+    list.push({
+      id: row.id,
+      name: row.name,
+      phone: row.phone || '',
+      email: row.email || undefined,
+      role: row.role || undefined,
+      preferredChannel: (row.preferred_channel as Channel) || 'Chamada',
+      createdAt: Number(row.created_at),
+    });
+    contactsByLead.set(row.lead_id, list);
+  }
+
   return (leadRows as DbLeadRow[]).map((r) => ({
     id: r.id,
     name: r.name,
     contact: r.contact || '',
     phone: r.phone || '',
     email: r.email || undefined,
+    contacts: contactsByLead.get(r.id) || [],
     product: r.product,
     stage: r.stage as Stage,
     source: r.source,
@@ -135,6 +172,31 @@ export async function upsertSupabaseLead(
     next_topic: lead.next?.topic || null,
     created_at: lead.createdAt,
     updated_at: lead.updatedAt,
+  });
+
+  if (lead.contacts && lead.contacts.length > 0) {
+    await Promise.all(
+      lead.contacts.map((c) => upsertSupabaseClientContact(userId, lead.id, c)),
+    );
+  }
+}
+
+export async function upsertSupabaseClientContact(
+  userId: string,
+  leadId: string,
+  contact: ClientContact,
+): Promise<void> {
+  if (!supabase) return;
+  await supabase.from('client_contacts').upsert({
+    id: contact.id,
+    lead_id: String(leadId),
+    user_id: userId,
+    name: contact.name,
+    phone: contact.phone,
+    email: contact.email || null,
+    role: contact.role || null,
+    preferred_channel: contact.preferredChannel,
+    created_at: contact.createdAt,
   });
 }
 
@@ -202,4 +264,42 @@ export async function upsertSupabaseSettings(
     sources: settings.sources,
     theme: settings.theme,
   });
+}
+
+export function subscribeToSupabaseCrm(
+  userId: string,
+  onRemoteChange: () => void,
+): () => void {
+  if (!supabase || !isSupabaseConfigured) {
+    return () => undefined;
+  }
+
+  const client = supabase;
+  const channel = client
+    .channel(`olhar-crm-live-${userId}`)
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'leads', filter: `user_id=eq.${userId}` },
+      () => onRemoteChange(),
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'lead_events', filter: `user_id=eq.${userId}` },
+      () => onRemoteChange(),
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'client_contacts', filter: `user_id=eq.${userId}` },
+      () => onRemoteChange(),
+    )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'crm_settings', filter: `user_id=eq.${userId}` },
+      () => onRemoteChange(),
+    )
+    .subscribe();
+
+  return () => {
+    void client.removeChannel(channel);
+  };
 }

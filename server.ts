@@ -11,12 +11,26 @@ import {
   handleGetHealth,
   handlePostChat,
   handlePostSpeak,
+  handlePostSyncContext,
   handlePostTranscribe,
 } from './src/server/ai/httpRouter';
 import {
   buildAuthenticatedCorsHeaders,
   isAllowedOrigin,
 } from './src/server/auth/authMiddleware';
+import {
+  handleGetCommunicationState,
+  handlePostCommunicationAutonomous,
+  handlePostCommunicationConfig,
+  handlePostCommunicationHandoff,
+  handlePostCommunicationSend,
+  handlePostCommunicationUnifiedAction,
+  handleTwilioVoiceStatusWebhookHttp,
+  handleTwilioVoiceTurnWebhookHttp,
+  handleTwilioVoiceWebhookHttp,
+  handleTwilioWhatsappWebhookHttp,
+} from './src/server/communication/communicationRouter';
+import { attachVoiceMediaStreamServer } from './src/server/communication/voiceRealtimeBridge';
 
 function sendApiResponse(res: express.Response, out: ApiResponseShape): void {
   if (out.headers) {
@@ -25,8 +39,25 @@ function sendApiResponse(res: express.Response, out: ApiResponseShape): void {
     }
   }
   if (!res.headersSent) {
-    res.status(out.status).json(out.body);
+    if (typeof out.rawBody === 'string') {
+      res.status(out.status).send(out.rawBody);
+    } else {
+      res.status(out.status).json(out.body);
+    }
   }
+}
+
+function resolveRequestBaseUrl(req: express.Request): string {
+  const envBase = process.env.TWILIO_WEBHOOK_BASE_URL?.trim();
+  if (envBase) return envBase.replace(/\/+$/, '');
+  const protoHeader = req.headers['x-forwarded-proto'];
+  const proto =
+    typeof protoHeader === 'string'
+      ? protoHeader.split(',')[0].trim()
+      : req.protocol || 'http';
+  const hostHeader = req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000';
+  const host = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
+  return `${proto}://${host}`;
 }
 
 async function startServer() {
@@ -35,6 +66,7 @@ async function startServer() {
   const port = Number(process.env.PORT) || 3000;
 
   app.use(express.json({ limit: '6mb' }));
+  app.use(express.urlencoded({ extended: false }));
 
   app.use('/api', (req, res, next) => {
     const originHeader =
@@ -136,8 +168,155 @@ async function startServer() {
     sendApiResponse(res, out);
   });
 
+  app.post('/api/ai/sync', async (req, res) => {
+    const out = await handlePostSyncContext(req.body, { headers: req.headers });
+    sendApiResponse(res, out);
+  });
+
   app.post('/api/ai/speak', async (req, res) => {
     const out = await handlePostSpeak(req.body, { headers: req.headers });
+    sendApiResponse(res, out);
+  });
+
+  // --- AI COMMUNICATION ENGINE Routes ---
+  app.get('/api/communication/state', async (req, res) => {
+    const out = await handleGetCommunicationState(
+      {
+        organizationId:
+          typeof req.query.organizationId === 'string'
+            ? req.query.organizationId
+            : undefined,
+        userId:
+          typeof req.query.userId === 'string' ? req.query.userId : undefined,
+        productScope:
+          typeof req.query.productScope === 'string'
+            ? req.query.productScope
+            : undefined,
+        agentId:
+          typeof req.query.agentId === 'string' ? req.query.agentId : undefined,
+        channelType:
+          typeof req.query.channelType === 'string'
+            ? req.query.channelType
+            : undefined,
+        period:
+          typeof req.query.period === 'string' ? req.query.period : undefined,
+      },
+      { headers: req.headers },
+    );
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/communication/action', async (req, res) => {
+    const out = await handlePostCommunicationUnifiedAction(req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/communication/agents-config', async (req, res) => {
+    const out = await handlePostCommunicationConfig(req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/communication/send', async (req, res) => {
+    const out = await handlePostCommunicationSend(req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/communication/autonomous', async (req, res) => {
+    const out = await handlePostCommunicationAutonomous(req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/communication/handoff', async (req, res) => {
+    const out = await handlePostCommunicationHandoff(req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  // Webhooks Twilio WhatsApp & Voice (form-urlencoded ou JSON)
+  app.post('/api/communication/webhooks/twilio-whatsapp', async (req, res) => {
+    const base = resolveRequestBaseUrl(req);
+    const out = await handleTwilioWhatsappWebhookHttp(
+      req.body,
+      `${base}${req.originalUrl}`,
+      req.headers,
+      req.query as Record<string, string | string[] | undefined>,
+    );
+    sendApiResponse(res, out);
+  });
+
+  app.all('/api/communication/webhooks/twilio-voice', async (req, res) => {
+    const base = resolveRequestBaseUrl(req);
+    const payload = req.method === 'GET' ? req.query : req.body;
+    const out = await handleTwilioVoiceWebhookHttp(
+      payload,
+      `${base}${req.originalUrl}`,
+      base,
+      req.headers,
+      req.query as Record<string, string | string[] | undefined>,
+    );
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/communication/webhooks/twilio-voice-turn', async (req, res) => {
+    const base = resolveRequestBaseUrl(req);
+    const out = await handleTwilioVoiceTurnWebhookHttp(
+      req.body,
+      base,
+      req.query as Record<string, string | string[] | undefined>,
+    );
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/communication/webhooks/twilio-voice-status', async (req, res) => {
+    const out = await handleTwilioVoiceStatusWebhookHttp(
+      req.body,
+      req.query as Record<string, string | string[] | undefined>,
+    );
+    sendApiResponse(res, out);
+  });
+
+  app.all('/api/communication/webhooks', async (req, res) => {
+    const base = resolveRequestBaseUrl(req);
+    const hook =
+      typeof req.query.hook === 'string' ? req.query.hook : 'whatsapp';
+    const q = req.query as Record<string, string | string[] | undefined>;
+
+    if (hook === 'voice') {
+      const out = await handleTwilioVoiceWebhookHttp(
+        req.method === 'GET' ? req.query : req.body,
+        `${base}${req.originalUrl}`,
+        base,
+        req.headers,
+        q,
+      );
+      sendApiResponse(res, out);
+      return;
+    }
+    if (hook === 'voice-turn') {
+      const out = await handleTwilioVoiceTurnWebhookHttp(req.body, base, q);
+      sendApiResponse(res, out);
+      return;
+    }
+    if (hook === 'voice-status') {
+      const out = await handleTwilioVoiceStatusWebhookHttp(req.body, q);
+      sendApiResponse(res, out);
+      return;
+    }
+    const out = await handleTwilioWhatsappWebhookHttp(
+      req.body,
+      `${base}${req.originalUrl}`,
+      req.headers,
+      q,
+    );
     sendApiResponse(res, out);
   });
 
@@ -161,9 +340,10 @@ async function startServer() {
     });
   }
 
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`OLHAR CRM + AI server listening on port ${port}`);
+  const httpServer = app.listen(port, '0.0.0.0', () => {
+    console.log(`OLHAR CRM + AI Communication server listening on port ${port}`);
   });
+  attachVoiceMediaStreamServer(httpServer);
 }
 
 void startServer();

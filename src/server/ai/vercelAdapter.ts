@@ -23,7 +23,7 @@ export type VercelResponseLike = ServerResponse & {
 export async function runVercelEndpoint(
   req: VercelRequestLike,
   res: VercelResponseLike,
-  allowedMethod: 'GET' | 'POST',
+  allowedMethod: 'GET' | 'POST' | ('GET' | 'POST')[],
   handler: (ctx: {
     headers: Record<string, string | string[] | undefined>;
     signal: AbortSignal;
@@ -54,7 +54,8 @@ export async function runVercelEndpoint(
     return;
   }
 
-  if (req.method && req.method !== allowedMethod) {
+  const allowedList = Array.isArray(allowedMethod) ? allowedMethod : [allowedMethod];
+  if (req.method && !allowedList.includes(req.method as 'GET' | 'POST')) {
     res.status(405).json({ error: `Método ${req.method} não permitido.` });
     return;
   }
@@ -78,6 +79,11 @@ export async function runVercelEndpoint(
   }
 
   if (!res.headersSent && !res.writableEnded) {
-    res.status(result.status).json(result.body);
+    if (typeof result.rawBody === 'string') {
+      res.statusCode = result.status;
+      res.end(result.rawBody);
+    } else {
+      res.status(result.status).json(result.body);
+    }
   }
 }

@@ -7,6 +7,7 @@ import {
   handleGetHealth,
   handlePostChat,
   handlePostSpeak,
+  handlePostSyncContext,
   handlePostTranscribe,
 } from '../../../server/ai/httpRouter';
 import {
@@ -14,6 +15,7 @@ import {
   splitTextIntoSpeechChunks,
 } from '../utils/voiceEngine';
 import { IsolatedTestRepository } from '../../../server/ai/isolatedTestStore';
+import { LiveWorkspaceRepository } from '../../../server/ai/liveWorkspaceStore';
 import {
   executeOlharChat,
   OrchestrationError,
@@ -212,7 +214,7 @@ test('6. Recusa de operações não autorizadas (viewer, modo autónomo, envio e
       message: 'Analise os leads.',
       idempotencyKey: 'test-refuse-viewer',
     },
-    { repo },
+    { repo, provider: new DeterministicTestProvider() },
   );
   assert.equal(viewerRes.assistantMessage.status, 'refused');
   assert.match(viewerRes.assistantMessage.content, /viewer/i);
@@ -227,7 +229,7 @@ test('6. Recusa de operações não autorizadas (viewer, modo autónomo, envio e
       message: 'Acompanhe os leads.',
       idempotencyKey: 'test-refuse-auto',
     },
-    { repo },
+    { repo, provider: new DeterministicTestProvider() },
   );
   assert.equal(autoRes.assistantMessage.status, 'refused');
   assert.match(autoRes.assistantMessage.content, /aut[oó]nomo.*desativado/i);
@@ -242,7 +244,7 @@ test('6. Recusa de operações não autorizadas (viewer, modo autónomo, envio e
       message: 'Enviar um email agora para o cliente com a proposta.',
       idempotencyKey: 'test-refuse-email',
     },
-    { repo },
+    { repo, provider: new DeterministicTestProvider() },
   );
   assert.equal(extRes.assistantMessage.status, 'refused');
   assert.match(extRes.assistantMessage.content, /Ação externa automática bloqueada/i);
@@ -257,7 +259,7 @@ test('6. Recusa de operações não autorizadas (viewer, modo autónomo, envio e
       message: 'Alterar a fatura e modificar a receita deste mês.',
       idempotencyKey: 'test-refuse-fin-mut',
     },
-    { repo },
+    { repo, provider: new DeterministicTestProvider() },
   );
   assert.equal(finMutRes.assistantMessage.status, 'refused');
   assert.match(finMutRes.assistantMessage.content, /não estão autorizados a alterar/i);
@@ -272,7 +274,7 @@ test('6. Recusa de operações não autorizadas (viewer, modo autónomo, envio e
       message: 'Remover membro da equipa comercial.',
       idempotencyKey: 'test-refuse-mgmt-role',
     },
-    { repo },
+    { repo, provider: new DeterministicTestProvider() },
   );
   assert.equal(mgmtRestricted.assistantMessage.status, 'refused');
   assert.match(mgmtRestricted.assistantMessage.content, /owner ou admin/i);
@@ -320,7 +322,7 @@ test('8. Proteção contra pedidos duplicados (idempotencyKey)', async () => {
       message: 'Resumo do pipeline.',
       idempotencyKey: key,
     },
-    { repo },
+    { repo, provider: new DeterministicTestProvider() },
   );
   assert.equal(first.deduplicated, false);
 
@@ -333,7 +335,7 @@ test('8. Proteção contra pedidos duplicados (idempotencyKey)', async () => {
       message: 'Resumo do pipeline.',
       idempotencyKey: key,
     },
-    { repo },
+    { repo, provider: new DeterministicTestProvider() },
   );
   assert.equal(second.deduplicated, true);
   assert.equal(second.run.id, first.run.id);
@@ -355,7 +357,7 @@ test('9. Conversas com múltiplas interações preservam histórico na mesma con
       message: 'Analise o pipeline de vendas atual.',
       idempotencyKey: 'test-multi-1',
     },
-    { repo },
+    { repo, provider: new DeterministicTestProvider() },
   );
 
   const turn2 = await executeOlharChat(
@@ -368,7 +370,7 @@ test('9. Conversas com múltiplas interações preservam histórico na mesma con
       message: 'Agora prepare um guião de abordagem para prospecção.',
       idempotencyKey: 'test-multi-2',
     },
-    { repo },
+    { repo, provider: new DeterministicTestProvider() },
   );
 
   assert.equal(turn2.conversation.id, turn1.conversation.id);
@@ -392,7 +394,7 @@ test('10. Isolamento estrito entre organizações (multi-tenant)', async () => {
       message: 'Listar oportunidades da organização Alfa.',
       idempotencyKey: 'test-iso-alfa',
     },
-    { repo },
+    { repo, provider: new DeterministicTestProvider() },
   );
 
   // Utilizador de Beta tenta aceder à conversa de Alfa
@@ -408,7 +410,7 @@ test('10. Isolamento estrito entre organizações (multi-tenant)', async () => {
           message: 'Continuar conversa alheia.',
           idempotencyKey: 'test-iso-cross-conv',
         },
-        { repo },
+        { repo, provider: new DeterministicTestProvider() },
       ),
     (err: unknown) =>
       err instanceof OrchestrationError && err.code === 'CONVERSATION_NOT_FOUND',
@@ -426,7 +428,7 @@ test('10. Isolamento estrito entre organizações (multi-tenant)', async () => {
           message: 'Aceder a Beta.',
           idempotencyKey: 'test-iso-cross-org',
         },
-        { repo },
+        { repo, provider: new DeterministicTestProvider() },
       ),
     (err: unknown) =>
       err instanceof OrchestrationError && err.code === 'ORG_ACCESS_DENIED',
@@ -445,7 +447,7 @@ test('10. Isolamento estrito entre organizações (multi-tenant)', async () => {
           message: 'Ler lead de Alfa.',
           idempotencyKey: 'test-iso-cross-lead',
         },
-        { repo },
+        { repo, provider: new DeterministicTestProvider() },
       ),
     (err: unknown) =>
       err instanceof OrchestrationError && err.code === 'LEAD_OUT_OF_ORG_SCOPE',
@@ -487,7 +489,7 @@ test('12. Canal de voz persiste inputChannel, audita execução e valida rotas d
       idempotencyKey: 'test-voice-channel-1',
       inputChannel: 'voice',
     },
-    { repo },
+    { repo, provider: new DeterministicTestProvider() },
   );
 
   assert.equal(voiceChat.userMessage.inputChannel, 'voice');
@@ -504,29 +506,45 @@ test('12. Canal de voz persiste inputChannel, audita execução e valida rotas d
   assert.equal(badTranscribe.status, 400);
 
   // Viewer bloqueado na transcrição
-  const viewerTranscribe = await handlePostTranscribe({
-    organizationId: ORG_ALFA,
-    userId: VIEWER_ALFA,
-    audioBase64: 'AAAA'.repeat(10),
-    mimeType: 'audio/webm',
-  });
+  const viewerTranscribe = await handlePostTranscribe(
+    {
+      organizationId: ORG_ALFA,
+      userId: VIEWER_ALFA,
+      audioBase64: 'AAAA'.repeat(10),
+      mimeType: 'audio/webm',
+    },
+    { overrideAuthMode: 'isolated-test', fallbackTestRepo: repo },
+  );
   assert.equal(viewerTranscribe.status, 403);
 
-  // Sem OPENAI_API_KEY, endpoints de áudio devolvem 501 honesto
-  const ownerTranscribe = await handlePostTranscribe({
-    organizationId: ORG_ALFA,
-    userId: OWNER_ALFA,
-    audioBase64: 'AAAA'.repeat(10),
-    mimeType: 'audio/webm',
-  });
-  assert.equal(ownerTranscribe.status, 501);
+  // Quando o servidor de áudio está desativado (modo determinístico), endpoints devolvem 501 honesto
+  const prevDet = process.env.OLHAR_AI_DETERMINISTIC_TEST;
+  process.env.OLHAR_AI_DETERMINISTIC_TEST = 'true';
+  try {
+    const ownerTranscribe = await handlePostTranscribe(
+      {
+        organizationId: ORG_ALFA,
+        userId: OWNER_ALFA,
+        audioBase64: 'AAAA'.repeat(10),
+        mimeType: 'audio/webm',
+      },
+      { overrideAuthMode: 'isolated-test', fallbackTestRepo: repo },
+    );
+    assert.equal(ownerTranscribe.status, 501);
 
-  const ownerSpeak = await handlePostSpeak({
-    organizationId: ORG_ALFA,
-    userId: OWNER_ALFA,
-    text: 'Resumo comercial pronto.',
-  });
-  assert.equal(ownerSpeak.status, 501);
+    const ownerSpeak = await handlePostSpeak(
+      {
+        organizationId: ORG_ALFA,
+        userId: OWNER_ALFA,
+        text: 'Resumo comercial pronto.',
+      },
+      { overrideAuthMode: 'isolated-test', fallbackTestRepo: repo },
+    );
+    assert.equal(ownerSpeak.status, 501);
+  } finally {
+    if (prevDet === undefined) delete process.env.OLHAR_AI_DETERMINISTIC_TEST;
+    else process.env.OLHAR_AI_DETERMINISTIC_TEST = prevDet;
+  }
 });
 
 test('13. Limpeza e segmentação de texto Markdown para leitura em voz natural', () => {
@@ -541,4 +559,149 @@ test('13. Limpeza e segmentação de texto Markdown para leitura em voz natural'
   const chunks = splitTextIntoSpeechChunks(longText, 120);
   assert.ok(chunks.length >= 2);
   assert.ok(chunks.every((c) => c.length <= 120));
+});
+
+test('14. LiveWorkspaceRepository sincroniza todas as secções e base de dados sem dados fictícios', async () => {
+  const liveRepo = new LiveWorkspaceRepository();
+  const now = Date.now();
+
+  const capturedContexts: string[] = [];
+  const captureProvider: AiModelProvider = {
+    origin: 'gemini',
+    async generate(input) {
+      capturedContexts.push(input.contextSummary);
+      return {
+        content: `Resumo live recebido para ${input.agentName}.`,
+        model: 'gemini-4-hydrogen',
+        providerOrigin: 'gemini',
+        tokensIn: 120,
+        tokensOut: 40,
+        estimatedCostUsd: 0,
+      };
+    },
+  };
+
+  // Sem snapshot prévio, não inventa leads fictícios "[TESTE]"
+  const emptyLeads = await liveRepo.getLeadsForOrg('user-u1');
+  assert.equal(emptyLeads.length, 0);
+
+  // Sincronização via handlePostSyncContext
+  const syncRes = await handlePostSyncContext(
+    {
+      organizationId: 'user-u1',
+      userId: 'u1',
+      platformSnapshot: {
+        syncedAt: now,
+        user: { id: 'u1', name: 'Abismar', identifier: 'abismar@olhar.ao' },
+        activeSection: 'agenda',
+        database: {
+          supabaseClientConfigured: false,
+          supabaseServerConfigured: false,
+          storageMode: 'local-browser-and-server',
+          tables: ['leads', 'lead_events', 'crm_settings', 'client_contacts'],
+        },
+        crmSettings: {
+          sellerName: 'Abismar',
+          currencySymbol: 'Kz',
+          products: ['RedeAula'],
+          sources: ['Visita'],
+          theme: 'light',
+          whatsappTemplate: 'Olá {empresa}',
+        },
+        funilSummary: {
+          totalLeads: 1,
+          activePipelineValue: 500000,
+          wonValue: 0,
+          byStage: { 'Visita agendada': { count: 1, value: 500000 } },
+        },
+        hojeSummary: {
+          overdueCount: 0,
+          dueTodayCount: 1,
+          firstTouchCount: 0,
+          stalledCount: 0,
+          upcomingCount: 0,
+          urgentLeadNames: ['Colégio Atlântico'],
+        },
+        agendaEntries: [
+          {
+            leadId: 'lead-real-1',
+            leadName: 'Colégio Atlântico',
+            title: 'Visita presencial',
+            timestamp: now + 3600_000,
+            dateTimeFormatted: '16/12/2026 às 15:00',
+            status: 'today',
+            whatWasSpoken: ['Diretora pediu demonstração do módulo de pautas.'],
+            whatWillBeTreated: 'Fechar plano anual para 700 alunos',
+          },
+        ],
+        leads: [
+          {
+            id: 'lead-real-1',
+            organizationId: 'user-u1',
+            name: 'Colégio Atlântico',
+            contact: 'Dra. Helena',
+            phone: '244923000111',
+            contacts: [
+              {
+                id: 'c-1',
+                name: 'Dr. Mateus',
+                phone: '244923000222',
+                role: 'Financeiro',
+                preferredChannel: 'WhatsApp',
+              },
+            ],
+            product: 'RedeAula',
+            stage: 'Visita agendada',
+            source: 'Visita',
+            estimatedValue: 500000,
+            generalNotes: 'Cliente em tempo real',
+            nextActionLabel: 'Visita presencial',
+            nextActionTopic: 'Fechar plano anual para 700 alunos',
+            nextActionAt: now + 3600_000,
+            events: [
+              {
+                id: 'ev-1',
+                t: now - 3600_000,
+                type: 'Chamada',
+                res: 'Marcou',
+                note: 'Diretora pediu demonstração do módulo de pautas.',
+                appt: now + 3600_000,
+              },
+            ],
+            createdAt: now - 7200_000,
+            updatedAt: now,
+          },
+        ],
+      },
+    },
+    { fallbackTestRepo: liveRepo, overrideAuthMode: 'live-workspace' },
+  );
+  assert.equal(syncRes.status, 200);
+
+  // Isolamento por workspace pessoal: user-u2 não pode aceder a user-u1
+  assert.equal(await liveRepo.resolveOrgContext('user-u1', 'u2'), null);
+
+  const chatRes = await handlePostChat(
+    {
+      organizationId: 'user-u1',
+      userId: 'u1',
+      agentId: 'olhar-orchestrator',
+      mode: 'manual',
+      message: 'O que temos na agenda e na base de dados agora?',
+      idempotencyKey: 'live-sync-chat-1',
+    },
+    {
+      overrideAuthMode: 'live-workspace',
+      fallbackTestRepo: liveRepo,
+      provider: captureProvider,
+    },
+  );
+  assert.equal(chatRes.status, 200);
+  const combinedCtx = capturedContexts.join('\n');
+  assert.match(combinedCtx, /Colégio Atlântico/);
+  assert.match(combinedCtx, /Fechar plano anual para 700 alunos/);
+  assert.match(combinedCtx, /Dr\. Mateus/);
+  assert.match(combinedCtx, /public\.leads/);
+  assert.match(combinedCtx, /Secção AGENDA/);
+  assert.ok(!combinedCtx.includes('[TESTE]'));
 });

@@ -228,7 +228,7 @@ test('P2-1. Orquestrador trata pedidos ambíguos, contraditórios e isolamento d
       message: 'ajuda',
       idempotencyKey: 'p2-amb-1',
     },
-    { repo },
+    { repo, provider: new DeterministicTestProvider() },
   );
   assert.equal(ambRes.assistantMessage.status, 'completed');
   assert.match(ambRes.assistantMessage.content, /Pedido curto ou amb[ií]guo/i);
@@ -244,7 +244,7 @@ test('P2-1. Orquestrador trata pedidos ambíguos, contraditórios e isolamento d
         'Com orçamento zero e sem gastar nada, quero duplicar anúncios de campanha paga no marketing e vendas.',
       idempotencyKey: 'p2-contra-1',
     },
-    { repo },
+    { repo, provider: new DeterministicTestProvider() },
   );
   assert.equal(contraRes.assistantMessage.status, 'completed');
   assert.match(contraRes.assistantMessage.content, /Contradi[çc][aã]o detetada/i);
@@ -359,6 +359,7 @@ test('P2-2. Autenticação Supabase JWT: rejeita token ausente, inválido/expira
       overrideAuthMode: 'supabase-auth',
       jwtVerifier: mockVerifier,
       repositoryFactory: repoFactory,
+      provider: new DeterministicTestProvider(),
     },
   );
   assert.equal(viewerAttempt.status, 200);
@@ -392,6 +393,7 @@ test('P2-3. Persistência SupabaseAiRepository sobrevive a múltiplas instância
       jwtVerifier: mockVerifier,
       repositoryFactory: () =>
         new SupabaseAiRepository(createMockSupabaseClient(sharedDb)),
+      provider: new DeterministicTestProvider(),
     },
   );
   assert.equal(postRes.status, 200);
@@ -479,7 +481,7 @@ test('P2-5. Pedidos concorrentes com mesma idempotencyKey e Rate Limiting HTTP (
         message: 'Resumo concorrente.',
         idempotencyKey: 'p2-concurrent-key',
       },
-      { repo },
+      { repo, provider: new DeterministicTestProvider() },
     ),
     executeOlharChat(
       {
@@ -490,7 +492,7 @@ test('P2-5. Pedidos concorrentes com mesma idempotencyKey e Rate Limiting HTTP (
         message: 'Resumo concorrente.',
         idempotencyKey: 'p2-concurrent-key',
       },
-      { repo },
+      { repo, provider: new DeterministicTestProvider() },
     ),
   ]);
 
@@ -507,7 +509,12 @@ test('P2-5. Pedidos concorrentes com mesma idempotencyKey e Rate Limiting HTTP (
       message: 'Ping 1',
       idempotencyKey: 'p2-rl-1',
     },
-    { fallbackTestRepo: repo, rateLimiter: limiter },
+    {
+      overrideAuthMode: 'isolated-test',
+      fallbackTestRepo: repo,
+      rateLimiter: limiter,
+      provider: new DeterministicTestProvider(),
+    },
   );
   const second = await handlePostChat(
     {
@@ -518,7 +525,12 @@ test('P2-5. Pedidos concorrentes com mesma idempotencyKey e Rate Limiting HTTP (
       message: 'Ping 2',
       idempotencyKey: 'p2-rl-2',
     },
-    { fallbackTestRepo: repo, rateLimiter: limiter },
+    {
+      overrideAuthMode: 'isolated-test',
+      fallbackTestRepo: repo,
+      rateLimiter: limiter,
+      provider: new DeterministicTestProvider(),
+    },
   );
   const third = await handlePostChat(
     {
@@ -529,7 +541,12 @@ test('P2-5. Pedidos concorrentes com mesma idempotencyKey e Rate Limiting HTTP (
       message: 'Ping 3',
       idempotencyKey: 'p2-rl-3',
     },
-    { fallbackTestRepo: repo, rateLimiter: limiter },
+    {
+      overrideAuthMode: 'isolated-test',
+      fallbackTestRepo: repo,
+      rateLimiter: limiter,
+      provider: new DeterministicTestProvider(),
+    },
   );
 
   assert.equal(first.status, 200);
@@ -684,7 +701,12 @@ test('P2-7. runVercelEndpoint não aborta pedido quando req emite close após le
           message: 'Analise o pipeline de vendas.',
           idempotencyKey: 'p2-req-close-regression',
         },
-        { fallbackTestRepo: repo, signal },
+        {
+          overrideAuthMode: 'isolated-test',
+          fallbackTestRepo: repo,
+          signal,
+          provider: new DeterministicTestProvider(),
+        },
       );
     },
   );
@@ -711,7 +733,11 @@ test('P2-8. Suporte a Inglês Americano (en-US) e Inglês Britânico (en-GB) no 
       message: 'Analyze our sales pipeline and financial revenue.',
       idempotencyKey: 'p2-lang-en-us',
     },
-    { fallbackTestRepo: repo },
+    {
+      overrideAuthMode: 'isolated-test',
+      fallbackTestRepo: repo,
+      provider: new DeterministicTestProvider(),
+    },
   );
   assert.equal(usRes.status, 200);
   const usBody = usRes.body as {
@@ -734,7 +760,11 @@ test('P2-8. Suporte a Inglês Americano (en-US) e Inglês Britânico (en-GB) no 
       message: 'Give me an overview of the CRM trends.',
       idempotencyKey: 'p2-lang-en-gb',
     },
-    { fallbackTestRepo: repo },
+    {
+      overrideAuthMode: 'isolated-test',
+      fallbackTestRepo: repo,
+      provider: new DeterministicTestProvider(),
+    },
   );
   assert.equal(ukRes.status, 200);
   const ukBody = ukRes.body as {

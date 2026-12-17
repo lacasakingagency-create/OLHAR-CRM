@@ -8,6 +8,7 @@ import {
   IsolatedLeadRecord,
   IsolatedMarketingMetric,
   IsolatedOrgContext,
+  LivePlatformSnapshot,
 } from '../../../features/ai/types/ai';
 import { AiModelProvider } from '../../providers/aiProvider';
 
@@ -17,6 +18,7 @@ export interface SpecialistExecutionContext {
   marketingMetrics: IsolatedMarketingMetric[];
   financeRecords: IsolatedFinanceRecord[];
   focusedLead: IsolatedLeadRecord | null;
+  platformSnapshot?: LivePlatformSnapshot | null;
   history: { role: 'user' | 'assistant'; content: string }[];
   mode: ExecutionMode;
   language?: AiLanguage;
@@ -25,16 +27,112 @@ export interface SpecialistExecutionContext {
   signal?: AbortSignal;
 }
 
+const KNOWN_DATABASE_TABLES = [
+  'public.leads (id, user_id, organization_id, name, contact, phone, email, product, stage, source, estimated_value, general_notes, next_t, next_label, next_topic, created_at, updated_at)',
+  'public.lead_events (id, lead_id, user_id, organization_id, t, type, res, note, appt)',
+  'public.crm_settings (user_id, organization_id, seller_name, whatsapp_template, currency_symbol, products, sources, theme)',
+  'public.client_contacts (id, organization_id, lead_id, user_id, name, phone, email, role, created_at)',
+  'public.organizations & public.organization_members (multi-tenant RBAC: owner, admin, manager, agent, viewer)',
+  'public.ai_agents, public.ai_agent_assignments, public.ai_conversations, public.ai_messages, public.ai_agent_runs, public.ai_execution_policies, public.ai_audit_logs',
+];
+
+function buildPlatformAndDatabaseBlock(ctx: SpecialistExecutionContext): string {
+  const { leads, orgContext, platformSnapshot, focusedLead } = ctx;
+  const currency = platformSnapshot?.crmSettings?.currencySymbol || 'Kz';
+  const lines: string[] = [];
+
+  lines.push(
+    `Utilizador ativo: ${orgContext.userName} (ID: ${orgContext.userId}, Papel: ${orgContext.role}) | Workspace: ${orgContext.organizationName}`,
+  );
+  if (platformSnapshot) {
+    lines.push(`Secção atualmente aberta no ecrã: ${platformSnapshot.activeSection}`);
+    lines.push(
+      `Estado da Base de Dados: ${
+        platformSnapshot.database.storageMode === 'supabase-postgres'
+          ? 'Supabase PostgreSQL conectado em tempo real'
+          : 'Base de Dados Local + Sincronização em Tempo Real com Servidor (Supabase ainda não ligado via variáveis de ambiente)'
+      }`,
+    );
+    lines.push(
+      `Definições do CRM: Vendedor="${platformSnapshot.crmSettings.sellerName}", Moeda="${currency}", Tema="${platformSnapshot.crmSettings.theme}", Produtos=[${platformSnapshot.crmSettings.products.join(', ')}], Origens=[${platformSnapshot.crmSettings.sources.join(', ')}]`,
+    );
+    lines.push(
+      `Secção FUNIL: ${platformSnapshot.funilSummary.totalLeads} leads | Pipeline ativo: ${platformSnapshot.funilSummary.activePipelineValue} ${currency} | Ganhos: ${platformSnapshot.funilSummary.wonValue} ${currency} | Por etapa: ${Object.entries(
+        platformSnapshot.funilSummary.byStage,
+      )
+        .map(([st, info]) => `${st}: ${info.count} (${info.value} ${currency})`)
+        .join(', ')}`,
+    );
+    lines.push(
+      `Secção HOJE: ${platformSnapshot.hojeSummary.overdueCount} atrasos, ${platformSnapshot.hojeSummary.dueTodayCount} para hoje, ${platformSnapshot.hojeSummary.firstTouchCount} por contactar, ${platformSnapshot.hojeSummary.stalledCount} parados >=5d, ${platformSnapshot.hojeSummary.upcomingCount} próximos | Urgentes: ${platformSnapshot.hojeSummary.urgentLeadNames.join(', ') || 'nenhum'}`,
+    );
+
+    if (platformSnapshot.agendaEntries.length > 0) {
+      lines.push('Secção AGENDA (marcações agendadas):');
+      for (const ag of platformSnapshot.agendaEntries.slice(0, 20)) {
+        lines.push(
+          `  - ${ag.dateTimeFormatted} | ${ag.leadName} (${ag.title}) [${ag.status}] | O que será tratado: ${ag.whatWillBeTreated || '—'} | O que se falou antes: ${ag.whatWasSpoken.join(' / ') || 'sem notas'}`,
+        );
+      }
+    } else {
+      lines.push('Secção AGENDA: Nenhuma marcação registada.');
+    }
+  } else {
+    lines.push(
+      'Secções da plataforma OLHAR CRM: Funil (Kanban por etapas), Hoje (prioridades e atrasos), Agenda (marcações data/hora e histórico), Lista (tabela de leads e contactos), Definições (vendedor, produtos, origens, moeda, tema, template WhatsApp) e OLHAR AI (9 agentes).',
+    );
+  }
+
+  lines.push(`Tabelas da arquitetura de Base de Dados (${KNOWN_DATABASE_TABLES.length} blocos):`);
+  for (const tbl of KNOWN_DATABASE_TABLES) {
+    lines.push(`  - ${tbl}`);
+  }
+
+  if (leads.length > 0) {
+    lines.push(`Secção LISTA / Leads reais no sistema (${leads.length} registos):`);
+    for (const l of leads.slice(0, 30)) {
+      const extraContacts =
+        l.contacts && l.contacts.length > 0
+          ? ` | Contactos salvos: ${l.contacts.map((c) => `${c.name} (${c.phone}${c.role ? `, ${c.role}` : ''}, ${c.preferredChannel})`).join(', ')}`
+          : '';
+      const recentNotes = l.events
+        .slice(-3)
+        .map((e) => `${new Date(e.t).toLocaleString('pt-PT')} ${e.type}/${e.res}: ${e.note || 'sem nota'}`)
+        .join(' || ');
+      lines.push(
+        `  - ${l.name} | Etapa: ${l.stage} | Produto: ${l.product} | Origem: ${l.source} | Valor: ${l.estimatedValue ?? 0} ${currency} | Resp.: ${l.contact || '—'} (${l.phone || '—'}${l.email ? `, ${l.email}` : ''})${extraContacts} | Notas gerais: ${l.generalNotes || '—'} | Próxima ação: ${l.nextActionLabel || '—'}${l.nextActionAt ? ` em ${new Date(l.nextActionAt).toLocaleString('pt-PT')}` : ''} | Eventos (${l.events.length}): ${recentNotes || 'nenhum'}`,
+      );
+    }
+  } else {
+    lines.push('Secção LISTA: Sem leads registados.');
+  }
+
+  if (focusedLead) {
+    lines.push(
+      `LEAD EM FOCO SELECIONADO PELO UTILIZADOR: ${focusedLead.name} (${focusedLead.stage}, ${focusedLead.product}, ${focusedLead.estimatedValue ?? 0} ${currency})`,
+    );
+  }
+
+  return lines.join('\n');
+}
+
 function buildDomainSummary(
   agentId: AgentId,
   ctx: SpecialistExecutionContext,
 ): { summaryText: string; dataUsed: string[]; limitations: string[] } {
-  const { leads, marketingMetrics, financeRecords, focusedLead, orgContext } = ctx;
+  const { leads, marketingMetrics, financeRecords, focusedLead, orgContext, platformSnapshot } =
+    ctx;
   const dataUsed: string[] = [];
   const limitations: string[] = [];
+  const fullContext = buildPlatformAndDatabaseBlock(ctx);
 
   if (focusedLead) {
     dataUsed.push(`Lead em foco: ${focusedLead.name} (${focusedLead.stage})`);
+  }
+  if (platformSnapshot) {
+    dataUsed.push(
+      `Plataforma em tempo real (Funil, Hoje, ${platformSnapshot.agendaEntries.length} marcações na Agenda, Lista, Definições, DB ${platformSnapshot.database.storageMode})`,
+    );
   }
 
   switch (agentId) {
@@ -49,7 +147,7 @@ function buildDomainSummary(
         dataUsed.push(`${leads.length} leads no funil (${active.length} ativos, ${lost.length} perdidos)`);
       }
       return {
-        summaryText: `Org: ${orgContext.organizationName}. Leads ativos: ${active.map((l) => `${l.name} [${l.stage}, ${l.product}, ${l.estimatedValue ?? 0} Kz]`).join('; ') || 'nenhum'}. Perdidos: ${lost.map((l) => `${l.name} (${l.generalNotes || 'sem motivo'})`).join('; ') || 'nenhum'}.`,
+        summaryText: `${fullContext}\n\nFoco Vendas: Leads ativos=${active.length}, Perdidos=${lost.length}.`,
         dataUsed,
         limitations,
       };
@@ -57,7 +155,9 @@ function buildDomainSummary(
 
     case 'olhar-marketing': {
       if (marketingMetrics.length === 0) {
-        limitations.push('Não existem métricas ou campanhas de marketing registadas nesta organização.');
+        limitations.push(
+          'Não existem métricas externas de anúncios/investimento registadas; análise baseada nas origens reais dos leads no CRM.',
+        );
       } else {
         dataUsed.push(`${marketingMetrics.length} campanhas de marketing`);
       }
@@ -66,18 +166,23 @@ function buildDomainSummary(
           acc[l.source] = (acc[l.source] || 0) + 1;
           return acc;
         }, {});
-        dataUsed.push(`Origens CRM: ${Object.keys(sources).join(', ')}`);
+        dataUsed.push(
+          `Origens CRM: ${Object.entries(sources)
+            .map(([k, v]) => `${k} (${v})`)
+            .join(', ')}`,
+        );
       }
+      const mktBlock =
+        marketingMetrics.length > 0
+          ? marketingMetrics
+              .map(
+                (m) =>
+                  `${m.campaignName} (${m.channel}): ${m.leadsGenerated} leads, ${m.conversions} conversões, investimento ${m.spend} (${m.periodLabel})`,
+              )
+              .join('\n')
+          : 'Nenhuma métrica de campanha paga externa registada; origens dos leads disponíveis acima.';
       return {
-        summaryText:
-          marketingMetrics.length > 0
-            ? marketingMetrics
-                .map(
-                  (m) =>
-                    `${m.campaignName} (${m.channel}): ${m.leadsGenerated} leads, ${m.conversions} conversões, investimento ${m.spend} Kz (${m.periodLabel})`,
-                )
-                .join('\n')
-            : 'Nenhuma métrica de campanha ou anúncio disponível.',
+        summaryText: `${fullContext}\n\nFoco Marketing:\n${mktBlock}`,
         dataUsed,
         limitations,
       };
@@ -86,15 +191,13 @@ function buildDomainSummary(
     case 'olhar-support': {
       const totalEvents = leads.reduce((sum, l) => sum + l.events.length, 0);
       if (totalEvents === 0) {
-        limitations.push('Sem histórico de interações registado nos leads desta organização.');
+        limitations.push('Sem histórico de interações registado nos leads.');
       } else {
-        dataUsed.push(`${totalEvents} registos de atendimento/contacto`);
+        dataUsed.push(`${totalEvents} registos de atendimento/contacto e notas`);
       }
-      limitations.push('Modo preparação: o envio automático por WhatsApp/Email/Chamada está desativado.');
+      limitations.push('Modo preparação: o envio automático por WhatsApp/Email/Chamada não é disparado automaticamente.');
       return {
-        summaryText: focusedLead
-          ? `Cliente ${focusedLead.name} (${focusedLead.contact || 'sem contacto'}), eventos: ${focusedLead.events.map((e) => `${e.type} (${e.res}): ${e.note}`).join(' | ') || 'nenhum'}`
-          : `Total de interações no histórico: ${totalEvents}.`,
+        summaryText: `${fullContext}\n\nFoco Atendimento: ${totalEvents} interações registadas.`,
         dataUsed,
         limitations,
       };
@@ -109,19 +212,20 @@ function buildDomainSummary(
         limitations.push('Não existem registos financeiros nem negócios fechados nesta organização.');
       } else {
         if (financeRecords.length > 0) {
-          dataUsed.push(`${financeRecords.length} registos financeiros`);
+          dataUsed.push(`${financeRecords.length} indicadores financeiros do CRM`);
         }
         if (leads.length > 0) {
           dataUsed.push(`${won.length} negócios ganhos / ${closed.length} encerrados`);
         }
       }
+      const finBlock =
+        financeRecords.length > 0
+          ? financeRecords
+              .map((f) => `${f.label} [${f.type}]: ${f.amount} ${f.currency} (${f.periodLabel})`)
+              .join('\n')
+          : 'Sem registos financeiros derivados.';
       return {
-        summaryText:
-          financeRecords.length > 0
-            ? financeRecords
-                .map((f) => `${f.label} [${f.type}]: ${f.amount} ${f.currency} (${f.periodLabel})`)
-                .join('\n')
-            : 'Sem registos financeiros disponíveis.',
+        summaryText: `${fullContext}\n\nFoco Financeiro:\n${finBlock}`,
         dataUsed,
         limitations,
       };
@@ -129,12 +233,14 @@ function buildDomainSummary(
 
     case 'olhar-intelligence': {
       if (leads.length === 0) {
-        limitations.push('Base de dados CRM vazia nesta organização; impossível extrair padrões estatísticos.');
+        limitations.push('Base de dados CRM sem leads registados para análise estatística.');
       } else {
-        dataUsed.push(`${leads.length} leads, ${marketingMetrics.length} métricas de aquisição, ${financeRecords.length} registos financeiros`);
+        dataUsed.push(
+          `${leads.length} leads, ${marketingMetrics.length} métricas de marketing, ${financeRecords.length} registos financeiros`,
+        );
       }
       return {
-        summaryText: `Total leads: ${leads.length}. Etapas: ${leads.map((l) => `${l.name}:${l.stage}`).join(', ') || 'nenhum'}.`,
+        summaryText: fullContext,
         dataUsed,
         limitations,
       };
@@ -155,7 +261,7 @@ function buildDomainSummary(
         dataUsed.push(`${overdue.length} follow-ups em atraso de ${leads.length} leads`);
       }
       return {
-        summaryText: `Utilizador: ${orgContext.userName} (${orgContext.role}). Atrasos: ${overdue.map((l) => `${l.name} (${l.nextActionLabel})`).join(', ') || 'nenhum'}.`,
+        summaryText: `${fullContext}\n\nFoco Gestão (${orgContext.role}): Atrasos atuais=${overdue.map((l) => `${l.name} (${l.nextActionLabel || 'follow-up'})`).join(', ') || 'nenhum'}.`,
         dataUsed,
         limitations,
       };
@@ -169,22 +275,17 @@ function buildDomainSummary(
       }
       limitations.push('Pesquisas externas e disparos automáticos estão desativados.');
       return {
-        summaryText: focusedLead
-          ? `Alvo: ${focusedLead.name} | Produto: ${focusedLead.product} | Origem: ${focusedLead.source} | Notas: ${focusedLead.generalNotes || '—'}`
-          : leads
-              .slice(0, 5)
-              .map((l) => `${l.name} (${l.stage}, ${l.product})`)
-              .join('; ') || 'Sem leads.',
+        summaryText: fullContext,
         dataUsed,
         limitations,
       };
     }
 
     case 'olhar-automation': {
-      dataUsed.push(`Política da org: modo autónomo desativado, apenas blueprint/dry-run`);
+      dataUsed.push('Política ativa: modo autónomo desativado, apenas blueprint/dry-run');
       limitations.push('Execução autónoma de workflows externos desativada nesta fase.');
       return {
-        summaryText: `Leads com follow-up/atraso elegíveis para blueprint futuro: ${leads.length}.`,
+        summaryText: fullContext,
         dataUsed,
         limitations,
       };
@@ -192,7 +293,7 @@ function buildDomainSummary(
 
     default:
       return {
-        summaryText: '',
+        summaryText: fullContext,
         dataUsed,
         limitations,
       };
@@ -459,11 +560,22 @@ export async function runSpecialistAgent(params: {
           ? 'Responda em Português do Brasil (pt-BR).'
           : 'Responda em Português (pt-PT).';
 
+  const crmWriteInstruction =
+    context.mode === 'manual' && context.orgContext.role !== 'viewer'
+      ? [
+          'Persistência direta no CRM (use APENAS se o utilizador pedir explicitamente para criar/cadastrar um lead, registar contacto/nota ou agendar marcação):',
+          'Inclua no final da resposta um bloco exato <OLHAR_CRM_ACTION>{"type":"create_lead","name":"Nome Empresa","contact":"Pessoa","phone":"+244...","email":"","product":"","source":"Outro","stage":"Novo lead","estimatedValue":0,"generalNotes":""}</OLHAR_CRM_ACTION>',
+          'Ou para registar nota/evento/agendamento num lead existente: <OLHAR_CRM_ACTION>{"type":"log_event","leadId":"ID","leadName":"Nome","channel":"Nota","result":"Nota guardada","note":"Resumo","appointmentTs":null}</OLHAR_CRM_ACTION>',
+          'Ou para adicionar um contacto de pessoa a um lead existente: <OLHAR_CRM_ACTION>{"type":"add_contact","leadId":"ID","leadName":"Nome","contactName":"Nome Pessoa","phone":"+244...","email":"","role":"","preferredChannel":"WhatsApp"}</OLHAR_CRM_ACTION>.',
+          'Nunca emita <OLHAR_CRM_ACTION> em pedidos apenas de análise ou pergunta.',
+        ].join('\n')
+      : '';
+
   const output = await provider.generate({
     agentId: agent.id,
     agentName: agent.name,
     model: agent.defaultModel,
-    systemPrompt: `${agent.instructions}\nIdioma: ${langInstruction}\nLimites: ${agent.operationalLimits.join(' | ')}`,
+    systemPrompt: `${agent.instructions}\nIdioma: ${langInstruction}\nLimites: ${agent.operationalLimits.join(' | ')}${crmWriteInstruction ? `\n${crmWriteInstruction}` : ''}`,
     userMessage,
     contextSummary: summaryText,
     conversationHistory: context.history,

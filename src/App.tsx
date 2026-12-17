@@ -10,14 +10,17 @@ import { TodayAgendaView } from './components/TodayAgendaView';
 import { TodaySummary } from './components/TodaySummary';
 import { Toolbar } from './components/Toolbar';
 import { TopBar } from './components/TopBar';
-import { createInitialLeads, DEFAULT_SETTINGS } from './data/initialData';
+import { DEFAULT_SETTINGS, STAGES } from './data/initialData';
 import { AiWorkspace } from './features/ai/components/AiWorkspace';
+import { CrmAiMutation } from './features/ai/types/ai';
+import { CommunicationCenter } from './features/communication/components/CommunicationCenter';
 import {
   deleteSupabaseLead,
   fetchSupabaseLeads,
   fetchSupabaseSettings,
   insertSupabaseEvent,
   isSupabaseConfigured,
+  subscribeToSupabaseCrm,
   supabase,
   upsertSupabaseLead,
   upsertSupabaseSettings,
@@ -61,19 +64,32 @@ function loadSession(): AuthUser | null {
   return null;
 }
 
+const LEGACY_DEMO_NAMES = new Set([
+  'Colégio Johutaya',
+  'Colégio Twapandula',
+  'Clínica Vida',
+  'Escola Horizonte',
+  'Loja Mwangolé',
+]);
+
 function loadLeads(): Lead[] {
+  if (isSupabaseConfigured) {
+    return [];
+  }
   try {
     const raw = localStorage.getItem(STORAGE_LEADS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return parsed.map((item) => ({ ...item, id: String(item.id) }));
+        return parsed
+          .filter((item) => item && !LEGACY_DEMO_NAMES.has(String(item.name || '')))
+          .map((item) => ({ ...item, id: String(item.id) }));
       }
     }
   } catch {
-    // Fallback to initial leads if storage is unreadable
+    // Fallback to empty array if storage is unreadable
   }
-  return createInitialLeads();
+  return [];
 }
 
 function loadSettings(): CrmSettings {
@@ -148,38 +164,45 @@ export default function App() {
     };
   }, []);
 
-  // Load leads & settings from Supabase when authenticated
+  // Load leads & settings from Supabase when authenticated and subscribe in real time
   useEffect(() => {
     if (!supabase || !isSupabaseConfigured || !authUser) return;
     let active = true;
 
-    (async () => {
+    const syncRemote = async () => {
       const [remoteLeads, remoteSettings] = await Promise.all([
         fetchSupabaseLeads(authUser.id),
         fetchSupabaseSettings(authUser.id),
       ]);
       if (!active) return;
-      if (remoteLeads && remoteLeads.length > 0) {
+      if (remoteLeads !== null) {
         setLeads(remoteLeads);
       }
       if (remoteSettings) {
         setSettings((prev) => ({ ...prev, ...remoteSettings }));
       }
-    })();
+    };
+
+    void syncRemote();
+    const unsubscribe = subscribeToSupabaseCrm(authUser.id, () => {
+      void syncRemote();
+    });
 
     return () => {
       active = false;
+      unsubscribe();
     };
-  }, [authUser?.id]);
+  }, [authUser]);
 
-  // Persist leads locally
+  // Persist leads locally only when Supabase is not configured
   useEffect(() => {
+    if (isSupabaseConfigured && authUser) return;
     try {
       localStorage.setItem(STORAGE_LEADS_KEY, JSON.stringify(leads));
     } catch {
       // Ignore storage quota errors
     }
-  }, [leads]);
+  }, [authUser, leads]);
 
   // Persist settings & apply dark class
   useEffect(() => {
@@ -503,6 +526,79 @@ export default function App() {
     setNewLeadOpen(true);
   };
 
+  const handleApplyCrmMutations = (mutations: CrmAiMutation[]) => {
+    const validChannels: Channel[] = ['Chamada', 'WhatsApp', 'Visita', 'Email', 'Nota'];
+    const validResults: ContactResult[] = [
+      'Atendeu',
+      'Não atendeu',
+      'Respondeu',
+      'Visto sem resposta',
+      'Marcou',
+      'Recusou',
+      'Nota guardada',
+    ];
+
+    for (const mut of mutations) {
+      if (mut.type === 'create_lead') {
+        const now = Date.now();
+        const validStage: Stage = (STAGES as string[]).includes(mut.stage || '')
+          ? (mut.stage as Stage)
+          : 'Novo lead';
+        const created: Lead = {
+          id: `lead-${now}-${Math.random().toString(36).slice(2, 6)}`,
+          name: mut.name,
+          contact: mut.contact || '',
+          phone: mut.phone || '',
+          email: mut.email || undefined,
+          contacts: [],
+          product: mut.product || settings.products[0] || 'Serviço Principal',
+          stage: validStage,
+          source: mut.source || settings.sources[0] || 'Outro',
+          estimatedValue: mut.estimatedValue,
+          generalNotes: mut.generalNotes || undefined,
+          createdAt: now,
+          updatedAt: now,
+          events: [],
+          next: null,
+        };
+        handleCreateLead(created);
+      } else if (mut.type === 'log_event') {
+        const target =
+          leads.find((l) => String(l.id) === String(mut.leadId)) ||
+          leads.find((l) => l.name.toLowerCase() === mut.leadName.toLowerCase());
+        if (target) {
+          const ch: Channel = validChannels.includes(mut.channel as Channel)
+            ? (mut.channel as Channel)
+            : 'Nota';
+          const res: ContactResult = validResults.includes(mut.result as ContactResult)
+            ? (mut.result as ContactResult)
+            : 'Nota guardada';
+          if (ch === 'Nota' && res === 'Nota guardada') {
+            handleSaveContactNote(target.id, mut.note);
+          } else {
+            handleLogContact(target.id, ch, res, mut.note, mut.appointmentTs ?? null);
+          }
+        }
+      } else if (mut.type === 'add_contact') {
+        const target =
+          leads.find((l) => String(l.id) === String(mut.leadId)) ||
+          leads.find((l) => l.name.toLowerCase() === mut.leadName.toLowerCase());
+        if (target) {
+          const ch: Channel = validChannels.includes(mut.preferredChannel as Channel)
+            ? (mut.preferredChannel as Channel)
+            : 'WhatsApp';
+          handleSaveClientContact(target.id, {
+            name: mut.contactName,
+            phone: mut.phone,
+            email: mut.email,
+            role: mut.role,
+            preferredChannel: ch,
+          });
+        }
+      }
+    }
+  };
+
   if (!authUser) {
     return <AuthScreen onAuthenticated={handleAuthenticated} />;
   }
@@ -520,7 +616,7 @@ export default function App() {
         agendaCount={agendaCount}
       />
 
-      {view !== 'ai' && (
+      {view !== 'ai' && view !== 'comunicacao' && (
         <>
           <TodaySummary
             leads={leads}
@@ -594,7 +690,20 @@ export default function App() {
         />
       )}
 
-      {view === 'ai' && <AiWorkspace />}
+      {view === 'comunicacao' && (
+        <CommunicationCenter authUser={authUser} leads={leads} />
+      )}
+
+      {view === 'ai' && (
+        <AiWorkspace
+          authUser={authUser}
+          leads={leads}
+          settings={settings}
+          activeView={view}
+          isSupabaseClientConfigured={isSupabaseConfigured}
+          onApplyCrmMutations={handleApplyCrmMutations}
+        />
+      )}
 
       <LeadDrawer
         lead={selectedLead}
@@ -640,16 +749,6 @@ export default function App() {
             }
           }
           showToast(`${imported.length} lead(s) importado(s).`);
-        }}
-        onResetDemo={() => {
-          const demo = createInitialLeads();
-          setLeads(demo);
-          if (authUser && isSupabaseConfigured) {
-            for (const item of demo) {
-              void upsertSupabaseLead(authUser.id, item);
-            }
-          }
-          showToast('Dados de demonstração repostos.');
         }}
         onLogout={handleLogout}
       />

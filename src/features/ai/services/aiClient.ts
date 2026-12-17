@@ -11,11 +11,13 @@ import {
   IsolatedLeadRecord,
   IsolatedOrgContext,
   ProviderOrigin,
+  SyncContextPayload,
 } from '../types/ai';
 
 export interface AiContextResponse {
-  authMode?: 'isolated-test' | 'supabase-auth';
-  availableTestContexts: IsolatedOrgContext[];
+  authMode?: 'live-workspace' | 'supabase-auth' | 'isolated-test';
+  supabaseServerConfigured?: boolean;
+  availableContexts: IsolatedOrgContext[];
   activeContext: IsolatedOrgContext;
   policy: AiExecutionPolicy;
   leads: IsolatedLeadRecord[];
@@ -30,7 +32,7 @@ export interface AiContextResponse {
 
 export interface AiAgentsResponse {
   agents: AgentWithRuntime[];
-  providerOrigin: ProviderOrigin;
+  providerOrigin: ProviderOrigin | 'unavailable';
 }
 
 export interface AiConversationsResponse {
@@ -87,6 +89,23 @@ export async function fetchAiContext(
   return parseJsonOrThrow<AiContextResponse>(res);
 }
 
+export async function syncAiPlatformSnapshot(
+  payload: SyncContextPayload,
+): Promise<{
+  ok: boolean;
+  syncedAt: number;
+  organizationId: string;
+  supabaseServerConfigured: boolean;
+  leadCount: number;
+}> {
+  const res = await fetch('/api/ai/sync', {
+    method: 'POST',
+    headers: await buildAuthHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(res);
+}
+
 export async function fetchAiConversations(params: {
   organizationId: string;
   userId: string;
@@ -138,7 +157,7 @@ export async function transcribeAiAudio(params: {
   audioBase64: string;
   mimeType: string;
   language?: string;
-}): Promise<{ text: string; model: string; providerOrigin: 'openai' }> {
+}): Promise<{ text: string; model: string; providerOrigin: 'openai' | 'gemini' }> {
   const res = await fetch('/api/ai/transcribe', {
     method: 'POST',
     headers: await buildAuthHeaders({ 'Content-Type': 'application/json' }),
@@ -147,7 +166,7 @@ export async function transcribeAiAudio(params: {
   return parseJsonOrThrow<{
     text: string;
     model: string;
-    providerOrigin: 'openai';
+    providerOrigin: 'openai' | 'gemini';
   }>(res);
 }
 
@@ -156,11 +175,12 @@ export async function speakAiTextServer(params: {
   userId: string;
   text: string;
   voice?: 'alloy' | 'echo' | 'fable' | 'onyx' | 'nova' | 'shimmer';
+  language?: string;
 }): Promise<{
   audioBase64: string;
   mimeType: string;
   model: string;
-  providerOrigin: 'openai';
+  providerOrigin: 'openai' | 'gemini';
 }> {
   const res = await fetch('/api/ai/speak', {
     method: 'POST',
@@ -171,7 +191,7 @@ export async function speakAiTextServer(params: {
     audioBase64: string;
     mimeType: string;
     model: string;
-    providerOrigin: 'openai';
+    providerOrigin: 'openai' | 'gemini';
   }>(res);
 }
 

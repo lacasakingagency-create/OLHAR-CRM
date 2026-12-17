@@ -20,7 +20,7 @@ export type AgentExecutionStatus =
 
 export type OrgRole = 'owner' | 'admin' | 'manager' | 'agent' | 'viewer';
 
-export type ProviderOrigin = 'openai' | 'test-deterministic';
+export type ProviderOrigin = 'openai' | 'gemini' | 'test-deterministic';
 
 export type InputChannel = 'text' | 'voice';
 
@@ -154,6 +154,15 @@ export interface IsolatedOrgContext {
   role: OrgRole;
 }
 
+export interface LeadContactItem {
+  id: string;
+  name: string;
+  phone: string;
+  email?: string;
+  role?: string;
+  preferredChannel: string;
+}
+
 export interface IsolatedLeadRecord {
   id: string;
   organizationId: string;
@@ -161,12 +170,14 @@ export interface IsolatedLeadRecord {
   contact: string;
   phone: string;
   email?: string;
+  contacts?: LeadContactItem[];
   product: string;
   stage: string;
   source: string;
   estimatedValue?: number;
   generalNotes?: string;
   nextActionLabel?: string;
+  nextActionTopic?: string;
   nextActionAt?: number | null;
   events: {
     id: string;
@@ -174,6 +185,7 @@ export interface IsolatedLeadRecord {
     type: string;
     res: string;
     note: string;
+    appt?: number | null;
   }[];
   createdAt: number;
   updatedAt: number;
@@ -200,6 +212,96 @@ export interface IsolatedFinanceRecord {
   periodLabel: string;
 }
 
+export interface LivePlatformAgendaEntry {
+  leadId: string;
+  leadName: string;
+  title: string;
+  timestamp: number;
+  dateTimeFormatted: string;
+  status: 'overdue' | 'today' | 'upcoming' | 'past';
+  whatWasSpoken: string[];
+  whatWillBeTreated: string;
+}
+
+export interface LivePlatformSnapshot {
+  syncedAt: number;
+  user: {
+    id: string;
+    name: string;
+    identifier: string;
+  };
+  activeSection: 'funil' | 'hoje' | 'agenda' | 'lista' | 'comunicacao' | 'ai';
+  database: {
+    supabaseClientConfigured: boolean;
+    supabaseServerConfigured?: boolean;
+    storageMode: 'supabase-postgres' | 'local-browser-and-server';
+    tables: string[];
+  };
+  crmSettings: {
+    sellerName: string;
+    currencySymbol: string;
+    products: string[];
+    sources: string[];
+    theme: 'light' | 'dark';
+    whatsappTemplate: string;
+  };
+  funilSummary: {
+    totalLeads: number;
+    activePipelineValue: number;
+    wonValue: number;
+    byStage: Record<string, { count: number; value: number }>;
+  };
+  hojeSummary: {
+    overdueCount: number;
+    dueTodayCount: number;
+    firstTouchCount: number;
+    stalledCount: number;
+    upcomingCount: number;
+    urgentLeadNames: string[];
+  };
+  agendaEntries: LivePlatformAgendaEntry[];
+  leads: IsolatedLeadRecord[];
+}
+
+export type CrmAiMutation =
+  | {
+      type: 'create_lead';
+      name: string;
+      contact?: string;
+      phone?: string;
+      email?: string;
+      product?: string;
+      source?: string;
+      stage?: string;
+      estimatedValue?: number;
+      generalNotes?: string;
+    }
+  | {
+      type: 'log_event';
+      leadId: string;
+      leadName: string;
+      channel: string;
+      result: string;
+      note: string;
+      appointmentTs?: number | null;
+    }
+  | {
+      type: 'add_contact';
+      leadId: string;
+      leadName: string;
+      contactName: string;
+      phone: string;
+      email?: string;
+      role?: string;
+      preferredChannel?: string;
+    };
+
+export interface SyncContextPayload {
+  organizationId: string;
+  userId: string;
+  platformSnapshot: LivePlatformSnapshot;
+}
+
 export interface ChatRequestPayload {
   organizationId: string;
   userId: string;
@@ -211,6 +313,7 @@ export interface ChatRequestPayload {
   idempotencyKey: string;
   inputChannel?: InputChannel;
   language?: AiLanguage;
+  platformSnapshot?: LivePlatformSnapshot;
 }
 
 export interface ChatResponsePayload {
@@ -219,4 +322,5 @@ export interface ChatResponsePayload {
   assistantMessage: AiMessage;
   run: AiAgentRun;
   deduplicated: boolean;
+  crmMutations?: CrmAiMutation[];
 }

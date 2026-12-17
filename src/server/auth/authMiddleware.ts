@@ -1,10 +1,14 @@
 import { createClient } from '@supabase/supabase-js';
 import { IsolatedOrgContext } from '../../features/ai/types/ai';
 import { sharedIsolatedTestRepo } from '../ai/isolatedTestStore';
+import { sharedLiveWorkspaceRepo } from '../ai/liveWorkspaceStore';
 import { AiPersistenceRepository } from '../ai/supabaseContracts';
 import { SupabaseAiRepository } from '../ai/supabaseRepository';
 
-export type RuntimeEnvironmentMode = 'isolated-test' | 'supabase-auth';
+export type RuntimeEnvironmentMode =
+  | 'live-workspace'
+  | 'supabase-auth'
+  | 'isolated-test';
 
 export interface RequestAuthContext {
   authMode: RuntimeEnvironmentMode;
@@ -37,6 +41,7 @@ export interface JwtVerifier {
 export function redactSensitiveText(input: string): string {
   return input
     .replace(/sk-[a-zA-Z0-9_-]{12,}/g, '[REDACTED_OPENAI_KEY]')
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_GEMINI_KEY]')
     .replace(/Bearer\s+[A-Za-z0-9\-_.]+/gi, 'Bearer [REDACTED_TOKEN]')
     .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g, '[REDACTED_JWT]');
 }
@@ -83,7 +88,9 @@ export function getSupabaseServerConfig(): {
 
 export function isSupabaseAuthRequired(envModeOverride?: RuntimeEnvironmentMode): boolean {
   if (envModeOverride === 'supabase-auth') return true;
-  if (envModeOverride === 'isolated-test') return false;
+  if (envModeOverride === 'isolated-test' || envModeOverride === 'live-workspace') {
+    return false;
+  }
   if (process.env.OLHAR_AI_REQUIRE_AUTH === 'true') return true;
   if (process.env.OLHAR_AI_MODE === 'production') return true;
   if (process.env.OLHAR_AI_MODE === 'isolated-test') return false;
@@ -168,14 +175,8 @@ export async function verifyServerRequestAuth(params: {
       };
     }
 
-    if (!params.requestedOrganizationId) {
-      return {
-        ok: false,
-        status: 400,
-        code: 'ORGANIZATION_REQUIRED',
-        error: 'organizationId ativo é obrigatório.',
-      };
-    }
+    const effectiveOrgId =
+      params.requestedOrganizationId || `user-${verifiedUser.id}`;
 
     const repo = params.repositoryFactory
       ? params.repositoryFactory(bearer)
@@ -197,9 +198,9 @@ export async function verifyServerRequestAuth(params: {
     }
 
     try {
-      // Nunca confia no userId do browser: usa sempre verifiedUser.id do JWT!
+      // Nunca confia no userId do browser: usa sempre verifiedUser.id do JWT
       const orgContext = await repo.resolveOrgContext(
-        params.requestedOrganizationId,
+        effectiveOrgId,
         verifiedUser.id,
       );
       if (!orgContext) {
@@ -217,7 +218,7 @@ export async function verifyServerRequestAuth(params: {
         context: {
           authMode: 'supabase-auth',
           authenticatedUserId: verifiedUser.id,
-          organizationId: params.requestedOrganizationId,
+          organizationId: effectiveOrgId,
           orgContext,
           repository: repo,
         },
@@ -236,37 +237,69 @@ export async function verifyServerRequestAuth(params: {
     }
   }
 
-  // Modo isolado de testes: rejeita se enviaram token Bearer explicitamente inválido
   if (bearer && bearer.split('.').length !== 3) {
     return {
       ok: false,
       status: 401,
-      code: 'MALFORMED_TEST_TOKEN',
+      code: 'MALFORMED_TOKEN',
       error: 'Token Bearer malformado.',
     };
   }
 
-  const testRepo = params.fallbackTestRepo || sharedIsolatedTestRepo;
-  const orgId = params.requestedOrganizationId || 'org-test-alfa';
-  const userId = params.requestedUserId || 'user-test-owner-alfa';
-  const orgContext = await testRepo.resolveOrgContext(orgId, userId);
+  const useIsolatedFixtures =
+    params.overrideMode === 'isolated-test' ||
+    Boolean(params.fallbackTestRepo) ||
+    process.env.OLHAR_AI_MODE === 'isolated-test';
+
+  if (useIsolatedFixtures) {
+    const testRepo = params.fallbackTestRepo || sharedIsolatedTestRepo;
+    const orgId = params.requestedOrganizationId || 'org-test-alfa';
+    const userId = params.requestedUserId || 'user-test-owner-alfa';
+    const orgContext = await testRepo.resolveOrgContext(orgId, userId);
+    if (!orgContext) {
+      return {
+        ok: false,
+        status: 403,
+        code: 'ORG_ACCESS_DENIED',
+        error: 'Acesso negado: utilizador não pertence à organização selecionada.',
+      };
+    }
+
+    return {
+      ok: true,
+      context: {
+        authMode: 'isolated-test',
+        authenticatedUserId: userId,
+        organizationId: orgId,
+        orgContext,
+        repository: testRepo,
+      },
+    };
+  }
+
+  // Modo ativo em tempo real (Live Workspace sincronizado com OLHAR CRM)
+  const liveRepo = sharedLiveWorkspaceRepo;
+  const userId = params.requestedUserId || 'local-owner';
+  const orgId = params.requestedOrganizationId || `user-${userId}`;
+  const orgContext = await liveRepo.resolveOrgContext(orgId, userId);
+
   if (!orgContext) {
     return {
       ok: false,
       status: 403,
       code: 'ORG_ACCESS_DENIED',
-      error: 'Acesso negado: utilizador não pertence à organização de teste.',
+      error: 'Acesso negado ao workspace selecionado.',
     };
   }
 
   return {
     ok: true,
     context: {
-      authMode: 'isolated-test',
+      authMode: 'live-workspace',
       authenticatedUserId: userId,
       organizationId: orgId,
       orgContext,
-      repository: testRepo,
+      repository: liveRepo,
     },
   };
 }
