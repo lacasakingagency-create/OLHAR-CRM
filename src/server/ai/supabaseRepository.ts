@@ -106,8 +106,62 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     organizationId: string,
     userId: string,
   ): Promise<IsolatedOrgContext | null> {
-    if (organizationId.startsWith('user-')) {
-      if (organizationId !== `user-${userId}`) return null;
+    if (!organizationId || !userId) return null;
+
+    if (organizationId.startsWith('user-') && organizationId !== `user-${userId}`) {
+      return null;
+    }
+
+    if (organizationId === 'default' || organizationId.startsWith('user-')) {
+      const { data: memberships, error: memErr } = await this.client
+        .from('organization_members')
+        .select('organization_id, user_id, role, status, display_name')
+        .eq('user_id', userId)
+        .eq('status', 'active')
+        .limit(10);
+
+      if (memErr && !isMissingRelationError(memErr)) {
+        throwIfError(memErr, 'organization_members_lookup');
+      }
+
+      if (!memErr && memberships && memberships.length > 0) {
+        let chosen = memberships[0];
+        const { data: profileData } = await this.client
+          .from('profiles')
+          .select('default_organization_id, full_name')
+          .eq('id', userId)
+          .maybeSingle();
+
+        if (profileData?.default_organization_id) {
+          const matched = memberships.find(
+            (m) => String(m.organization_id) === String(profileData.default_organization_id),
+          );
+          if (matched) chosen = matched;
+        }
+
+        const { data: org, error: orgErr } = await this.client
+          .from('organizations')
+          .select('id, name')
+          .eq('id', chosen.organization_id)
+          .maybeSingle();
+
+        if (!orgErr && org) {
+          return {
+            organizationId: String(org.id),
+            organizationName: String(org.name || 'Organização'),
+            userId: String(chosen.user_id),
+            userName: String(
+              chosen.display_name || profileData?.full_name || userId,
+            ),
+            role: (chosen.role as OrgRole) || 'agent',
+          };
+        }
+      }
+
+      if (organizationId === 'default') {
+        return null;
+      }
+
       const snap = this.snapshots.get(organizationId);
       return {
         organizationId,

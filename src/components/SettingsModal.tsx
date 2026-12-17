@@ -1,16 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
-import { Download, LogOut, Plus, Trash2, Upload, X } from 'lucide-react';
-import { AuthUser, CrmSettings, Lead } from '../types/crm';
+import { useEffect, useState } from 'react';
+import { LogOut, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import { AuthUser, CrmSettings } from '../types/crm';
+import {
+  CURRENCY_OPTIONS,
+  ExchangeRatesSnapshot,
+  getConversionRate,
+} from '../utils/currencyConverter';
 
 interface SettingsModalProps {
   isOpen: boolean;
   authUser: AuthUser | null;
   settings: CrmSettings;
-  leads: Lead[];
+  exchangeRates: ExchangeRatesSnapshot;
+  refreshingRates: boolean;
+  onRefreshRates: () => void;
   onClose: () => void;
-  onUpdateSettings: (next: CrmSettings) => void;
-  onExportCsv: () => void;
-  onImportLeads: (imported: Lead[]) => void;
+  onUpdateSettings: (next: CrmSettings, feedbackMessage?: string) => void;
+  onChangeCurrencyRealtime: (nextCurrency: string) => void;
   onLogout: () => void;
 }
 
@@ -18,11 +24,12 @@ export function SettingsModal({
   isOpen,
   authUser,
   settings,
-  leads,
+  exchangeRates,
+  refreshingRates,
+  onRefreshRates,
   onClose,
   onUpdateSettings,
-  onExportCsv,
-  onImportLeads,
+  onChangeCurrencyRealtime,
   onLogout,
 }: SettingsModalProps) {
   const [sellerName, setSellerName] = useState(settings.sellerName);
@@ -32,8 +39,7 @@ export function SettingsModal({
   const [currencySymbol, setCurrencySymbol] = useState(settings.currencySymbol);
   const [products, setProducts] = useState<string[]>(settings.products);
   const [newProduct, setNewProduct] = useState('');
-  const [importError, setImportError] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [productStatus, setProductStatus] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -42,84 +48,75 @@ export function SettingsModal({
     setCurrencySymbol(settings.currencySymbol);
     setProducts(settings.products);
     setNewProduct('');
-    setImportError(null);
-  }, [isOpen, settings]);
+    setProductStatus(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setCurrencySymbol(settings.currencySymbol);
+    setProducts(settings.products);
+  }, [isOpen, settings.currencySymbol, settings.products]);
 
   if (!isOpen) return null;
 
+  const buildCurrentSettings = (
+    overrideProducts?: string[],
+    overrideCurrency?: string,
+  ): CrmSettings => ({
+    ...settings,
+    sellerName: sellerName.trim(),
+    whatsappTemplate:
+      whatsappTemplate.trim() ||
+      'Olá! Fala {vendedor}. Posso apresentar-lhe a nossa solução?',
+    currencySymbol: (overrideCurrency ?? currencySymbol).trim() || 'Kz',
+    products: overrideProducts ?? products,
+  });
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdateSettings({
-      ...settings,
-      sellerName: sellerName.trim() || 'Equipa Comercial',
-      whatsappTemplate:
-        whatsappTemplate.trim() ||
-        'Olá! Fala o {vendedor}. Posso apresentar-lhe a nossa solução?',
-      currencySymbol: currencySymbol.trim() || 'Kz',
-      products: products.length > 0 ? products : ['Geral'],
-    });
+    onUpdateSettings(buildCurrentSettings(), 'Definições guardadas.');
     onClose();
   };
 
   const handleAddProduct = () => {
     const trimmed = newProduct.trim();
-    if (!trimmed || products.includes(trimmed)) return;
-    setProducts([...products, trimmed]);
-    setNewProduct('');
-  };
-
-  const handleExportJson = () => {
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      leads,
-      settings,
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json',
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `olhar-crm-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
-
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    setImportError(null);
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      const list = Array.isArray(parsed) ? parsed : parsed?.leads;
-      if (!Array.isArray(list)) {
-        setImportError('Ficheiro JSON inválido: lista de leads não encontrada.');
-        return;
-      }
-      const valid = list
-        .filter(
-          (item) =>
-            item &&
-            typeof item.id !== 'undefined' &&
-            typeof item.name === 'string' &&
-            typeof item.stage === 'string',
-        )
-        .map((item) => ({ ...item, id: String(item.id) }));
-      if (valid.length === 0) {
-        setImportError('Nenhum lead válido encontrado no ficheiro.');
-        return;
-      }
-      onImportLeads(valid);
-      onClose();
-    } catch {
-      setImportError('Não foi possível ler o ficheiro JSON.');
-    } finally {
-      e.target.value = '';
+    if (!trimmed) return;
+    if (products.some((p) => p.toLowerCase() === trimmed.toLowerCase())) {
+      setProductStatus(`"${trimmed}" já existe na lista.`);
+      return;
     }
+    const nextProducts = [...products, trimmed];
+    setProducts(nextProducts);
+    setNewProduct('');
+    setProductStatus(`Produto "${trimmed}" adicionado e guardado.`);
+    onUpdateSettings(
+      buildCurrentSettings(nextProducts),
+      `Produto "${trimmed}" adicionado e guardado.`,
+    );
   };
+
+  const handleDeleteProduct = (prod: string) => {
+    const nextProducts = products.filter((p) => p !== prod);
+    setProducts(nextProducts);
+    setProductStatus(`Produto "${prod}" eliminado e guardado.`);
+    onUpdateSettings(
+      buildCurrentSettings(nextProducts),
+      `Produto "${prod}" eliminado.`,
+    );
+  };
+
+  const handleCurrencySelect = (nextCurrency: string) => {
+    setCurrencySymbol(nextCurrency);
+    onChangeCurrencyRealtime(nextCurrency);
+  };
+
+  const rateFromUsd = getConversionRate('USD', currencySymbol, exchangeRates);
+  const rateFromEur = getConversionRate('€', currencySymbol, exchangeRates);
+  const rateUpdatedTime = new Date(exchangeRates.updatedAt).toLocaleTimeString(
+    'pt-PT',
+    { hour: '2-digit', minute: '2-digit' },
+  );
 
   return (
     <div
@@ -177,14 +174,41 @@ export function SettingsModal({
               <select
                 id="set-currency"
                 value={currencySymbol}
-                onChange={(e) => setCurrencySymbol(e.target.value)}
+                onChange={(e) => handleCurrencySelect(e.target.value)}
                 className="min-h-[42px] w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
               >
-                <option value="Kz">Kz (Kwanza)</option>
-                <option value="€">€ (Euro)</option>
-                <option value="R$">R$ (Real)</option>
-                <option value="USD">USD (Dólar)</option>
+                {CURRENCY_OPTIONS.map((opt) => (
+                  <option key={opt.symbol} value={opt.symbol}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#6a381f]/75 dark:text-[#ffffb3]/75">
+                <span className="font-mono-num">
+                  1 USD ={' '}
+                  {new Intl.NumberFormat('pt-PT', {
+                    maximumFractionDigits: 2,
+                  }).format(rateFromUsd)}{' '}
+                  {currencySymbol} · 1 € ={' '}
+                  {new Intl.NumberFormat('pt-PT', {
+                    maximumFractionDigits: 2,
+                  }).format(rateFromEur)}{' '}
+                  {currencySymbol} ({rateUpdatedTime})
+                </span>
+                <button
+                  type="button"
+                  onClick={onRefreshRates}
+                  disabled={refreshingRates}
+                  title="Atualizar taxa de câmbio em tempo real"
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-semibold text-[#6a381f] hover:bg-[#f4f49e] disabled:opacity-50 dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${refreshingRates ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>Atualizar</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -229,82 +253,43 @@ export function SettingsModal({
               <button
                 type="button"
                 onClick={handleAddProduct}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-1 rounded-lg border border-[#6a381f]/25 px-3 text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] dark:border-[#ffffb3]/25 dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+                disabled={!newProduct.trim()}
+                className="inline-flex min-h-[40px] cursor-pointer items-center gap-1 rounded-lg border border-[#6a381f]/25 px-3 text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#ffffb3]/25 dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Adicionar</span>
               </button>
             </div>
-            <ul className="mt-2 divide-y divide-[#6a381f]/15 rounded-lg border border-[#6a381f]/20 dark:divide-[#ffffb3]/15 dark:border-[#ffffb3]/20">
-              {products.map((prod) => (
-                <li
-                  key={prod}
-                  className="flex items-center justify-between px-3 py-2 text-sm text-[#6a381f] dark:text-[#ffffb3]"
-                >
-                  <span>{prod}</span>
-                  {products.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setProducts(products.filter((p) => p !== prod))
-                      }
-                      aria-label={`Remover ${prod}`}
-                      className="cursor-pointer text-[#6a381f]/75 hover:text-[#C2410C] dark:text-[#ffffb3]/75 dark:hover:text-[#FB923C]"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div className="space-y-2.5 border-t border-[#6a381f]/15 pt-4 dark:border-[#ffffb3]/15">
-            <h3 className="font-display text-sm font-bold text-[#6a381f] dark:text-[#ffffb3]">
-              Cópia de segurança e exportação
-            </h3>
-            <p className="text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
-              Exporte em CSV para Excel ou em JSON para fazer cópia de segurança dos seus leads.
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={onExportCsv}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#6a381f]/25 px-3 text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] dark:border-[#ffffb3]/25 dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
-              >
-                <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Exportar CSV</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleExportJson}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#6a381f]/25 px-3 text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] dark:border-[#ffffb3]/25 dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
-              >
-                <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Backup JSON</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#6a381f]/25 px-3 text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] dark:border-[#ffffb3]/25 dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
-              >
-                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Restaurar JSON</span>
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".json,application/json"
-                onChange={handleImportFile}
-                className="hidden"
-              />
-            </div>
-
-            {importError && (
-              <p className="text-xs font-semibold text-[#C2410C] dark:text-[#FB923C]">
-                {importError}
+            {productStatus && (
+              <p className="mt-1.5 text-xs font-medium text-[#15803D] dark:text-[#4CC38A]">
+                {productStatus}
               </p>
             )}
+            <ul className="mt-2 divide-y divide-[#6a381f]/15 rounded-lg border border-[#6a381f]/20 dark:divide-[#ffffb3]/15 dark:border-[#ffffb3]/20">
+              {products.length === 0 ? (
+                <li className="px-3 py-2.5 text-xs text-[#6a381f]/70 dark:text-[#ffffb3]/70">
+                  Nenhum produto listado. Adicione um acima conforme a sua empresa.
+                </li>
+              ) : (
+                products.map((prod) => (
+                  <li
+                    key={prod}
+                    className="flex items-center justify-between px-3 py-2 text-sm text-[#6a381f] dark:text-[#ffffb3]"
+                  >
+                    <span>{prod}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteProduct(prod)}
+                      aria-label={`Eliminar ${prod}`}
+                      title={`Eliminar ${prod}`}
+                      className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-[#6a381f]/75 transition-colors hover:bg-[#FDEADF] hover:text-[#C2410C] dark:text-[#ffffb3]/75 dark:hover:bg-[#3A2316] dark:hover:text-[#FB923C]"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))
+              )}
+            </ul>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#6a381f]/15 pt-3 dark:border-[#ffffb3]/15">

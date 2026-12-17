@@ -7,7 +7,9 @@ import {
 } from '../../features/communication/types/communication';
 import { ApiResponseShape, RouterRuntimeOptions } from '../ai/httpRouter';
 import {
+  getSupabaseServerConfig,
   redactSensitiveText,
+  RequestAuthContext,
   sharedHttpRateLimiter,
   verifyServerRequestAuth,
 } from '../auth/authMiddleware';
@@ -15,8 +17,27 @@ import {
   AiCommunicationEngine,
   sharedCommunicationEngine,
 } from './communicationEngine';
+import { SupabaseCommunicationRepository } from './supabaseCommunicationRepo';
 import { getTwilioServerCredentials } from './twilioClient';
 import { normalizePhoneE164 } from './twilioSecurity';
+
+function resolveCommRepo(
+  authContext: RequestAuthContext,
+  options?: RouterRuntimeOptions,
+): SupabaseCommunicationRepository | null {
+  if (options?.communicationRepo) return options.communicationRepo;
+  if (authContext.authMode === 'supabase-auth' && authContext.userJwt) {
+    const cfg = getSupabaseServerConfig();
+    if (cfg) {
+      return SupabaseCommunicationRepository.createForUserJwt({
+        supabaseUrl: cfg.url,
+        supabaseAnonKey: cfg.anonKey,
+        userJwt: authContext.userJwt,
+      });
+    }
+  }
+  return null;
+}
 
 const productScopeSchema = z.enum(['olhar-crm', 'redeaula-crm']).default('olhar-crm');
 const agentIdSchema = z.enum([
@@ -79,6 +100,11 @@ export async function handleGetCommunicationState(
     query.channelType === 'whatsapp' || query.channelType === 'voice'
       ? query.channelType
       : 'all';
+
+  const commRepo = resolveCommRepo(auth.context, options);
+  if (commRepo) {
+    await commRepo.hydrateStore(engine.store, auth.context.organizationId, productScope);
+  }
 
   return {
     status: 200,
@@ -677,25 +703,48 @@ export async function handlePostCommunicationUnifiedAction(
       : {};
   const actionType = typeof payload.actionType === 'string' ? payload.actionType : '';
 
+  let result: ApiResponseShape;
   if (actionType === 'config') {
-    return handlePostCommunicationConfig(payload, options, engine);
+    result = await handlePostCommunicationConfig(payload, options, engine);
+  } else if (actionType === 'send') {
+    result = await handlePostCommunicationSend(payload, options, engine);
+  } else if (actionType === 'autonomous') {
+    result = await handlePostCommunicationAutonomous(payload, options, engine);
+  } else if (actionType === 'handoff') {
+    result = await handlePostCommunicationHandoff(payload, options, engine);
+  } else {
+    return {
+      status: 400,
+      body: {
+        error:
+          'actionType inválido (use config, send, autonomous ou handoff).',
+      },
+    };
   }
-  if (actionType === 'send') {
-    return handlePostCommunicationSend(payload, options, engine);
+
+  if (result.status >= 200 && result.status < 300) {
+    const auth = await verifyServerRequestAuth({
+      headers: options?.headers,
+      requestedOrganizationId:
+        typeof payload.organizationId === 'string' ? payload.organizationId : undefined,
+      requestedUserId:
+        typeof payload.userId === 'string' ? payload.userId : undefined,
+      overrideMode: options?.overrideAuthMode,
+      jwtVerifier: options?.jwtVerifier,
+      repositoryFactory: options?.repositoryFactory,
+      fallbackTestRepo: options?.fallbackTestRepo,
+    });
+    if (auth.ok) {
+      const commRepo = resolveCommRepo(auth.context, options);
+      const parsedScope = productScopeSchema.safeParse(payload.productScope || 'olhar-crm');
+      const scope: ProductScope = parsedScope.success ? parsedScope.data : 'olhar-crm';
+      if (commRepo) {
+        await commRepo.syncSnapshotToDb(engine.store, auth.context.organizationId, scope);
+      }
+    }
   }
-  if (actionType === 'autonomous') {
-    return handlePostCommunicationAutonomous(payload, options, engine);
-  }
-  if (actionType === 'handoff') {
-    return handlePostCommunicationHandoff(payload, options, engine);
-  }
-  return {
-    status: 400,
-    body: {
-      error:
-        'actionType inválido (use config, send, autonomous ou handoff).',
-    },
-  };
+
+  return result;
 }
 
 export async function handleTwilioWhatsappWebhookHttp(

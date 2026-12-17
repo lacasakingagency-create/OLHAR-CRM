@@ -306,7 +306,8 @@ function buildDeterministicSpecialistResponse(
   ctx: SpecialistExecutionContext,
   limitations: string[],
 ): string {
-  const { leads, marketingMetrics, financeRecords, focusedLead, orgContext, language } = ctx;
+  const { leads, marketingMetrics, financeRecords, focusedLead, orgContext, language, platformSnapshot } = ctx;
+  const currency = platformSnapshot?.crmSettings?.currencySymbol || 'Kz';
   const now = Date.now();
   const isEnglish = language === 'en-US' || language === 'en-GB';
   const isUk = language === 'en-GB';
@@ -327,7 +328,7 @@ function buildDeterministicSpecialistResponse(
       return [
         `Sales pipeline analysis (${orgContext.organizationName}):`,
         top
-          ? `- Priority lead: ${top.name} (Stage: ${top.stage}, Product: ${top.product}, Value: ${top.estimatedValue ?? 0} Kz).`
+          ? `- Priority lead: ${top.name} (Stage: ${top.stage}, Product: ${top.product}, Value: ${top.estimatedValue ?? 0} ${currency}).`
           : '- No active leads in pipeline.',
         `- Active opportunities: ${active.length} | Lost deals reviewed: ${lost.length}.`,
         top
@@ -340,7 +341,7 @@ function buildDeterministicSpecialistResponse(
     return [
       `Análise comercial (${orgContext.organizationName}):`,
       top
-        ? `- Lead prioritário: ${top.name} (Etapa: ${top.stage}, Produto: ${top.product}, Valor: ${top.estimatedValue ?? 0} Kz).`
+        ? `- Lead prioritário: ${top.name} (Etapa: ${top.stage}, Produto: ${top.product}, Valor: ${top.estimatedValue ?? 0} ${currency}).`
         : '- Sem leads ativos no funil.',
       `- Oportunidades ativas: ${active.length} | Perdidas analisadas: ${lost.length}.`,
       top

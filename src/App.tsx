@@ -16,12 +16,17 @@ import { CrmAiMutation } from './features/ai/types/ai';
 import { CommunicationCenter } from './features/communication/components/CommunicationCenter';
 import {
   deleteSupabaseLead,
+  ensureUserWorkspaceOrganization,
   fetchSupabaseLeads,
   fetchSupabaseSettings,
   insertSupabaseEvent,
+  isRealOrganizationUuid,
   isSupabaseConfigured,
   subscribeToSupabaseCrm,
   supabase,
+  upsertSupabaseActivity,
+  upsertSupabaseAppointment,
+  upsertSupabaseClient,
   upsertSupabaseLead,
   upsertSupabaseSettings,
 } from './lib/supabase';
@@ -34,6 +39,7 @@ import {
   CrmSettings,
   Lead,
   LeadEvent,
+  OrganizationSummary,
   Stage,
   ViewMode,
 } from './types/crm';
@@ -46,12 +52,21 @@ import {
   getIdleDays,
   isTerminalStage,
 } from './utils/crmHelpers';
+import {
+  convertCurrencyValue,
+  ExchangeRatesSnapshot,
+  fetchLiveExchangeRates,
+  loadCachedExchangeRates,
+} from './utils/currencyConverter';
 
 const STORAGE_LEADS_KEY = 'prospeccao_crm_leads_v1';
 const STORAGE_SETTINGS_KEY = 'prospeccao_crm_settings_v1';
 const STORAGE_SESSION_KEY = 'olhar_crm_session_v1';
 
 function loadSession(): AuthUser | null {
+  if (isSupabaseConfigured) {
+    return null;
+  }
   try {
     const raw = localStorage.getItem(STORAGE_SESSION_KEY);
     if (raw) {
@@ -93,6 +108,9 @@ function loadLeads(): Lead[] {
 }
 
 function loadSettings(): CrmSettings {
+  if (isSupabaseConfigured) {
+    return DEFAULT_SETTINGS;
+  }
   try {
     const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
     if (raw) {
@@ -109,6 +127,7 @@ function loadSettings(): CrmSettings {
 
 export default function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(loadSession);
+  const [activeOrg, setActiveOrg] = useState<OrganizationSummary | null>(null);
   const [leads, setLeads] = useState<Lead[]>(loadLeads);
   const [settings, setSettings] = useState<CrmSettings>(loadSettings);
   const [view, setView] = useState<ViewMode>('funil');
@@ -117,6 +136,10 @@ export default function App() {
   const [newLeadStage, setNewLeadStage] = useState<Stage>('Novo lead');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [exchangeRates, setExchangeRates] = useState<ExchangeRatesSnapshot>(
+    loadCachedExchangeRates,
+  );
+  const [refreshingRates, setRefreshingRates] = useState(false);
 
   const [filters, setFilters] = useState<CrmFilters>({
     search: '',
@@ -128,6 +151,13 @@ export default function App() {
   // Sync Supabase auth session and initial remote data when configured
   useEffect(() => {
     if (!supabase || !isSupabaseConfigured) return;
+
+    try {
+      localStorage.removeItem(STORAGE_SESSION_KEY);
+      localStorage.removeItem(STORAGE_LEADS_KEY);
+    } catch {
+      // Ignore storage cleanup errors
+    }
 
     supabase.auth.getSession().then(({ data }) => {
       const u = data.session?.user;
@@ -156,6 +186,8 @@ export default function App() {
         });
       } else {
         setAuthUser(null);
+        setActiveOrg(null);
+        setLeads([]);
       }
     });
 
@@ -164,52 +196,75 @@ export default function App() {
     };
   }, []);
 
-  // Load leads & settings from Supabase when authenticated and subscribe in real time
+  // Resolve organization + load leads & settings from Supabase when authenticated and subscribe in real time
   useEffect(() => {
     if (!supabase || !isSupabaseConfigured || !authUser) return;
     let active = true;
+    let unsubscribe: () => void = () => {};
 
-    const syncRemote = async () => {
-      const [remoteLeads, remoteSettings] = await Promise.all([
-        fetchSupabaseLeads(authUser.id),
-        fetchSupabaseSettings(authUser.id),
-      ]);
+    const bootstrapAndSync = async () => {
+      const workspace = await ensureUserWorkspaceOrganization(
+        authUser.id,
+        authUser.name,
+        authUser.identifier,
+      );
       if (!active) return;
-      if (remoteLeads !== null) {
-        setLeads(remoteLeads);
-      }
-      if (remoteSettings) {
-        setSettings((prev) => ({ ...prev, ...remoteSettings }));
-      }
+
+      const resolvedOrg = workspace.activeOrganization;
+      setActiveOrg(resolvedOrg);
+      const resolvedOrgId = resolvedOrg?.id || null;
+
+      const syncRemote = async () => {
+        const [remoteLeads, remoteSettings] = await Promise.all([
+          fetchSupabaseLeads(authUser.id, resolvedOrgId),
+          fetchSupabaseSettings(authUser.id, resolvedOrgId),
+        ]);
+        if (!active) return;
+        if (remoteLeads !== null) {
+          setLeads(remoteLeads);
+        }
+        if (remoteSettings) {
+          setSettings((prev) => ({ ...prev, ...remoteSettings }));
+        }
+      };
+
+      await syncRemote();
+      if (!active) return;
+      unsubscribe = subscribeToSupabaseCrm(
+        authUser.id,
+        () => {
+          void syncRemote();
+        },
+        resolvedOrgId,
+      );
     };
 
-    void syncRemote();
-    const unsubscribe = subscribeToSupabaseCrm(authUser.id, () => {
-      void syncRemote();
-    });
+    void bootstrapAndSync();
 
     return () => {
       active = false;
       unsubscribe();
     };
-  }, [authUser]);
+  }, [authUser?.id]);
 
   // Persist leads locally only when Supabase is not configured
   useEffect(() => {
-    if (isSupabaseConfigured && authUser) return;
+    if (isSupabaseConfigured) return;
     try {
       localStorage.setItem(STORAGE_LEADS_KEY, JSON.stringify(leads));
     } catch {
       // Ignore storage quota errors
     }
-  }, [authUser, leads]);
+  }, [leads]);
 
-  // Persist settings & apply dark class
+  // Persist settings locally only when Supabase is not configured, and apply dark class
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(settings));
-    } catch {
-      // Ignore storage quota errors
+    if (!isSupabaseConfigured) {
+      try {
+        localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(settings));
+      } catch {
+        // Ignore storage quota errors
+      }
     }
     const root = document.documentElement;
     if (settings.theme === 'dark') {
@@ -232,6 +287,23 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [selectedLeadId, newLeadOpen, settingsOpen]);
 
+  // Fetch live exchange rates on mount and every 5 minutes
+  useEffect(() => {
+    let active = true;
+    const loadFx = async () => {
+      const live = await fetchLiveExchangeRates();
+      if (active) setExchangeRates(live);
+    };
+    void loadFx();
+    const id = window.setInterval(() => {
+      void loadFx();
+    }, 5 * 60 * 1000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, []);
+
   // Auto-clear toast notification
   useEffect(() => {
     if (!toast) return;
@@ -240,6 +312,98 @@ export default function App() {
   }, [toast]);
 
   const showToast = (msg: string) => setToast(msg);
+
+  const persistSettingsImmediately = (
+    next: CrmSettings,
+    feedbackMessage?: string,
+  ) => {
+    setSettings(next);
+    if (!isSupabaseConfigured) {
+      try {
+        localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+    if (authUser && isSupabaseConfigured) {
+      void upsertSupabaseSettings(authUser.id, next, activeOrg?.id).then((res) => {
+        if (!res.ok && res.error) {
+          showToast(`Erro ao guardar definições no Supabase: ${res.error}`);
+        }
+      });
+    }
+    if (feedbackMessage) {
+      showToast(feedbackMessage);
+    }
+  };
+
+  const handleRefreshRates = async () => {
+    setRefreshingRates(true);
+    try {
+      const latest = await fetchLiveExchangeRates();
+      setExchangeRates(latest);
+      showToast(
+        latest.source === 'live'
+          ? 'Taxas de câmbio atualizadas em tempo real.'
+          : 'A usar taxa de câmbio em cache.',
+      );
+    } finally {
+      setRefreshingRates(false);
+    }
+  };
+
+  const handleChangeCurrencyRealtime = async (nextCurrency: string) => {
+    const prevCurrency = settings.currencySymbol;
+    if (!nextCurrency || prevCurrency === nextCurrency) return;
+
+    let activeSnapshot = exchangeRates;
+    if (Date.now() - exchangeRates.updatedAt > 60_000 || exchangeRates.source !== 'live') {
+      setRefreshingRates(true);
+      try {
+        activeSnapshot = await fetchLiveExchangeRates();
+        setExchangeRates(activeSnapshot);
+      } finally {
+        setRefreshingRates(false);
+      }
+    }
+
+    const now = Date.now();
+    const convertedLeads: Lead[] = [];
+    const nextLeads = leads.map((lead) => {
+      if (!lead.estimatedValue || lead.estimatedValue <= 0) return lead;
+      const convertedVal = convertCurrencyValue(
+        lead.estimatedValue,
+        prevCurrency,
+        nextCurrency,
+        activeSnapshot,
+      );
+      const updatedLead: Lead = {
+        ...lead,
+        estimatedValue: convertedVal,
+        updatedAt: now,
+      };
+      convertedLeads.push(updatedLead);
+      return updatedLead;
+    });
+
+    if (convertedLeads.length > 0) {
+      setLeads(nextLeads);
+      if (authUser && isSupabaseConfigured) {
+        for (const item of convertedLeads) {
+          void upsertSupabaseLead(authUser.id, item, activeOrg?.id);
+        }
+      }
+    }
+
+    const nextSettings: CrmSettings = {
+      ...settings,
+      currencySymbol: nextCurrency,
+    };
+    persistSettingsImmediately(
+      nextSettings,
+      `Moeda convertida para ${nextCurrency} em tempo real.`,
+    );
+  };
 
   const urgentCount = useMemo(() => {
     const now = Date.now();
@@ -307,20 +471,54 @@ export default function App() {
     [leads, selectedLeadId],
   );
 
+  const syncLeadClientRecord = (lead: Lead) => {
+    if (!authUser || !isSupabaseConfigured || !isRealOrganizationUuid(activeOrg?.id)) {
+      return;
+    }
+    const clientId = lead.clientId || `cli-${lead.id}`;
+    void upsertSupabaseClient({
+      id: clientId,
+      organizationId: activeOrg.id,
+      createdByUserId: authUser.id,
+      name: lead.name,
+      primaryContactName: lead.contact || undefined,
+      phone: lead.phone,
+      email: lead.email,
+      status: lead.stage === 'Ganho' ? 'active' : lead.stage === 'Perdido' ? 'inactive' : 'prospect',
+      notes: lead.generalNotes,
+      createdAt: lead.createdAt,
+      updatedAt: lead.updatedAt,
+    });
+  };
+
   const handleCreateLead = (lead: Lead) => {
-    setLeads((prev) => [lead, ...prev]);
+    const clientId = isRealOrganizationUuid(activeOrg?.id)
+      ? lead.clientId || `cli-${lead.id}`
+      : lead.clientId;
+    const enrichedLead: Lead = {
+      ...lead,
+      organizationId: activeOrg?.id || lead.organizationId,
+      clientId,
+    };
+    setLeads((prev) => [enrichedLead, ...prev]);
     if (authUser && isSupabaseConfigured) {
-      void upsertSupabaseLead(authUser.id, lead);
+      syncLeadClientRecord(enrichedLead);
+      void upsertSupabaseLead(authUser.id, enrichedLead, activeOrg?.id);
     }
     showToast(`Lead "${lead.name}" adicionado ao funil.`);
   };
 
   const handleUpdateLead = (updated: Lead) => {
+    const enriched: Lead = {
+      ...updated,
+      organizationId: activeOrg?.id || updated.organizationId,
+    };
     setLeads((prev) =>
-      prev.map((l) => (String(l.id) === String(updated.id) ? updated : l)),
+      prev.map((l) => (String(l.id) === String(enriched.id) ? enriched : l)),
     );
     if (authUser && isSupabaseConfigured) {
-      void upsertSupabaseLead(authUser.id, updated);
+      syncLeadClientRecord(enriched);
+      void upsertSupabaseLead(authUser.id, enriched, activeOrg?.id);
     }
   };
 
@@ -329,7 +527,7 @@ export default function App() {
     setLeads((prev) => prev.filter((l) => String(l.id) !== String(leadId)));
     setSelectedLeadId(null);
     if (authUser && isSupabaseConfigured) {
-      void deleteSupabaseLead(authUser.id, leadId);
+      void deleteSupabaseLead(authUser.id, leadId, activeOrg?.id);
     }
     if (target) {
       showToast(`Lead "${target.name}" eliminado.`);
@@ -349,7 +547,8 @@ export default function App() {
       }),
     );
     if (movedLead && authUser && isSupabaseConfigured) {
-      void upsertSupabaseLead(authUser.id, movedLead);
+      syncLeadClientRecord(movedLead);
+      void upsertSupabaseLead(authUser.id, movedLead, activeOrg?.id);
     }
   };
 
@@ -406,6 +605,7 @@ export default function App() {
 
     const updatedLead: Lead = {
       ...targetLead,
+      organizationId: activeOrg?.id || targetLead.organizationId,
       contact: targetLead.contact || addedContact?.name || '',
       phone: targetLead.phone || addedContact?.phone || '',
       email: targetLead.email || addedContact?.email,
@@ -423,8 +623,53 @@ export default function App() {
     );
 
     if (authUser && isSupabaseConfigured) {
-      void upsertSupabaseLead(authUser.id, updatedLead);
-      void insertSupabaseEvent(authUser.id, leadId, newEvent);
+      void upsertSupabaseLead(authUser.id, updatedLead, activeOrg?.id);
+      void insertSupabaseEvent(authUser.id, leadId, newEvent, activeOrg?.id);
+
+      if (isRealOrganizationUuid(activeOrg?.id)) {
+        const actType =
+          channel === 'Chamada'
+            ? 'call'
+            : channel === 'WhatsApp'
+              ? 'whatsapp'
+              : channel === 'Email'
+                ? 'email'
+                : channel === 'Visita'
+                  ? 'visit'
+                  : 'note';
+        void upsertSupabaseActivity({
+          id: `act-${newEvent.id}`,
+          organizationId: activeOrg.id,
+          leadId: targetLead.id,
+          clientId: targetLead.clientId,
+          assignedUserId: authUser.id,
+          type: actType,
+          title: `${channel} · ${result} (${targetLead.name})`,
+          description: note || undefined,
+          status: 'completed',
+          priority: 'medium',
+          completedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        });
+
+        if (result === 'Marcou' && appointmentTs !== null) {
+          void upsertSupabaseAppointment({
+            id: `appt-${newEvent.id}`,
+            organizationId: activeOrg.id,
+            leadId: targetLead.id,
+            clientId: targetLead.clientId,
+            organizerUserId: authUser.id,
+            title: `Compromisso com ${targetLead.name}`,
+            description: note || undefined,
+            channel,
+            startsAt: appointmentTs,
+            status: 'scheduled',
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      }
     }
 
     showToast(`Contacto registado e salvo (${channel}: ${result}).`);
@@ -446,6 +691,7 @@ export default function App() {
 
     const updatedLead: Lead = {
       ...targetLead,
+      organizationId: activeOrg?.id || targetLead.organizationId,
       contact: targetLead.contact || created.name,
       phone: targetLead.phone || created.phone,
       email: targetLead.email || created.email,
@@ -458,7 +704,7 @@ export default function App() {
     );
 
     if (authUser && isSupabaseConfigured) {
-      void upsertSupabaseLead(authUser.id, updatedLead);
+      void upsertSupabaseLead(authUser.id, updatedLead, activeOrg?.id);
     }
 
     showToast(`Contacto "${created.name}" salvo em ${targetLead.name}.`);
@@ -480,6 +726,7 @@ export default function App() {
 
     const updatedLead: Lead = {
       ...targetLead,
+      organizationId: activeOrg?.id || targetLead.organizationId,
       updatedAt: now,
       events: [...targetLead.events, newEvent],
     };
@@ -489,8 +736,25 @@ export default function App() {
     );
 
     if (authUser && isSupabaseConfigured) {
-      void upsertSupabaseLead(authUser.id, updatedLead);
-      void insertSupabaseEvent(authUser.id, leadId, newEvent);
+      void upsertSupabaseLead(authUser.id, updatedLead, activeOrg?.id);
+      void insertSupabaseEvent(authUser.id, leadId, newEvent, activeOrg?.id);
+      if (isRealOrganizationUuid(activeOrg?.id)) {
+        void upsertSupabaseActivity({
+          id: `act-${newEvent.id}`,
+          organizationId: activeOrg.id,
+          leadId: targetLead.id,
+          clientId: targetLead.clientId,
+          assignedUserId: authUser.id,
+          type: 'note',
+          title: `Nota em ${targetLead.name}`,
+          description: note,
+          status: 'completed',
+          priority: 'low',
+          completedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
     }
 
     showToast('Nota do contacto salva no histórico.');
@@ -498,10 +762,12 @@ export default function App() {
 
   const handleAuthenticated = (user: AuthUser) => {
     setAuthUser(user);
-    try {
-      localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(user));
-    } catch {
-      // Ignore storage quota errors
+    if (!isSupabaseConfigured) {
+      try {
+        localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(user));
+      } catch {
+        // Ignore storage quota errors
+      }
     }
     if (user.name) {
       setSettings((prev) => ({ ...prev, sellerName: user.name }));
@@ -510,6 +776,8 @@ export default function App() {
 
   const handleLogout = () => {
     setAuthUser(null);
+    setActiveOrg(null);
+    setLeads([]);
     setSelectedLeadId(null);
     if (supabase && isSupabaseConfigured) {
       void supabase.auth.signOut();
@@ -637,7 +905,7 @@ export default function App() {
                   theme: prev.theme === 'dark' ? 'light' : 'dark',
                 };
                 if (authUser && isSupabaseConfigured) {
-                  void upsertSupabaseSettings(authUser.id, nextSettings);
+                  void upsertSupabaseSettings(authUser.id, nextSettings, activeOrg?.id);
                 }
                 return nextSettings;
               })
@@ -691,12 +959,17 @@ export default function App() {
       )}
 
       {view === 'comunicacao' && (
-        <CommunicationCenter authUser={authUser} leads={leads} />
+        <CommunicationCenter
+          authUser={authUser}
+          organizationId={activeOrg?.id}
+          leads={leads}
+        />
       )}
 
       {view === 'ai' && (
         <AiWorkspace
           authUser={authUser}
+          organizationId={activeOrg?.id}
           leads={leads}
           settings={settings}
           activeView={view}
@@ -728,27 +1001,17 @@ export default function App() {
         isOpen={settingsOpen}
         authUser={authUser}
         settings={settings}
-        leads={leads}
+        exchangeRates={exchangeRates}
+        refreshingRates={refreshingRates}
+        onRefreshRates={() => {
+          void handleRefreshRates();
+        }}
         onClose={() => setSettingsOpen(false)}
-        onUpdateSettings={(next) => {
-          setSettings(next);
-          if (authUser && isSupabaseConfigured) {
-            void upsertSupabaseSettings(authUser.id, next);
-          }
-          showToast('Definições guardadas.');
+        onUpdateSettings={(next, feedbackMessage) => {
+          persistSettingsImmediately(next, feedbackMessage);
         }}
-        onExportCsv={() => {
-          exportLeadsToCsv(filteredLeads, settings);
-          showToast('Ficheiro CSV exportado.');
-        }}
-        onImportLeads={(imported) => {
-          setLeads(imported);
-          if (authUser && isSupabaseConfigured) {
-            for (const item of imported) {
-              void upsertSupabaseLead(authUser.id, item);
-            }
-          }
-          showToast(`${imported.length} lead(s) importado(s).`);
+        onChangeCurrencyRealtime={(nextCurrency) => {
+          void handleChangeCurrencyRealtime(nextCurrency);
         }}
         onLogout={handleLogout}
       />

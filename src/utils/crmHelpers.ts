@@ -155,7 +155,11 @@ export function buildWhatsappUrl(lead: Lead, settings: CrmSettings): string {
 
 export function formatCurrency(value: number | undefined, symbol: string): string {
   if (!value || value <= 0) return '—';
-  return `${new Intl.NumberFormat('pt-PT').format(value)} ${symbol}`;
+  const formatted = new Intl.NumberFormat('pt-PT', {
+    minimumFractionDigits: value % 1 !== 0 ? 2 : 0,
+    maximumFractionDigits: 2,
+  }).format(value);
+  return `${formatted} ${symbol}`;
 }
 
 export function toDatetimeLocalValue(ts: number): string {

@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   AudioLines,
   Bot,
-  Database,
   MessageSquarePlus,
   Mic,
   MicOff,
@@ -67,6 +66,7 @@ type WorkspaceTab = 'chat' | 'agents' | 'audit';
 
 interface AiWorkspaceProps {
   authUser: AuthUser;
+  organizationId?: string;
   leads: Lead[];
   settings: CrmSettings;
   activeView: ViewMode;
@@ -75,12 +75,16 @@ interface AiWorkspaceProps {
 }
 
 const DEFAULT_DB_TABLES = [
-  'leads',
-  'lead_events',
-  'crm_settings',
-  'client_contacts',
+  'profiles',
   'organizations',
   'organization_members',
+  'clients',
+  'client_contacts',
+  'leads',
+  'lead_events',
+  'activities',
+  'appointments',
+  'crm_settings',
   'ai_agents',
   'ai_agent_assignments',
   'ai_conversations',
@@ -92,13 +96,15 @@ const DEFAULT_DB_TABLES = [
 
 export function AiWorkspace({
   authUser,
+  organizationId: propOrganizationId,
   leads,
   settings,
   activeView,
   isSupabaseClientConfigured,
   onApplyCrmMutations,
 }: AiWorkspaceProps) {
-  const organizationId = `user-${authUser.id}`;
+  const organizationId =
+    propOrganizationId || authUser.activeOrganizationId || `user-${authUser.id}`;
   const userId = authUser.id;
 
   const [tab, setTab] = useState<WorkspaceTab>('chat');
@@ -714,101 +720,41 @@ export function AiWorkspace({
   const supabaseActive =
     isSupabaseClientConfigured || Boolean(contextData?.supabaseServerConfigured);
 
-  const engineLabel =
-    providerOrigin === 'gemini'
-      ? 'Motor: Gemini IA (Tempo Real)'
-      : providerOrigin === 'openai'
-        ? 'Motor: OpenAI (Tempo Real)'
-        : providerOrigin === 'unavailable'
-          ? 'Motor IA não configurado no servidor'
-          : 'Motor: Determinístico';
-
-  const dbLabel = supabaseActive
-    ? 'Base de Dados: Supabase PostgreSQL (Tempo Real)'
-    : 'Base de Dados: Sincronização Local + Servidor (Tempo Real)';
-
-  const urgentTotal = platformSnapshot.hojeSummary.urgentLeadNames.length;
-
   return (
     <main
       aria-label="Workspace OLHAR AI"
       className="mx-auto max-w-[1440px] px-4 pt-4 pb-24 sm:px-6 md:pb-10"
     >
-      {/* Cabeçalho OLHAR AI */}
+      {/* Cabeçalho OLHAR AI — apenas botões ampliados e centralizados */}
       <section className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 sm:p-5 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <Bot
-                className="h-5 w-5 text-[#6a381f] dark:text-[#ffffb3]"
-                aria-hidden="true"
-              />
-              <h1 className="font-display text-xl font-extrabold text-[#6a381f] dark:text-[#ffffb3]">
-                OLHAR AI
-              </h1>
-              <span className="text-xs font-medium text-[#6a381f]/75 dark:text-[#ffffb3]/75">
-                · {dbLabel} · {engineLabel}
-              </span>
-            </div>
-            <p className="mt-1 text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
-              Orquestrador central + 8 agentes especialistas com acesso em tempo real a todas as secções e à base de dados · Agente ativo:{' '}
-              <strong className="text-[#6a381f] dark:text-[#ffffb3]">
-                {activeAgent?.name || activeAgentId}
-              </strong>{' '}
-              ({activeAgent?.specialty || 'Coordenação'})
-            </p>
-            <p className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-semibold text-[#6a381f]/80 dark:text-[#ffffb3]/80">
-              <span className="inline-flex items-center gap-1">
-                <Database className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>
-                  Contexto sincronizado ({authUser.name}):
-                </span>
-              </span>
-              <span className="font-mono-num">
-                Funil ({platformSnapshot.funilSummary.totalLeads} leads)
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono-num">Hoje ({urgentTotal} urgentes)</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono-num">
-                Agenda ({platformSnapshot.agendaEntries.length} marcações)
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono-num">
-                BD ({platformSnapshot.database.tables.length} tabelas)
-              </span>
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="tablist"
-              aria-label="Secções do OLHAR AI"
-              className="flex items-center gap-1 rounded-lg bg-[#f4f49e] p-1 dark:bg-[#1a0e08]"
-            >
-              {(
-                [
-                  { id: 'chat', label: 'Conversação' },
-                  { id: 'agents', label: `9 Agentes (${agents.length})` },
-                  { id: 'audit', label: `Auditoria (${auditLogs.length})` },
-                ] as { id: WorkspaceTab; label: string }[]
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === item.id}
-                  onClick={() => setTab(item.id)}
-                  className={`min-h-[34px] shrink-0 cursor-pointer whitespace-nowrap rounded-md px-3 text-xs font-semibold tabular-nums transition-colors ${
-                    tab === item.id
-                      ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
-                      : 'text-[#6a381f]/75 hover:text-[#6a381f] dark:text-[#ffffb3]/75 dark:hover:text-[#ffffb3]'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
+        <div className="flex items-center justify-center">
+          <div
+            role="tablist"
+            aria-label="Secções do OLHAR AI"
+            className="flex flex-wrap items-center justify-center gap-2 rounded-xl bg-[#f4f49e] p-1.5 dark:bg-[#1a0e08]"
+          >
+            {(
+              [
+                { id: 'chat', label: 'Conversação' },
+                { id: 'agents', label: `9 Agentes (${agents.length})` },
+                { id: 'audit', label: `Auditoria (${auditLogs.length})` },
+              ] as { id: WorkspaceTab; label: string }[]
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === item.id}
+                onClick={() => setTab(item.id)}
+                className={`min-h-[48px] shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-7 py-2.5 text-sm font-bold tabular-nums transition-colors sm:text-base ${
+                  tab === item.id
+                    ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                    : 'text-[#6a381f]/80 hover:bg-[#ffffb3]/60 hover:text-[#6a381f] dark:text-[#ffffb3]/80 dark:hover:bg-[#2f1b0f] dark:hover:text-[#ffffb3]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
           </div>
         </div>
       </section>

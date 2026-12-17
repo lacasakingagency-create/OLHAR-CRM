@@ -16,6 +16,7 @@ export interface RequestAuthContext {
   organizationId: string;
   orgContext: IsolatedOrgContext;
   repository: AiPersistenceRepository;
+  userJwt?: string;
 }
 
 export interface AuthMiddlewareFailure {
@@ -218,9 +219,10 @@ export async function verifyServerRequestAuth(params: {
         context: {
           authMode: 'supabase-auth',
           authenticatedUserId: verifiedUser.id,
-          organizationId: effectiveOrgId,
+          organizationId: orgContext.organizationId,
           orgContext,
           repository: repo,
+          userJwt: bearer,
         },
       };
     } catch (err) {

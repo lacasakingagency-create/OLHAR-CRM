@@ -85,6 +85,8 @@ export interface ApiResponseShape {
   rawBody?: string;
 }
 
+import type { SupabaseCommunicationRepository } from '../communication/supabaseCommunicationRepo';
+
 export interface RouterRuntimeOptions {
   headers?: Record<string, string | string[] | undefined>;
   signal?: AbortSignal;
@@ -92,6 +94,7 @@ export interface RouterRuntimeOptions {
   jwtVerifier?: JwtVerifier;
   repositoryFactory?: (jwt: string) => AiPersistenceRepository;
   fallbackTestRepo?: AiPersistenceRepository;
+  communicationRepo?: SupabaseCommunicationRepository;
   rateLimiter?: SlidingWindowRateLimiter;
   provider?: AiModelProvider;
   requireRealOpenAi?: boolean;
@@ -176,19 +179,41 @@ export async function handleGetContext(
         leads,
         inngestSpecs: INNGEST_FUNCTION_SPECS,
         supabaseReadyTables: [
-          'leads',
-          'lead_events',
-          'crm_settings',
-          'client_contacts',
+          'profiles',
           'organizations',
           'organization_members',
+          'organization_invitations',
+          'role_permissions',
+          'clients',
+          'client_contacts',
+          'leads',
+          'lead_events',
+          'activities',
+          'appointments',
+          'crm_settings',
           'ai_agents',
           'ai_agent_assignments',
+          'ai_execution_policies',
           'ai_conversations',
           'ai_messages',
           'ai_agent_runs',
-          'ai_execution_policies',
           'ai_audit_logs',
+          'notifications',
+          'integrations',
+          'automation_workflows',
+          'automation_runs',
+          'communication_channels',
+          'communication_consents',
+          'communication_templates',
+          'communication_conversations',
+          'communication_messages',
+          'communication_calls',
+          'communication_assignments',
+          'communication_handoffs',
+          'communication_usage',
+          'communication_audit_logs',
+          'autonomous_missions',
+          'security_audit_logs',
         ],
       },
     };

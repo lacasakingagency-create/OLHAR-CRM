@@ -22,9 +22,7 @@ export function NewLeadModal({
   const [contact, setContact] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [product, setProduct] = useState(
-    settings.products[0] || 'Serviço Principal',
-  );
+  const [product, setProduct] = useState(settings.products[0] || '');
   const [source, setSource] = useState(settings.sources[0] || 'Visita');
   const [stage, setStage] = useState<Stage>(defaultStage);
   const [estimatedValue, setEstimatedValue] = useState('');
@@ -39,7 +37,7 @@ export function NewLeadModal({
     setContact('');
     setPhone('');
     setEmail('');
-    setProduct(settings.products[0] || 'Serviço Principal');
+    setProduct(settings.products[0] || '');
     setSource(settings.sources[0] || 'Visita');
     setStage(defaultStage);
     setEstimatedValue('');
@@ -205,11 +203,15 @@ export function NewLeadModal({
                 onChange={(e) => setProduct(e.target.value)}
                 className="min-h-[42px] w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
               >
-                {settings.products.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
+                {settings.products.length === 0 ? (
+                  <option value="">Sem produto definido</option>
+                ) : (
+                  settings.products.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 

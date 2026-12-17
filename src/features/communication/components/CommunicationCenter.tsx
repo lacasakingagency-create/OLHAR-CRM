@@ -57,6 +57,7 @@ type CommTab =
 
 interface CommunicationCenterProps {
   authUser: AuthUser;
+  organizationId?: string;
   leads: Lead[];
 }
 
@@ -82,9 +83,11 @@ const LANGUAGE_LABELS: { id: CommLanguage; label: string }[] = [
 
 export function CommunicationCenter({
   authUser,
+  organizationId: propOrganizationId,
   leads,
 }: CommunicationCenterProps) {
-  const organizationId = `user-${authUser.id}`;
+  const organizationId =
+    propOrganizationId || authUser.activeOrganizationId || `user-${authUser.id}`;
   const userId = authUser.id;
 
   const [productScope, setProductScope] = useState<ProductScope>('olhar-crm');
