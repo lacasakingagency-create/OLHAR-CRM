@@ -103,7 +103,19 @@ export async function handleGetCommunicationState(
 
   const commRepo = resolveCommRepo(auth.context, options);
   if (commRepo) {
-    await commRepo.hydrateStore(engine.store, auth.context.organizationId, productScope);
+    try {
+      await commRepo.hydrateStore(engine.store, auth.context.organizationId, productScope);
+    } catch (err) {
+      return {
+        status: 503,
+        body: {
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Falha ao carregar estado de comunicação do Supabase.',
+        },
+      };
+    }
   }
 
   return {
@@ -245,7 +257,7 @@ export async function handlePostCommunicationConfig(
   const now = Date.now();
 
   if (parsed.data.kind === 'agent' && parsed.data.agentConfig) {
-    const cfg = engine.store.upsertAgentConfig({
+    const cfgDraft = {
       ...parsed.data.agentConfig,
       organizationId: orgId,
       productScope: scope,
@@ -253,7 +265,24 @@ export async function handlePostCommunicationConfig(
         ? normalizePhoneE164(parsed.data.agentConfig.assignedPhoneNumber)
         : '',
       updatedAt: now,
-    });
+    };
+    const commRepo = resolveCommRepo(auth.context, options);
+    if (commRepo) {
+      try {
+        await commRepo.persistAgentConfig(cfgDraft);
+      } catch (err) {
+        return {
+          status: 503,
+          body: {
+            error:
+              err instanceof Error
+                ? err.message
+                : 'Erro ao gravar configuração do agente no Supabase.',
+          },
+        };
+      }
+    }
+    const cfg = engine.store.upsertAgentConfig(cfgDraft);
     engine.store.appendAuditLog({
       id: `caud-${now}-${Math.random().toString(36).slice(2, 6)}`,
       organizationId: orgId,
@@ -272,7 +301,7 @@ export async function handlePostCommunicationConfig(
   }
 
   if (parsed.data.kind === 'budget' && parsed.data.budgetPolicy) {
-    const policy = engine.store.setBudgetPolicy({
+    const policyDraft = {
       organizationId: orgId,
       productScope: scope,
       dailyCostLimitUsd: parsed.data.budgetPolicy.dailyCostLimitUsd,
@@ -281,7 +310,24 @@ export async function handlePostCommunicationConfig(
       humanTransferPhoneE164: parsed.data.budgetPolicy.humanTransferPhoneE164
         ? normalizePhoneE164(parsed.data.budgetPolicy.humanTransferPhoneE164)
         : undefined,
-    });
+    };
+    const commRepo = resolveCommRepo(auth.context, options);
+    if (commRepo) {
+      try {
+        await commRepo.persistBudgetPolicy(policyDraft);
+      } catch (err) {
+        return {
+          status: 503,
+          body: {
+            error:
+              err instanceof Error
+                ? err.message
+                : 'Erro ao gravar orçamento diário no Supabase.',
+          },
+        };
+      }
+    }
+    const policy = engine.store.setBudgetPolicy(policyDraft);
     return { status: 200, body: { ok: true, budgetPolicy: policy } };
   }
 
@@ -739,7 +785,19 @@ export async function handlePostCommunicationUnifiedAction(
       const parsedScope = productScopeSchema.safeParse(payload.productScope || 'olhar-crm');
       const scope: ProductScope = parsedScope.success ? parsedScope.data : 'olhar-crm';
       if (commRepo) {
-        await commRepo.syncSnapshotToDb(engine.store, auth.context.organizationId, scope);
+        try {
+          await commRepo.syncSnapshotToDb(engine.store, auth.context.organizationId, scope);
+        } catch (err) {
+          return {
+            status: 503,
+            body: {
+              error:
+                err instanceof Error
+                  ? err.message
+                  : 'Alteração executada, mas falhou ao gravar no Supabase.',
+            },
+          };
+        }
       }
     }
   }
@@ -856,7 +914,13 @@ export async function handleTwilioVoiceTurnWebhookHttp(
   publicBaseUrl: string,
   query?: Record<string, string | string[] | undefined>,
   engine: AiCommunicationEngine = sharedCommunicationEngine,
+  headers?: Record<string, string | string[] | undefined>,
+  fullUrl?: string,
+  enforceSignature?: boolean,
 ): Promise<ApiResponseShape> {
+  const sigRaw =
+    headers?.['x-twilio-signature'] ?? headers?.['X-Twilio-Signature'];
+  const signatureHeader = Array.isArray(sigRaw) ? sigRaw[0] : sigRaw;
   const bodyObj =
     rawBody && typeof rawBody === 'object'
       ? (rawBody as Record<string, string | undefined>)
@@ -871,12 +935,16 @@ export async function handleTwilioVoiceTurnWebhookHttp(
     callId,
     speechResult,
     publicBaseUrl,
+    fullUrl: fullUrl || `${publicBaseUrl}/api/communication/webhooks/twilio-voice-turn`,
+    signatureHeader,
+    bodyParams: bodyObj,
+    enforceSignature,
   });
 
   return {
     status: res.status,
     headers: { 'Content-Type': 'text/xml; charset=utf-8' },
-    body: { ok: res.ok, callId: res.call?.id },
+    body: { ok: res.ok, error: res.error, callId: res.call?.id },
     rawBody: res.twiml,
   };
 }
@@ -885,7 +953,13 @@ export async function handleTwilioVoiceStatusWebhookHttp(
   rawBody: unknown,
   query?: Record<string, string | string[] | undefined>,
   engine: AiCommunicationEngine = sharedCommunicationEngine,
+  headers?: Record<string, string | string[] | undefined>,
+  fullUrl?: string,
+  enforceSignature?: boolean,
 ): Promise<ApiResponseShape> {
+  const sigRaw =
+    headers?.['x-twilio-signature'] ?? headers?.['X-Twilio-Signature'];
+  const signatureHeader = Array.isArray(sigRaw) ? sigRaw[0] : sigRaw;
   const bodyObj =
     rawBody && typeof rawBody === 'object'
       ? (rawBody as Record<string, string | undefined>)
@@ -900,10 +974,14 @@ export async function handleTwilioVoiceStatusWebhookHttp(
     callIdOrSid,
     callStatus: bodyObj.CallStatus || 'completed',
     durationSeconds: Number.isFinite(durationSeconds) ? durationSeconds : 0,
+    fullUrl: fullUrl || '',
+    signatureHeader,
+    bodyParams: bodyObj,
+    enforceSignature,
   });
 
   return {
-    status: 200,
+    status: res.status || (res.ok ? 200 : 404),
     body: res,
   };
 }

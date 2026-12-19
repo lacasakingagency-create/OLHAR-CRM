@@ -44,8 +44,8 @@ interface LeadDrawerProps {
   lead: Lead | null;
   settings: CrmSettings;
   onClose: () => void;
-  onUpdateLead: (updated: Lead) => void;
-  onDeleteLead: (leadId: string) => void;
+  onUpdateLead: (updated: Lead) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteLead: (leadId: string) => Promise<{ ok: boolean; error?: string }>;
   onLogContact: (
     leadId: string,
     channel: Channel,
@@ -53,12 +53,15 @@ interface LeadDrawerProps {
     note: string,
     appointmentTs: number | null,
     clientContact?: Omit<ClientContact, 'id' | 'createdAt'>,
-  ) => void;
-  onSaveContactNote: (leadId: string, note: string) => void;
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onSaveContactNote: (
+    leadId: string,
+    note: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   onSaveClientContact?: (
     leadId: string,
     clientContact: Omit<ClientContact, 'id' | 'createdAt'>,
-  ) => void;
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export function LeadDrawer({
@@ -91,6 +94,7 @@ export function LeadDrawer({
   const [isEditing, setIsEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [isEditingNext, setIsEditingNext] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   // Edit form state
   const [editName, setEditName] = useState('');
@@ -131,6 +135,7 @@ export function LeadDrawer({
     setIsEditingNext(false);
     setEditError(null);
     setNextError(null);
+    setSaving(false);
   }, [lead?.id]);
 
   if (!lead) return null;
@@ -154,29 +159,44 @@ export function LeadDrawer({
     setIsEditing(true);
   };
 
-  const saveEdit = (e: React.FormEvent) => {
+  const saveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!editName.trim()) {
       setEditError('O nome da empresa ou cliente é obrigatório.');
       return;
     }
     const parsedValue = editValue.trim() ? Number(editValue) : undefined;
-    onUpdateLead({
-      ...lead,
-      name: editName.trim(),
-      contact: editContact.trim(),
-      phone: editPhone.trim(),
-      email: editEmail.trim() || undefined,
-      product: editProduct.trim() || settings.products[0] || 'Geral',
-      source: editSource.trim() || 'Outro',
-      estimatedValue:
-        parsedValue && !Number.isNaN(parsedValue) && parsedValue > 0
-          ? parsedValue
-          : undefined,
-      generalNotes: editNotes.trim() || undefined,
-      updatedAt: Date.now(),
-    });
-    setIsEditing(false);
+    setSaving(true);
+    setEditError(null);
+    try {
+      const res = await onUpdateLead({
+        ...lead,
+        name: editName.trim(),
+        contact: editContact.trim(),
+        phone: editPhone.trim(),
+        email: editEmail.trim() || undefined,
+        product: editProduct.trim() || settings.products[0] || 'Geral',
+        source: editSource.trim() || 'Outro',
+        estimatedValue:
+          parsedValue && !Number.isNaN(parsedValue) && parsedValue > 0
+            ? parsedValue
+            : undefined,
+        generalNotes: editNotes.trim() || undefined,
+        updatedAt: Date.now(),
+      });
+      if (res.ok) {
+        setIsEditing(false);
+        setActionFeedback({
+          type: 'success',
+          message: 'Alterações guardadas no Supabase.',
+        });
+      } else {
+        setEditError(res.error || 'Erro ao guardar alterações no Supabase.');
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   const startEditNext = () => {
@@ -189,8 +209,9 @@ export function LeadDrawer({
     setIsEditingNext(true);
   };
 
-  const saveNextAction = (e: React.FormEvent) => {
+  const saveNextAction = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!nextLabel.trim() || !nextWhen) {
       setNextError('Indique a descrição e a data/hora da próxima ação.');
       return;
@@ -200,16 +221,30 @@ export function LeadDrawer({
       setNextError('Data inválida.');
       return;
     }
-    onUpdateLead({
-      ...lead,
-      next: {
-        t: ts,
-        label: nextLabel.trim(),
-        topic: nextTopic.trim() || undefined,
-      },
-      updatedAt: Date.now(),
-    });
-    setIsEditingNext(false);
+    setSaving(true);
+    setNextError(null);
+    try {
+      const res = await onUpdateLead({
+        ...lead,
+        next: {
+          t: ts,
+          label: nextLabel.trim(),
+          topic: nextTopic.trim() || undefined,
+        },
+        updatedAt: Date.now(),
+      });
+      if (res.ok) {
+        setIsEditingNext(false);
+        setActionFeedback({
+          type: 'success',
+          message: 'Próxima ação guardada no Supabase.',
+        });
+      } else {
+        setNextError(res.error || 'Erro ao guardar próxima ação no Supabase.');
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   const suggestTomorrowMorning = () => {
@@ -221,7 +256,8 @@ export function LeadDrawer({
     setActionFeedback(null);
   };
 
-  const handleLogResult = (res: ContactResult) => {
+  const handleLogResult = async (res: ContactResult) => {
+    if (saving) return;
     setSelectedResult(res);
     setApptError(null);
     setNoteError(null);
@@ -261,32 +297,45 @@ export function LeadDrawer({
         }
       : undefined;
 
-    onLogContact(
-      lead.id,
-      channel,
-      res,
-      noteInput.trim(),
-      apptTs,
-      newClientContact,
-    );
-    setActionFeedback({
-      type: 'success',
-      message: newClientContact
-        ? `Contacto "${newClientContact.name}" cadastrado e ${channel} (${res}) registado às ${formatTimePt(Date.now())}.`
-        : `Contacto registado e salvo às ${formatTimePt(Date.now())}: ${channel} · ${res}`,
-    });
-    setNoteInput('');
-    setApptInput('');
-    if (hasPersonFields) {
-      setContactPersonName('');
-      setContactPersonPhone('');
-      setContactPersonEmail('');
-      setContactPersonRole('');
-      setShowNewPersonForm(false);
+    setSaving(true);
+    try {
+      const result = await onLogContact(
+        lead.id,
+        channel,
+        res,
+        noteInput.trim(),
+        apptTs,
+        newClientContact,
+      );
+      if (!result.ok) {
+        setActionFeedback({
+          type: 'error',
+          message: result.error || 'Erro ao gravar contacto no Supabase.',
+        });
+        return;
+      }
+      setActionFeedback({
+        type: 'success',
+        message: newClientContact
+          ? `Contacto "${newClientContact.name}" cadastrado e ${channel} (${res}) gravado às ${formatTimePt(Date.now())}.`
+          : `Contacto gravado no Supabase às ${formatTimePt(Date.now())}: ${channel} · ${res}`,
+      });
+      setNoteInput('');
+      setApptInput('');
+      if (hasPersonFields) {
+        setContactPersonName('');
+        setContactPersonPhone('');
+        setContactPersonEmail('');
+        setContactPersonRole('');
+        setShowNewPersonForm(false);
+      }
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleSavePersonOnly = () => {
+  const handleSavePersonOnly = async () => {
+    if (saving) return;
     setNoteError(null);
     setActionFeedback(null);
     if (
@@ -309,36 +358,50 @@ export function LeadDrawer({
       preferredChannel: channel,
     };
 
-    if (onSaveClientContact) {
-      onSaveClientContact(lead.id, payload);
-    } else {
-      const created: ClientContact = {
-        ...payload,
-        id: `cc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        createdAt: Date.now(),
-      };
-      onUpdateLead({
-        ...lead,
-        contact: lead.contact || payload.name,
-        phone: lead.phone || payload.phone,
-        email: lead.email || payload.email,
-        contacts: [...(lead.contacts || []), created],
-        updatedAt: Date.now(),
-      });
-    }
+    setSaving(true);
+    try {
+      const res = onSaveClientContact
+        ? await onSaveClientContact(lead.id, payload)
+        : await onUpdateLead({
+            ...lead,
+            contact: lead.contact || payload.name,
+            phone: lead.phone || payload.phone,
+            email: lead.email || payload.email,
+            contacts: [
+              ...(lead.contacts || []),
+              {
+                ...payload,
+                id: `cc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                createdAt: Date.now(),
+              },
+            ],
+            updatedAt: Date.now(),
+          });
 
-    setActionFeedback({
-      type: 'success',
-      message: `Contacto "${payload.name}" cadastrado e salvo em ${lead.name}.`,
-    });
-    setContactPersonName('');
-    setContactPersonPhone('');
-    setContactPersonEmail('');
-    setContactPersonRole('');
-    setShowNewPersonForm(false);
+      if (!res.ok) {
+        setActionFeedback({
+          type: 'error',
+          message: res.error || 'Erro ao gravar contacto no Supabase.',
+        });
+        return;
+      }
+
+      setActionFeedback({
+        type: 'success',
+        message: `Contacto "${payload.name}" gravado no Supabase em ${lead.name}.`,
+      });
+      setContactPersonName('');
+      setContactPersonPhone('');
+      setContactPersonEmail('');
+      setContactPersonRole('');
+      setShowNewPersonForm(false);
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleSaveNoteOnly = () => {
+  const handleSaveNoteOnly = async () => {
+    if (saving) return;
     const trimmed = noteInput.trim();
     if (!trimmed) {
       setNoteError('Escreva uma nota antes de salvar.');
@@ -350,12 +413,24 @@ export function LeadDrawer({
       return;
     }
     setNoteError(null);
-    onSaveContactNote(lead.id, trimmed);
-    setActionFeedback({
-      type: 'success',
-      message: `Nota do contacto salva às ${formatTimePt(Date.now())}.`,
-    });
-    setNoteInput('');
+    setSaving(true);
+    try {
+      const res = await onSaveContactNote(lead.id, trimmed);
+      if (!res.ok) {
+        setActionFeedback({
+          type: 'error',
+          message: res.error || 'Erro ao gravar nota no Supabase.',
+        });
+        return;
+      }
+      setActionFeedback({
+        type: 'success',
+        message: `Nota do contacto gravada no Supabase às ${formatTimePt(Date.now())}.`,
+      });
+      setNoteInput('');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const productOptions = Array.from(
@@ -472,10 +547,25 @@ export function LeadDrawer({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onDeleteLead(lead.id)}
-                  className="min-h-[36px] cursor-pointer rounded-lg bg-[#C2410C] px-3 text-xs font-semibold text-[#ffffb3] hover:bg-[#9A3412]"
+                  disabled={saving}
+                  onClick={async () => {
+                    if (saving) return;
+                    setSaving(true);
+                    try {
+                      const res = await onDeleteLead(lead.id);
+                      if (!res.ok) {
+                        setActionFeedback({
+                          type: 'error',
+                          message: res.error || 'Erro ao eliminar lead no Supabase.',
+                        });
+                      }
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                  className="min-h-[36px] cursor-pointer rounded-lg bg-[#C2410C] px-3 text-xs font-semibold text-[#ffffb3] hover:bg-[#9A3412] disabled:opacity-60"
                 >
-                  Confirmar eliminação
+                  {saving ? 'A eliminar...' : 'Confirmar eliminação'}
                 </button>
               </div>
             </div>
@@ -614,9 +704,10 @@ export function LeadDrawer({
                 </button>
                 <button
                   type="submit"
-                  className="min-h-[40px] cursor-pointer rounded-lg bg-[#6a381f] px-4 text-sm font-semibold text-[#ffffb3] hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f]"
+                  disabled={saving}
+                  className="min-h-[40px] cursor-pointer rounded-lg bg-[#6a381f] px-4 text-sm font-semibold text-[#ffffb3] hover:bg-[#532a16] disabled:opacity-60 dark:bg-[#ffffb3] dark:text-[#6a381f]"
                 >
-                  Guardar alterações
+                  {saving ? 'A guardar...' : 'Guardar alterações'}
                 </button>
               </div>
             </form>
@@ -663,13 +754,26 @@ export function LeadDrawer({
               <select
                 aria-label="Etapa do funil"
                 value={lead.stage}
-                onChange={(e) =>
-                  onUpdateLead({
-                    ...lead,
-                    stage: e.target.value as Stage,
-                    updatedAt: Date.now(),
-                  })
-                }
+                disabled={saving}
+                onChange={async (e) => {
+                  const nextStage = e.target.value as Stage;
+                  setSaving(true);
+                  try {
+                    const res = await onUpdateLead({
+                      ...lead,
+                      stage: nextStage,
+                      updatedAt: Date.now(),
+                    });
+                    if (!res.ok) {
+                      setActionFeedback({
+                        type: 'error',
+                        message: res.error || 'Erro ao atualizar etapa no Supabase.',
+                      });
+                    }
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
                 className="min-h-[44px] w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm font-medium text-[#6a381f] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#24140b] dark:text-[#ffffb3]"
               >
                 {STAGES.map((s) => (

@@ -19,6 +19,14 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import {
+  isRealOrganizationUuid,
+  isSupabaseConfigured,
+  useRealtimeAutomationRuns,
+  useRealtimeCalls,
+  useRealtimeConversations,
+  useRealtimeMessages,
+} from '../../../lib/supabase';
 import { AuthUser, Lead } from '../../../types/crm';
 import { AgentId } from '../../ai/types/ai';
 import {
@@ -58,6 +66,7 @@ type CommTab =
 interface CommunicationCenterProps {
   authUser: AuthUser;
   organizationId?: string;
+  productScope?: ProductScope;
   leads: Lead[];
 }
 
@@ -84,13 +93,19 @@ const LANGUAGE_LABELS: { id: CommLanguage; label: string }[] = [
 export function CommunicationCenter({
   authUser,
   organizationId: propOrganizationId,
+  productScope: propProductScope = 'olhar-crm',
   leads,
 }: CommunicationCenterProps) {
   const organizationId =
-    propOrganizationId || authUser.activeOrganizationId || `user-${authUser.id}`;
+    propOrganizationId ||
+    authUser.activeOrganizationId ||
+    (isSupabaseConfigured ? '' : `user-${authUser.id}`);
   const userId = authUser.id;
 
-  const [productScope, setProductScope] = useState<ProductScope>('olhar-crm');
+  const [productScope, setProductScope] = useState<ProductScope>(propProductScope);
+  useEffect(() => {
+    setProductScope(propProductScope);
+  }, [propProductScope]);
   const [tab, setTab] = useState<CommTab>('whatsapp');
   const [agentFilter, setAgentFilter] = useState<string>('all');
   const [channelFilter, setChannelFilter] = useState<CommChannelType | 'all'>('all');
@@ -153,6 +168,14 @@ export function CommunicationCenter({
   const [chnPhone, setChnPhone] = useState('');
 
   const refreshState = useCallback(async () => {
+    if (!organizationId) {
+      setLoading(false);
+      setFeedback({
+        type: 'err',
+        text: 'Organização ativa ainda não foi resolvida no Supabase. Recarregue a página.',
+      });
+      return;
+    }
     try {
       const state = await fetchCommunicationState({
         organizationId,
@@ -178,7 +201,7 @@ export function CommunicationCenter({
   }, [agentFilter, channelFilter, organizationId, periodFilter, productScope, userId]);
 
   useEffect(() => {
-    if (productScope === 'olhar-crm') {
+    if (organizationId && productScope === 'olhar-crm') {
       void syncScopedLeadsToCommEngine({
         organizationId,
         userId,
@@ -194,6 +217,38 @@ export function CommunicationCenter({
     setSelectedCallId('');
     void refreshState();
   }, [refreshState]);
+
+  const commRealtimeEnabled =
+    isSupabaseConfigured && isRealOrganizationUuid(organizationId);
+
+  useRealtimeConversations({
+    organizationId,
+    productScope,
+    enabled: commRealtimeEnabled,
+    onSync: refreshState,
+  });
+
+  useRealtimeMessages({
+    organizationId,
+    productScope,
+    conversationId: selectedConvId || undefined,
+    enabled: commRealtimeEnabled,
+    onSync: refreshState,
+  });
+
+  useRealtimeCalls({
+    organizationId,
+    productScope,
+    enabled: commRealtimeEnabled,
+    onSync: refreshState,
+  });
+
+  useRealtimeAutomationRuns({
+    organizationId,
+    productScope,
+    enabled: commRealtimeEnabled,
+    onSync: refreshState,
+  });
 
   useEffect(() => {
     if (!snapshot) return;

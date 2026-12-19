@@ -15,8 +15,13 @@ interface SettingsModalProps {
   refreshingRates: boolean;
   onRefreshRates: () => void;
   onClose: () => void;
-  onUpdateSettings: (next: CrmSettings, feedbackMessage?: string) => void;
-  onChangeCurrencyRealtime: (nextCurrency: string) => void;
+  onUpdateSettings: (
+    next: CrmSettings,
+    feedbackMessage?: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onChangeCurrencyRealtime: (
+    nextCurrency: string,
+  ) => Promise<{ ok: boolean; error?: string }>;
   onLogout: () => void;
 }
 
@@ -39,7 +44,11 @@ export function SettingsModal({
   const [currencySymbol, setCurrencySymbol] = useState(settings.currencySymbol);
   const [products, setProducts] = useState<string[]>(settings.products);
   const [newProduct, setNewProduct] = useState('');
-  const [productStatus, setProductStatus] = useState<string | null>(null);
+  const [productStatus, setProductStatus] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -49,6 +58,7 @@ export function SettingsModal({
     setProducts(settings.products);
     setNewProduct('');
     setProductStatus(null);
+    setSaving(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
@@ -73,42 +83,109 @@ export function SettingsModal({
     products: overrideProducts ?? products,
   });
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdateSettings(buildCurrentSettings(), 'Definições guardadas.');
-    onClose();
+    if (saving) return;
+    setSaving(true);
+    setProductStatus(null);
+    try {
+      const res = await onUpdateSettings(
+        buildCurrentSettings(),
+        'Definições guardadas no Supabase.',
+      );
+      if (res.ok) {
+        onClose();
+      } else {
+        setProductStatus({
+          type: 'err',
+          text: res.error || 'Erro ao guardar definições no Supabase.',
+        });
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleAddProduct = () => {
+  const handleAddProduct = async () => {
+    if (saving) return;
     const trimmed = newProduct.trim();
     if (!trimmed) return;
     if (products.some((p) => p.toLowerCase() === trimmed.toLowerCase())) {
-      setProductStatus(`"${trimmed}" já existe na lista.`);
+      setProductStatus({ type: 'err', text: `"${trimmed}" já existe na lista.` });
       return;
     }
     const nextProducts = [...products, trimmed];
-    setProducts(nextProducts);
-    setNewProduct('');
-    setProductStatus(`Produto "${trimmed}" adicionado e guardado.`);
-    onUpdateSettings(
-      buildCurrentSettings(nextProducts),
-      `Produto "${trimmed}" adicionado e guardado.`,
-    );
+    setSaving(true);
+    setProductStatus(null);
+    try {
+      const res = await onUpdateSettings(
+        buildCurrentSettings(nextProducts),
+        `Produto "${trimmed}" adicionado e guardado no Supabase.`,
+      );
+      if (res.ok) {
+        setProducts(nextProducts);
+        setNewProduct('');
+        setProductStatus({
+          type: 'ok',
+          text: `Produto "${trimmed}" adicionado e guardado.`,
+        });
+      } else {
+        setProductStatus({
+          type: 'err',
+          text: res.error || 'Falha ao guardar produto no Supabase.',
+        });
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleDeleteProduct = (prod: string) => {
+  const handleDeleteProduct = async (prod: string) => {
+    if (saving) return;
     const nextProducts = products.filter((p) => p !== prod);
-    setProducts(nextProducts);
-    setProductStatus(`Produto "${prod}" eliminado e guardado.`);
-    onUpdateSettings(
-      buildCurrentSettings(nextProducts),
-      `Produto "${prod}" eliminado.`,
-    );
+    setSaving(true);
+    setProductStatus(null);
+    try {
+      const res = await onUpdateSettings(
+        buildCurrentSettings(nextProducts),
+        `Produto "${prod}" eliminado do Supabase.`,
+      );
+      if (res.ok) {
+        setProducts(nextProducts);
+        setProductStatus({
+          type: 'ok',
+          text: `Produto "${prod}" eliminado e guardado.`,
+        });
+      } else {
+        setProductStatus({
+          type: 'err',
+          text: res.error || 'Falha ao eliminar produto no Supabase.',
+        });
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleCurrencySelect = (nextCurrency: string) => {
-    setCurrencySymbol(nextCurrency);
-    onChangeCurrencyRealtime(nextCurrency);
+  const handleCurrencySelect = async (nextCurrency: string) => {
+    if (saving) return;
+    const prev = currencySymbol;
+    setSaving(true);
+    setProductStatus(null);
+    try {
+      const res = await onChangeCurrencyRealtime(nextCurrency);
+      if (res.ok) {
+        setCurrencySymbol(nextCurrency);
+      } else {
+        setCurrencySymbol(prev);
+        setProductStatus({
+          type: 'err',
+          text: res.error || 'Erro ao alterar moeda no Supabase.',
+        });
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   const rateFromUsd = getConversionRate('USD', currencySymbol, exchangeRates);
@@ -252,8 +329,10 @@ export function SettingsModal({
               />
               <button
                 type="button"
-                onClick={handleAddProduct}
-                disabled={!newProduct.trim()}
+                onClick={() => {
+                  void handleAddProduct();
+                }}
+                disabled={!newProduct.trim() || saving}
                 className="inline-flex min-h-[40px] cursor-pointer items-center gap-1 rounded-lg border border-[#6a381f]/25 px-3 text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#ffffb3]/25 dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -261,8 +340,15 @@ export function SettingsModal({
               </button>
             </div>
             {productStatus && (
-              <p className="mt-1.5 text-xs font-medium text-[#15803D] dark:text-[#4CC38A]">
-                {productStatus}
+              <p
+                role={productStatus.type === 'err' ? 'alert' : 'status'}
+                className={`mt-1.5 text-xs font-medium ${
+                  productStatus.type === 'ok'
+                    ? 'text-[#15803D] dark:text-[#4CC38A]'
+                    : 'text-[#C2410C] dark:text-[#FB923C]'
+                }`}
+              >
+                {productStatus.text}
               </p>
             )}
             <ul className="mt-2 divide-y divide-[#6a381f]/15 rounded-lg border border-[#6a381f]/20 dark:divide-[#ffffb3]/15 dark:border-[#ffffb3]/20">
@@ -279,10 +365,13 @@ export function SettingsModal({
                     <span>{prod}</span>
                     <button
                       type="button"
-                      onClick={() => handleDeleteProduct(prod)}
+                      disabled={saving}
+                      onClick={() => {
+                        void handleDeleteProduct(prod);
+                      }}
                       aria-label={`Eliminar ${prod}`}
                       title={`Eliminar ${prod}`}
-                      className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-[#6a381f]/75 transition-colors hover:bg-[#FDEADF] hover:text-[#C2410C] dark:text-[#ffffb3]/75 dark:hover:bg-[#3A2316] dark:hover:text-[#FB923C]"
+                      className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-[#6a381f]/75 transition-colors hover:bg-[#FDEADF] hover:text-[#C2410C] disabled:opacity-40 dark:text-[#ffffb3]/75 dark:hover:bg-[#3A2316] dark:hover:text-[#FB923C]"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -315,9 +404,10 @@ export function SettingsModal({
               </button>
               <button
                 type="submit"
-                className="min-h-[44px] cursor-pointer rounded-lg bg-[#6a381f] px-5 text-sm font-semibold text-[#ffffb3] hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f] dark:hover:bg-[#f4f49e]"
+                disabled={saving}
+                className="min-h-[44px] cursor-pointer rounded-lg bg-[#6a381f] px-5 text-sm font-semibold text-[#ffffb3] hover:bg-[#532a16] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#ffffb3] dark:text-[#6a381f] dark:hover:bg-[#f4f49e]"
               >
-                Guardar definições
+                {saving ? 'A guardar...' : 'Guardar definições'}
               </button>
             </div>
           </div>

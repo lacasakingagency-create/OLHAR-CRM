@@ -272,14 +272,21 @@ async function startServer() {
       req.body,
       base,
       req.query as Record<string, string | string[] | undefined>,
+      undefined,
+      req.headers,
+      `${base}${req.originalUrl}`,
     );
     sendApiResponse(res, out);
   });
 
   app.post('/api/communication/webhooks/twilio-voice-status', async (req, res) => {
+    const base = resolveRequestBaseUrl(req);
     const out = await handleTwilioVoiceStatusWebhookHttp(
       req.body,
       req.query as Record<string, string | string[] | undefined>,
+      undefined,
+      req.headers,
+      `${base}${req.originalUrl}`,
     );
     sendApiResponse(res, out);
   });
@@ -302,12 +309,25 @@ async function startServer() {
       return;
     }
     if (hook === 'voice-turn') {
-      const out = await handleTwilioVoiceTurnWebhookHttp(req.body, base, q);
+      const out = await handleTwilioVoiceTurnWebhookHttp(
+        req.body,
+        base,
+        q,
+        undefined,
+        req.headers,
+        `${base}${req.originalUrl}`,
+      );
       sendApiResponse(res, out);
       return;
     }
     if (hook === 'voice-status') {
-      const out = await handleTwilioVoiceStatusWebhookHttp(req.body, q);
+      const out = await handleTwilioVoiceStatusWebhookHttp(
+        req.body,
+        q,
+        undefined,
+        req.headers,
+        `${base}${req.originalUrl}`,
+      );
       sendApiResponse(res, out);
       return;
     }

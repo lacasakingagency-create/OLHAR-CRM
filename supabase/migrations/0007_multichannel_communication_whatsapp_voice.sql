@@ -1,14 +1,12 @@
 -- ============================================================================
 -- MIGRATION 0007 — Comunicação Multicanal (WhatsApp, Voz e Missões Autónomas)
--- Ordem de execução: 7 de 8
+-- Ordem de execução: 7 de 9
 -- Finalidade:
---   1. Criar tabelas da Central de Comunicação com isolamento duplo:
+--   1. Criar/validar as tabelas da Central de Comunicação com isolamento duplo:
 --      (organization_id, product_scope) entre OLHAR CRM e RedeAula CRM.
---   2. Incluir communication_channels, communication_consents,
---      communication_templates, communication_conversations,
---      communication_messages, communication_calls, communication_assignments,
---      communication_handoffs, communication_usage, communication_audit_logs
---      e autonomous_missions.
+--   2. Adicionar colunas completas de métricas em autonomous_missions.
+--   3. Garantir triggers de integridade cross-tenant e cross-product entre
+--      conversas, mensagens, chamadas, atribuições, handoffs e leads.
 -- Dependências: 0006_integrations_notifications_automations.sql.
 -- ============================================================================
 
@@ -98,6 +96,11 @@ begin
   end if;
 end $$;
 
+drop trigger if exists trg_comm_templates_updated_at on public.communication_templates;
+create trigger trg_comm_templates_updated_at
+  before update on public.communication_templates
+  for each row execute function public.set_updated_at();
+
 do $$
 begin
   if to_regclass('public.communication_conversations') is null then
@@ -129,6 +132,11 @@ create index if not exists idx_comm_convs_inbox
   on public.communication_conversations(organization_id, product_scope, status, last_message_at desc);
 create index if not exists idx_comm_convs_phone
   on public.communication_conversations(organization_id, product_scope, contact_phone_e164);
+
+drop trigger if exists trg_comm_convs_updated_at on public.communication_conversations;
+create trigger trg_comm_convs_updated_at
+  before update on public.communication_conversations
+  for each row execute function public.set_updated_at();
 
 do $$
 begin
@@ -301,17 +309,122 @@ begin
       product_scope text not null check (product_scope in ('olhar-crm', 'redeaula-crm')),
       agent_id text not null,
       created_by_user_id uuid references auth.users(id) on delete set null,
+      channel text not null default 'whatsapp' check (channel in ('whatsapp', 'voice')),
       title text not null,
       objective text not null,
       status text not null default 'queued' check (status in ('queued', 'running', 'paused', 'stopped', 'completed', 'failed')),
+      total_targets integer not null default 0,
+      processed_targets integer not null default 0,
+      sent_count integer not null default 0,
+      approval_required_count integer not null default 0,
+      blocked_count integer not null default 0,
+      report_summary text not null default '',
       steps jsonb not null default '[]'::jsonb,
+      metadata jsonb not null default '{}'::jsonb,
       created_at timestamptz not null default now(),
-      updated_at timestamptz not null default now()
+      updated_at timestamptz not null default now(),
+      completed_at timestamptz
     );
+  else
+    alter table public.autonomous_missions
+      add column if not exists channel text not null default 'whatsapp',
+      add column if not exists total_targets integer not null default 0,
+      add column if not exists processed_targets integer not null default 0,
+      add column if not exists sent_count integer not null default 0,
+      add column if not exists approval_required_count integer not null default 0,
+      add column if not exists blocked_count integer not null default 0,
+      add column if not exists report_summary text not null default '',
+      add column if not exists metadata jsonb not null default '{}'::jsonb,
+      add column if not exists completed_at timestamptz;
   end if;
 end $$;
 
 create index if not exists idx_autonomous_missions_org_status
   on public.autonomous_missions(organization_id, product_scope, status, updated_at desc);
+
+drop trigger if exists trg_autonomous_missions_updated_at on public.autonomous_missions;
+create trigger trg_autonomous_missions_updated_at
+  before update on public.autonomous_missions
+  for each row execute function public.set_updated_at();
+
+-- Trigger de integridade cross-tenant e cross-product para tabelas de comunicação
+create or replace function public.enforce_comm_scope_integrity()
+returns trigger
+language plpgsql
+as $$
+declare
+  v_conv_org uuid;
+  v_conv_scope text;
+  v_call_org uuid;
+  v_call_scope text;
+  v_lead_org uuid;
+begin
+  if tg_table_name in ('communication_messages', 'communication_calls', 'communication_assignments', 'communication_handoffs') then
+    if new.conversation_id is not null then
+      select organization_id, product_scope into v_conv_org, v_conv_scope
+      from public.communication_conversations where id = new.conversation_id;
+
+      if not found then
+        raise exception 'Conversa de comunicação (%) não encontrada.', new.conversation_id using errcode = '23503';
+      end if;
+
+      if v_conv_org <> new.organization_id or v_conv_scope <> new.product_scope then
+        raise exception 'Violação multi-tenant/produto em %: conversation_id (%) pertence a outro tenant/produto.',
+          tg_table_name, new.conversation_id using errcode = '42501';
+      end if;
+    end if;
+  end if;
+
+  if tg_table_name = 'communication_handoffs' and new.call_id is not null then
+    select organization_id, product_scope into v_call_org, v_call_scope
+    from public.communication_calls where id = new.call_id;
+
+    if found and (v_call_org <> new.organization_id or v_call_scope <> new.product_scope) then
+      raise exception 'Violação multi-tenant/produto em handoff: call_id (%) pertence a outro tenant/produto.',
+        new.call_id using errcode = '42501';
+    end if;
+  end if;
+
+  if tg_table_name in ('communication_consents', 'communication_conversations', 'communication_calls') and new.lead_id is not null then
+    select organization_id into v_lead_org from public.leads where id = new.lead_id;
+    if v_lead_org is not null and v_lead_org <> new.organization_id then
+      raise exception 'Violação multi-tenant em %: lead_id (%) pertence a outra organização.',
+        tg_table_name, new.lead_id using errcode = '42501';
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_comm_messages_scope on public.communication_messages;
+create trigger trg_comm_messages_scope
+  before insert or update on public.communication_messages
+  for each row execute function public.enforce_comm_scope_integrity();
+
+drop trigger if exists trg_comm_calls_scope on public.communication_calls;
+create trigger trg_comm_calls_scope
+  before insert or update on public.communication_calls
+  for each row execute function public.enforce_comm_scope_integrity();
+
+drop trigger if exists trg_comm_assignments_scope on public.communication_assignments;
+create trigger trg_comm_assignments_scope
+  before insert or update on public.communication_assignments
+  for each row execute function public.enforce_comm_scope_integrity();
+
+drop trigger if exists trg_comm_handoffs_scope on public.communication_handoffs;
+create trigger trg_comm_handoffs_scope
+  before insert or update on public.communication_handoffs
+  for each row execute function public.enforce_comm_scope_integrity();
+
+drop trigger if exists trg_comm_consents_scope on public.communication_consents;
+create trigger trg_comm_consents_scope
+  before insert or update on public.communication_consents
+  for each row execute function public.enforce_comm_scope_integrity();
+
+drop trigger if exists trg_comm_convs_scope on public.communication_conversations;
+create trigger trg_comm_convs_scope
+  before insert or update on public.communication_conversations
+  for each row execute function public.enforce_comm_scope_integrity();
 
 commit;

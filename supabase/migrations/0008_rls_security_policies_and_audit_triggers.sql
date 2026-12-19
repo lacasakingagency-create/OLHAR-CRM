@@ -1,13 +1,18 @@
 -- ============================================================================
 -- MIGRATION 0008 — Row Level Security (RLS), Integridade Cross-Tenant e Auditoria de Segurança
--- Ordem de execução: 8 de 8
+-- Ordem de execução: 8 de 9
 -- Finalidade:
 --   1. Criar public.security_audit_logs para registar operações sensíveis.
---   2. Ativar RLS em TODAS as tabelas do OLHAR CRM / AI / Comunicação.
---   3. Garantir políticas explícitas sem confiar em parâmetros livres do frontend
---      (toda validação usa auth.uid() via is_active_org_member / has_org_permission).
---   4. Criar trigger de integridade cross-tenant impedindo associação de leads/
---      atividades/mensagens a um organization_id diferente do registo pai.
+--   2. Remover dinamicamente TODAS as políticas antigas/permissivas nas 35 tabelas.
+--   3. Ativar RLS estrita em TODAS as tabelas do OLHAR CRM / AI / Comunicação,
+--      com matriz explícita SELECT / INSERT / UPDATE / DELETE.
+--   4. Impedir que utilizadores comuns no browser manipulem diretamente:
+--      execuções AI (ai_agent_runs), custos/uso (communication_usage),
+--      estados de entrega (communication_messages/calls), logs de auditoria
+--      (ai_audit_logs, communication_audit_logs, security_audit_logs),
+--      resultados de automações (automation_runs), políticas críticas de
+--      autonomia (apenas owner/admin) ou credenciais de integrações.
+--   5. Criar triggers de integridade cross-tenant no CRM core.
 -- Dependências: 0007_multichannel_communication_whatsapp_voice.sql.
 -- ============================================================================
 
@@ -70,6 +75,8 @@ begin
 end;
 $$;
 
+revoke all on function public.log_sensitive_security_change() from public, anon, authenticated;
+
 drop trigger if exists trg_audit_org_members on public.organization_members;
 create trigger trg_audit_org_members
   after insert or update or delete on public.organization_members
@@ -85,73 +92,103 @@ create trigger trg_audit_ai_policies
   after insert or update or delete on public.ai_execution_policies
   for each row execute function public.log_sensitive_security_change();
 
--- Garantir que um lead_event nunca referencia um lead de outra organização
-create or replace function public.enforce_lead_event_same_org()
+-- Triggers de integridade referencial cross-tenant para o CRM core
+create or replace function public.enforce_crm_same_org()
 returns trigger
 language plpgsql
 as $$
 declare
-  v_lead_org uuid;
+  v_parent_org uuid;
 begin
-  select organization_id into v_lead_org from public.leads where id = new.lead_id;
-  if v_lead_org is not null and new.organization_id is not null and v_lead_org <> new.organization_id then
-    raise exception 'Violação de isolamento multi-tenant: lead_event.organization_id (%) difere de leads.organization_id (%)',
-      new.organization_id, v_lead_org using errcode = '42501';
+  if tg_table_name = 'leads' and new.client_id is not null then
+    select organization_id into v_parent_org from public.clients where id = new.client_id;
+    if v_parent_org is not null and v_parent_org <> new.organization_id then
+      raise exception 'Violação multi-tenant em leads: client_id (%) pertence a outra organização.',
+        new.client_id using errcode = '42501';
+    end if;
   end if;
+
+  if tg_table_name in ('lead_events', 'client_contacts', 'activities', 'appointments') and new.lead_id is not null then
+    select organization_id into v_parent_org from public.leads where id = new.lead_id;
+    if v_parent_org is not null and v_parent_org <> new.organization_id then
+      raise exception 'Violação multi-tenant em %: lead_id (%) pertence a outra organização.',
+        tg_table_name, new.lead_id using errcode = '42501';
+    end if;
+  end if;
+
+  if tg_table_name in ('client_contacts', 'activities', 'appointments') and new.client_id is not null then
+    select organization_id into v_parent_org from public.clients where id = new.client_id;
+    if v_parent_org is not null and v_parent_org <> new.organization_id then
+      raise exception 'Violação multi-tenant em %: client_id (%) pertence a outra organização.',
+        tg_table_name, new.client_id using errcode = '42501';
+    end if;
+  end if;
+
   return new;
 end;
 $$;
 
+drop trigger if exists trg_leads_same_org on public.leads;
+create trigger trg_leads_same_org
+  before insert or update on public.leads
+  for each row execute function public.enforce_crm_same_org();
+
+drop trigger if exists trg_client_contacts_same_org on public.client_contacts;
+create trigger trg_client_contacts_same_org
+  before insert or update on public.client_contacts
+  for each row execute function public.enforce_crm_same_org();
+
+drop trigger if exists trg_lead_events_same_org on public.lead_events;
 drop trigger if exists trg_lead_event_same_org on public.lead_events;
 create trigger trg_lead_event_same_org
   before insert or update on public.lead_events
-  for each row execute function public.enforce_lead_event_same_org();
+  for each row execute function public.enforce_crm_same_org();
 
--- Ativar RLS em todas as tabelas
-alter table public.profiles enable row level security;
-alter table public.organizations enable row level security;
-alter table public.role_permissions enable row level security;
-alter table public.organization_members enable row level security;
-alter table public.organization_invitations enable row level security;
-alter table public.clients enable row level security;
-alter table public.leads enable row level security;
-alter table public.client_contacts enable row level security;
-alter table public.crm_settings enable row level security;
-alter table public.lead_events enable row level security;
-alter table public.activities enable row level security;
-alter table public.appointments enable row level security;
-alter table public.ai_agents enable row level security;
-alter table public.ai_agent_assignments enable row level security;
-alter table public.ai_execution_policies enable row level security;
-alter table public.ai_conversations enable row level security;
-alter table public.ai_messages enable row level security;
-alter table public.ai_agent_runs enable row level security;
-alter table public.ai_audit_logs enable row level security;
-alter table public.integrations enable row level security;
-alter table public.notifications enable row level security;
-alter table public.automation_workflows enable row level security;
-alter table public.automation_runs enable row level security;
-alter table public.communication_channels enable row level security;
-alter table public.communication_consents enable row level security;
-alter table public.communication_templates enable row level security;
-alter table public.communication_conversations enable row level security;
-alter table public.communication_messages enable row level security;
-alter table public.communication_calls enable row level security;
-alter table public.communication_assignments enable row level security;
-alter table public.communication_handoffs enable row level security;
-alter table public.communication_usage enable row level security;
-alter table public.communication_audit_logs enable row level security;
-alter table public.autonomous_missions enable row level security;
-alter table public.security_audit_logs enable row level security;
+drop trigger if exists trg_activities_same_org on public.activities;
+create trigger trg_activities_same_org
+  before insert or update on public.activities
+  for each row execute function public.enforce_crm_same_org();
 
--- Limpar políticas legadas incompatíveis em tabelas evoluídas (ex: leads, lead_events, crm_settings)
-drop policy if exists "Users manage own leads" on public.leads;
-drop policy if exists "Users manage own lead events" on public.lead_events;
-drop policy if exists "Users manage own settings" on public.crm_settings;
+drop trigger if exists trg_appointments_same_org on public.appointments;
+create trigger trg_appointments_same_org
+  before insert or update on public.appointments
+  for each row execute function public.enforce_crm_same_org();
 
+-- Inventário e remoção dinâmica de TODAS as políticas legadas nas 35 tabelas geridas
+do $$
+declare
+  v_tables text[] := array[
+    'profiles', 'organizations', 'role_permissions', 'organization_members',
+    'organization_invitations', 'clients', 'leads', 'client_contacts',
+    'crm_settings', 'lead_events', 'activities', 'appointments',
+    'ai_agents', 'ai_agent_assignments', 'ai_execution_policies',
+    'ai_conversations', 'ai_messages', 'ai_agent_runs', 'ai_audit_logs',
+    'integrations', 'notifications', 'automation_workflows', 'automation_runs',
+    'communication_channels', 'communication_consents', 'communication_templates',
+    'communication_conversations', 'communication_messages', 'communication_calls',
+    'communication_assignments', 'communication_handoffs', 'communication_usage',
+    'communication_audit_logs', 'autonomous_missions', 'security_audit_logs'
+  ];
+  r_pol record;
+begin
+  foreach r_pol.tablename in array v_tables loop
+    if to_regclass('public.' || r_pol.tablename) is not null then
+      execute format('alter table public.%I enable row level security', r_pol.tablename);
+      for r_pol in
+        select policyname, tablename
+        from pg_policies
+        where schemaname = 'public' and tablename = r_pol.tablename
+      loop
+        execute format('drop policy if exists %I on public.%I', r_pol.policyname, r_pol.tablename);
+      end loop;
+    end if;
+  end loop;
+end $$;
+
+-- ============================================================================
 -- 1. Profiles & Role Permissions
-drop policy if exists "Users read own or teammate profiles" on public.profiles;
-create policy "Users read own or teammate profiles"
+-- ============================================================================
+create policy "profiles_select_self_or_org_teammate"
   on public.profiles for select
   using (
     id = auth.uid()
@@ -164,339 +201,404 @@ create policy "Users read own or teammate profiles"
     )
   );
 
-drop policy if exists "Users update own profile" on public.profiles;
-create policy "Users update own profile"
+create policy "profiles_update_self"
   on public.profiles for update
   using (id = auth.uid())
   with check (id = auth.uid());
 
-drop policy if exists "Authenticated read role permissions" on public.role_permissions;
-create policy "Authenticated read role permissions"
+create policy "role_permissions_select_authenticated"
   on public.role_permissions for select
   using (auth.uid() is not null);
 
+-- ============================================================================
 -- 2. Organizations, Members & Invitations
-drop policy if exists "Members read own organizations" on public.organizations;
-create policy "Members read own organizations"
+-- ============================================================================
+create policy "organizations_select_active_members"
   on public.organizations for select
   using (public.is_active_org_member(id));
 
-drop policy if exists "Owners update organization" on public.organizations;
-create policy "Owners update organization"
+create policy "organizations_update_owner_or_admin"
   on public.organizations for update
   using (public.is_org_admin_or_owner(id))
   with check (public.is_org_admin_or_owner(id));
 
-drop policy if exists "Members read org roster" on public.organization_members;
-create policy "Members read org roster"
+create policy "org_members_select_members"
   on public.organization_members for select
   using (public.is_active_org_member(organization_id));
 
-drop policy if exists "Admins manage org roster" on public.organization_members;
-create policy "Admins manage org roster"
-  on public.organization_members for all
+create policy "org_members_insert_admins"
+  on public.organization_members for insert
+  with check (public.has_org_permission(organization_id, 'members.manage'));
+
+create policy "org_members_update_admins"
+  on public.organization_members for update
   using (public.has_org_permission(organization_id, 'members.manage'))
   with check (public.has_org_permission(organization_id, 'members.manage'));
 
-drop policy if exists "Admins manage org invitations" on public.organization_invitations;
-create policy "Admins manage org invitations"
-  on public.organization_invitations for all
+create policy "org_members_delete_admins"
+  on public.organization_members for delete
+  using (public.has_org_permission(organization_id, 'members.manage') and role <> 'owner');
+
+create policy "org_invitations_select_admins"
+  on public.organization_invitations for select
+  using (public.has_org_permission(organization_id, 'members.manage'));
+
+create policy "org_invitations_insert_admins"
+  on public.organization_invitations for insert
+  with check (public.has_org_permission(organization_id, 'members.manage'));
+
+create policy "org_invitations_update_admins"
+  on public.organization_invitations for update
   using (public.has_org_permission(organization_id, 'members.manage'))
   with check (public.has_org_permission(organization_id, 'members.manage'));
 
+create policy "org_invitations_delete_admins"
+  on public.organization_invitations for delete
+  using (public.has_org_permission(organization_id, 'members.manage'));
+
+-- ============================================================================
 -- 3. CRM Core (clients, leads, contacts, events, activities, appointments, settings)
-drop policy if exists "Org members read clients" on public.clients;
-create policy "Org members read clients"
+-- ============================================================================
+create policy "clients_select_crm_read"
   on public.clients for select
   using (public.has_org_permission(organization_id, 'crm.read'));
 
-drop policy if exists "Org writers manage clients" on public.clients;
-create policy "Org writers manage clients"
-  on public.clients for all
+create policy "clients_insert_crm_write"
+  on public.clients for insert
+  with check (public.has_org_permission(organization_id, 'crm.write'));
+
+create policy "clients_update_crm_write"
+  on public.clients for update
   using (public.has_org_permission(organization_id, 'crm.write'))
   with check (public.has_org_permission(organization_id, 'crm.write'));
 
-drop policy if exists "Org members read leads" on public.leads;
-create policy "Org members read leads"
+create policy "clients_delete_crm_write"
+  on public.clients for delete
+  using (public.has_org_permission(organization_id, 'crm.write'));
+
+create policy "leads_select_crm_read"
   on public.leads for select
-  using (
-    (organization_id is not null and public.has_org_permission(organization_id, 'crm.read'))
-    or (organization_id is null and user_id = auth.uid())
-  );
+  using (public.has_org_permission(organization_id, 'crm.read'));
 
-drop policy if exists "Org writers manage leads" on public.leads;
-create policy "Org writers manage leads"
-  on public.leads for all
-  using (
-    (organization_id is not null and public.has_org_permission(organization_id, 'crm.write'))
-    or (organization_id is null and user_id = auth.uid())
-  )
-  with check (
-    (organization_id is not null and public.has_org_permission(organization_id, 'crm.write'))
-    or (organization_id is null and user_id = auth.uid())
-  );
+create policy "leads_insert_crm_write"
+  on public.leads for insert
+  with check (public.has_org_permission(organization_id, 'crm.write'));
 
-drop policy if exists "Org members read client contacts" on public.client_contacts;
-create policy "Org members read client contacts"
+create policy "leads_update_crm_write"
+  on public.leads for update
+  using (public.has_org_permission(organization_id, 'crm.write'))
+  with check (public.has_org_permission(organization_id, 'crm.write'));
+
+create policy "leads_delete_crm_write"
+  on public.leads for delete
+  using (public.has_org_permission(organization_id, 'crm.write'));
+
+create policy "client_contacts_select_crm_read"
   on public.client_contacts for select
   using (public.has_org_permission(organization_id, 'crm.read'));
 
-drop policy if exists "Org writers manage client contacts" on public.client_contacts;
-create policy "Org writers manage client contacts"
-  on public.client_contacts for all
+create policy "client_contacts_insert_crm_write"
+  on public.client_contacts for insert
+  with check (public.has_org_permission(organization_id, 'crm.write'));
+
+create policy "client_contacts_update_crm_write"
+  on public.client_contacts for update
   using (public.has_org_permission(organization_id, 'crm.write'))
   with check (public.has_org_permission(organization_id, 'crm.write'));
 
-drop policy if exists "Org members read crm settings" on public.crm_settings;
-create policy "Org members read crm settings"
+create policy "client_contacts_delete_crm_write"
+  on public.client_contacts for delete
+  using (public.has_org_permission(organization_id, 'crm.write'));
+
+create policy "crm_settings_select_members"
   on public.crm_settings for select
-  using (
-    (organization_id is not null and public.is_active_org_member(organization_id))
-    or (organization_id is null and user_id = auth.uid())
-  );
+  using (public.is_active_org_member(organization_id));
 
-drop policy if exists "Org admins manage crm settings" on public.crm_settings;
-create policy "Org admins manage crm settings"
-  on public.crm_settings for all
-  using (
-    (organization_id is not null and public.has_org_permission(organization_id, 'crm.write'))
-    or (organization_id is null and user_id = auth.uid())
-  )
-  with check (
-    (organization_id is not null and public.has_org_permission(organization_id, 'crm.write'))
-    or (organization_id is null and user_id = auth.uid())
-  );
+create policy "crm_settings_insert_writers"
+  on public.crm_settings for insert
+  with check (public.has_org_permission(organization_id, 'crm.write'));
 
-drop policy if exists "Org members read lead events" on public.lead_events;
-create policy "Org members read lead events"
+create policy "crm_settings_update_writers"
+  on public.crm_settings for update
+  using (public.has_org_permission(organization_id, 'crm.write'))
+  with check (public.has_org_permission(organization_id, 'crm.write'));
+
+create policy "crm_settings_delete_admins"
+  on public.crm_settings for delete
+  using (public.is_org_admin_or_owner(organization_id));
+
+create policy "lead_events_select_crm_read"
   on public.lead_events for select
-  using (
-    (organization_id is not null and public.has_org_permission(organization_id, 'crm.read'))
-    or (organization_id is null and user_id = auth.uid())
-  );
+  using (public.has_org_permission(organization_id, 'crm.read'));
 
-drop policy if exists "Org writers manage lead events" on public.lead_events;
-create policy "Org writers manage lead events"
-  on public.lead_events for all
-  using (
-    (organization_id is not null and public.has_org_permission(organization_id, 'crm.write'))
-    or (organization_id is null and user_id = auth.uid())
-  )
-  with check (
-    (organization_id is not null and public.has_org_permission(organization_id, 'crm.write'))
-    or (organization_id is null and user_id = auth.uid())
-  );
+create policy "lead_events_insert_crm_write"
+  on public.lead_events for insert
+  with check (public.has_org_permission(organization_id, 'crm.write'));
 
-drop policy if exists "Org members read activities" on public.activities;
-create policy "Org members read activities"
+create policy "lead_events_update_crm_write"
+  on public.lead_events for update
+  using (public.has_org_permission(organization_id, 'crm.write'))
+  with check (public.has_org_permission(organization_id, 'crm.write'));
+
+create policy "lead_events_delete_crm_write"
+  on public.lead_events for delete
+  using (public.has_org_permission(organization_id, 'crm.write'));
+
+create policy "activities_select_crm_read"
   on public.activities for select
   using (public.has_org_permission(organization_id, 'crm.read'));
 
-drop policy if exists "Org writers manage activities" on public.activities;
-create policy "Org writers manage activities"
-  on public.activities for all
+create policy "activities_insert_crm_write"
+  on public.activities for insert
+  with check (public.has_org_permission(organization_id, 'crm.write'));
+
+create policy "activities_update_crm_write"
+  on public.activities for update
   using (public.has_org_permission(organization_id, 'crm.write'))
   with check (public.has_org_permission(organization_id, 'crm.write'));
 
-drop policy if exists "Org members read appointments" on public.appointments;
-create policy "Org members read appointments"
+create policy "activities_delete_crm_write"
+  on public.activities for delete
+  using (public.has_org_permission(organization_id, 'crm.write'));
+
+create policy "appointments_select_crm_read"
   on public.appointments for select
   using (public.has_org_permission(organization_id, 'crm.read'));
 
-drop policy if exists "Org writers manage appointments" on public.appointments;
-create policy "Org writers manage appointments"
-  on public.appointments for all
+create policy "appointments_insert_crm_write"
+  on public.appointments for insert
+  with check (public.has_org_permission(organization_id, 'crm.write'));
+
+create policy "appointments_update_crm_write"
+  on public.appointments for update
   using (public.has_org_permission(organization_id, 'crm.write'))
   with check (public.has_org_permission(organization_id, 'crm.write'));
 
--- 4. OLHAR AI
-drop policy if exists "Members read org ai_agents" on public.ai_agents;
-create policy "Members read org ai_agents"
+create policy "appointments_delete_crm_write"
+  on public.appointments for delete
+  using (public.has_org_permission(organization_id, 'crm.write'));
+
+-- ============================================================================
+-- 4. OLHAR AI (execuções e auditoria são somente-leitura para o browser!)
+-- ============================================================================
+create policy "ai_agents_select_members"
   on public.ai_agents for select
   using (public.is_active_org_member(organization_id));
 
-drop policy if exists "Admins manage org ai_agents" on public.ai_agents;
-create policy "Admins manage org ai_agents"
+create policy "ai_agents_manage_admins"
   on public.ai_agents for all
   using (public.has_org_permission(organization_id, 'ai.manage'))
   with check (public.has_org_permission(organization_id, 'ai.manage'));
 
-drop policy if exists "Members read org ai_agent_assignments" on public.ai_agent_assignments;
-create policy "Members read org ai_agent_assignments"
+create policy "ai_assignments_select_members"
   on public.ai_agent_assignments for select
   using (public.is_active_org_member(organization_id));
 
-drop policy if exists "Admins manage org ai_agent_assignments" on public.ai_agent_assignments;
-create policy "Admins manage org ai_agent_assignments"
+create policy "ai_assignments_manage_admins"
   on public.ai_agent_assignments for all
   using (public.has_org_permission(organization_id, 'ai.manage'))
   with check (public.has_org_permission(organization_id, 'ai.manage'));
 
-drop policy if exists "Members read org ai_execution_policies" on public.ai_execution_policies;
-create policy "Members read org ai_execution_policies"
+create policy "ai_policies_select_members"
   on public.ai_execution_policies for select
   using (public.is_active_org_member(organization_id));
 
-drop policy if exists "Admins manage org ai_execution_policies" on public.ai_execution_policies;
-create policy "Admins manage org ai_execution_policies"
+-- Políticas de autonomia apenas por owner/admin (nunca por utilizadores comuns/agents)
+create policy "ai_policies_manage_owner_admin_only"
   on public.ai_execution_policies for all
-  using (public.has_org_permission(organization_id, 'ai.manage'))
-  with check (public.has_org_permission(organization_id, 'ai.manage'));
+  using (public.is_org_admin_or_owner(organization_id))
+  with check (public.is_org_admin_or_owner(organization_id));
 
-drop policy if exists "Members manage own org ai_conversations" on public.ai_conversations;
-create policy "Members manage own org ai_conversations"
-  on public.ai_conversations for all
-  using (public.is_active_org_member(organization_id) and (user_id = auth.uid() or public.is_org_admin_or_owner(organization_id)))
-  with check (public.is_active_org_member(organization_id) and user_id = auth.uid());
+create policy "ai_conversations_select_own_or_admin"
+  on public.ai_conversations for select
+  using (
+    public.is_active_org_member(organization_id)
+    and (user_id = auth.uid() or public.is_org_admin_or_owner(organization_id))
+  );
 
-drop policy if exists "Members read and insert org ai_messages" on public.ai_messages;
-create policy "Members read and insert org ai_messages"
-  on public.ai_messages for all
-  using (public.is_active_org_member(organization_id))
-  with check (public.is_active_org_member(organization_id));
+create policy "ai_conversations_insert_own"
+  on public.ai_conversations for insert
+  with check (
+    public.has_org_permission(organization_id, 'ai.use')
+    and user_id = auth.uid()
+  );
 
-drop policy if exists "Members read org ai_agent_runs" on public.ai_agent_runs;
-create policy "Members read org ai_agent_runs"
+create policy "ai_conversations_update_own_or_admin"
+  on public.ai_conversations for update
+  using (
+    public.has_org_permission(organization_id, 'ai.use')
+    and (user_id = auth.uid() or public.is_org_admin_or_owner(organization_id))
+  )
+  with check (
+    public.has_org_permission(organization_id, 'ai.use')
+    and (user_id = auth.uid() or public.is_org_admin_or_owner(organization_id))
+  );
+
+create policy "ai_messages_select_conv_member"
+  on public.ai_messages for select
+  using (
+    exists (
+      select 1 from public.ai_conversations c
+      where c.id = public.ai_messages.conversation_id
+        and c.organization_id = public.ai_messages.organization_id
+        and public.is_active_org_member(c.organization_id)
+        and (c.user_id = auth.uid() or public.is_org_admin_or_owner(c.organization_id))
+    )
+  );
+
+create policy "ai_messages_insert_own_conv"
+  on public.ai_messages for insert
+  with check (
+    public.has_org_permission(organization_id, 'ai.use')
+    and exists (
+      select 1 from public.ai_conversations c
+      where c.id = public.ai_messages.conversation_id
+        and c.organization_id = public.ai_messages.organization_id
+        and (c.user_id = auth.uid() or public.is_org_admin_or_owner(c.organization_id))
+    )
+  );
+
+-- ai_agent_runs: leitura apenas (escrita exclusivamente via backend server-side após JWT + orquestrador)
+create policy "ai_agent_runs_select_own_or_audit"
   on public.ai_agent_runs for select
-  using (public.is_active_org_member(organization_id));
+  using (
+    public.is_active_org_member(organization_id)
+    and (user_id = auth.uid() or public.has_org_permission(organization_id, 'audit.read'))
+  );
 
-drop policy if exists "Members insert own org ai_agent_runs" on public.ai_agent_runs;
-create policy "Members insert own org ai_agent_runs"
-  on public.ai_agent_runs for insert
-  with check (public.is_active_org_member(organization_id) and user_id = auth.uid());
-
-drop policy if exists "Members read org ai_audit_logs" on public.ai_audit_logs;
-create policy "Members read org ai_audit_logs"
+-- ai_audit_logs: leitura apenas (escrita imutável exclusivamente via backend/triggers)
+create policy "ai_audit_logs_select_own_or_audit"
   on public.ai_audit_logs for select
-  using (public.is_active_org_member(organization_id) and (actor_user_id = auth.uid() or public.has_org_permission(organization_id, 'audit.read')));
+  using (
+    public.is_active_org_member(organization_id)
+    and (actor_user_id = auth.uid() or public.has_org_permission(organization_id, 'audit.read'))
+  );
 
-drop policy if exists "Members append org ai_audit_logs" on public.ai_audit_logs;
-create policy "Members append org ai_audit_logs"
-  on public.ai_audit_logs for insert
-  with check (public.is_active_org_member(organization_id) and actor_user_id = auth.uid());
-
+-- ============================================================================
 -- 5. Integrations, Notifications & Automations
-drop policy if exists "Members read org integrations" on public.integrations;
-create policy "Members read org integrations"
+-- ============================================================================
+create policy "integrations_select_managers"
   on public.integrations for select
-  using (public.is_active_org_member(organization_id));
+  using (public.has_org_permission(organization_id, 'integrations.manage'));
 
-drop policy if exists "Admins manage org integrations" on public.integrations;
-create policy "Admins manage org integrations"
+create policy "integrations_manage_admins"
   on public.integrations for all
   using (public.has_org_permission(organization_id, 'integrations.manage'))
   with check (public.has_org_permission(organization_id, 'integrations.manage'));
 
-drop policy if exists "Users manage own org notifications" on public.notifications;
-create policy "Users manage own org notifications"
-  on public.notifications for all
+create policy "notifications_select_own"
+  on public.notifications for select
+  using (public.is_active_org_member(organization_id) and user_id = auth.uid());
+
+create policy "notifications_update_own"
+  on public.notifications for update
   using (public.is_active_org_member(organization_id) and user_id = auth.uid())
   with check (public.is_active_org_member(organization_id) and user_id = auth.uid());
 
-drop policy if exists "Members read org automation_workflows" on public.automation_workflows;
-create policy "Members read org automation_workflows"
+create policy "notifications_delete_own"
+  on public.notifications for delete
+  using (public.is_active_org_member(organization_id) and user_id = auth.uid());
+
+create policy "automation_workflows_select_members"
   on public.automation_workflows for select
   using (public.is_active_org_member(organization_id));
 
-drop policy if exists "Admins manage org automation_workflows" on public.automation_workflows;
-create policy "Admins manage org automation_workflows"
+create policy "automation_workflows_manage_admins"
   on public.automation_workflows for all
   using (public.has_org_permission(organization_id, 'ai.manage'))
   with check (public.has_org_permission(organization_id, 'ai.manage'));
 
-drop policy if exists "Members manage org automation_runs" on public.automation_runs;
-create policy "Members manage org automation_runs"
-  on public.automation_runs for all
-  using (public.is_active_org_member(organization_id))
-  with check (public.is_active_org_member(organization_id));
+-- automation_runs: leitura apenas no browser (execução e estado geridos exclusivamente pelo backend)
+create policy "automation_runs_select_members"
+  on public.automation_runs for select
+  using (public.is_active_org_member(organization_id));
 
+-- ============================================================================
 -- 6. Multichannel Communication & Security Audit
-drop policy if exists "Members read org communication_channels" on public.communication_channels;
-create policy "Members read org communication_channels"
+--    Mensagens/Chamadas/Custos/Logs têm estados críticos protegidos no servidor
+-- ============================================================================
+create policy "comm_channels_select_members"
   on public.communication_channels for select
   using (public.is_active_org_member(organization_id));
 
-drop policy if exists "Admins manage org communication_channels" on public.communication_channels;
-create policy "Admins manage org communication_channels"
+create policy "comm_channels_manage_admins"
   on public.communication_channels for all
   using (public.has_org_permission(organization_id, 'ai.manage'))
   with check (public.has_org_permission(organization_id, 'ai.manage'));
 
-drop policy if exists "Members manage org communication_consents" on public.communication_consents;
-create policy "Members manage org communication_consents"
+create policy "comm_consents_select_crm_read"
+  on public.communication_consents for select
+  using (public.has_org_permission(organization_id, 'crm.read'));
+
+create policy "comm_consents_write_crm_write"
   on public.communication_consents for all
   using (public.has_org_permission(organization_id, 'crm.write'))
   with check (public.has_org_permission(organization_id, 'crm.write'));
 
-drop policy if exists "Members read org communication_templates" on public.communication_templates;
-create policy "Members read org communication_templates"
+create policy "comm_templates_select_members"
   on public.communication_templates for select
   using (public.is_active_org_member(organization_id));
 
-drop policy if exists "Admins manage org communication_templates" on public.communication_templates;
-create policy "Admins manage org communication_templates"
+create policy "comm_templates_manage_admins"
   on public.communication_templates for all
   using (public.has_org_permission(organization_id, 'ai.manage'))
   with check (public.has_org_permission(organization_id, 'ai.manage'));
 
-drop policy if exists "Members manage org communication_conversations" on public.communication_conversations;
-create policy "Members manage org communication_conversations"
-  on public.communication_conversations for all
-  using (public.is_active_org_member(organization_id))
-  with check (public.is_active_org_member(organization_id));
+create policy "comm_conversations_select_crm_read"
+  on public.communication_conversations for select
+  using (public.has_org_permission(organization_id, 'crm.read'));
 
-drop policy if exists "Members manage org communication_messages" on public.communication_messages;
-create policy "Members manage org communication_messages"
-  on public.communication_messages for all
-  using (public.is_active_org_member(organization_id))
-  with check (public.is_active_org_member(organization_id));
+create policy "comm_conversations_write_crm_write"
+  on public.communication_conversations for update
+  using (public.has_org_permission(organization_id, 'crm.write'))
+  with check (public.has_org_permission(organization_id, 'crm.write'));
 
-drop policy if exists "Members manage org communication_calls" on public.communication_calls;
-create policy "Members manage org communication_calls"
-  on public.communication_calls for all
-  using (public.is_active_org_member(organization_id))
-  with check (public.is_active_org_member(organization_id));
+-- communication_messages & communication_calls: SELECT apenas via browser (escrita/custos/estados exclusivamente servidor)
+create policy "comm_messages_select_crm_read"
+  on public.communication_messages for select
+  using (public.has_org_permission(organization_id, 'crm.read'));
 
-drop policy if exists "Members manage org communication_assignments" on public.communication_assignments;
-create policy "Members manage org communication_assignments"
+create policy "comm_calls_select_crm_read"
+  on public.communication_calls for select
+  using (public.has_org_permission(organization_id, 'crm.read'));
+
+create policy "comm_assignments_select_crm_read"
+  on public.communication_assignments for select
+  using (public.has_org_permission(organization_id, 'crm.read'));
+
+create policy "comm_assignments_manage_writers"
   on public.communication_assignments for all
-  using (public.is_active_org_member(organization_id))
-  with check (public.is_active_org_member(organization_id));
+  using (public.has_org_permission(organization_id, 'crm.write'))
+  with check (public.has_org_permission(organization_id, 'crm.write'));
 
-drop policy if exists "Members manage org communication_handoffs" on public.communication_handoffs;
-create policy "Members manage org communication_handoffs"
-  on public.communication_handoffs for all
-  using (public.is_active_org_member(organization_id))
-  with check (public.is_active_org_member(organization_id));
+create policy "comm_handoffs_select_crm_read"
+  on public.communication_handoffs for select
+  using (public.has_org_permission(organization_id, 'crm.read'));
 
-drop policy if exists "Members read org communication_usage" on public.communication_usage;
-create policy "Members read org communication_usage"
+create policy "comm_handoffs_update_writers"
+  on public.communication_handoffs for update
+  using (public.has_org_permission(organization_id, 'crm.write'))
+  with check (public.has_org_permission(organization_id, 'crm.write'));
+
+-- communication_usage & communication_audit_logs & security_audit_logs: SELECT apenas
+create policy "comm_usage_select_members"
   on public.communication_usage for select
-  using (public.is_active_org_member(organization_id));
+  using (public.has_org_permission(organization_id, 'ai.use'));
 
-drop policy if exists "Members insert org communication_usage" on public.communication_usage;
-create policy "Members insert org communication_usage"
-  on public.communication_usage for insert
-  with check (public.is_active_org_member(organization_id));
-
-drop policy if exists "Members read org communication_audit_logs" on public.communication_audit_logs;
-create policy "Members read org communication_audit_logs"
+create policy "comm_audit_logs_select_audit_or_members"
   on public.communication_audit_logs for select
+  using (public.has_org_permission(organization_id, 'audit.read') or public.has_org_permission(organization_id, 'ai.manage'));
+
+create policy "autonomous_missions_select_members"
+  on public.autonomous_missions for select
   using (public.is_active_org_member(organization_id));
 
-drop policy if exists "Members append org communication_audit_logs" on public.communication_audit_logs;
-create policy "Members append org communication_audit_logs"
-  on public.communication_audit_logs for insert
-  with check (public.is_active_org_member(organization_id));
-
-drop policy if exists "Members manage org autonomous_missions" on public.autonomous_missions;
-create policy "Members manage org autonomous_missions"
+create policy "autonomous_missions_manage_admins"
   on public.autonomous_missions for all
   using (public.has_org_permission(organization_id, 'ai.manage'))
   with check (public.has_org_permission(organization_id, 'ai.manage'));
 
-drop policy if exists "Admins read security_audit_logs" on public.security_audit_logs;
-create policy "Admins read security_audit_logs"
+create policy "security_audit_logs_select_admins"
   on public.security_audit_logs for select
   using (public.has_org_permission(organization_id, 'audit.read'));
 

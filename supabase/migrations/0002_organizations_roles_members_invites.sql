@@ -1,13 +1,14 @@
 -- ============================================================================
 -- MIGRATION 0002 — Organizações, Funções/Permissões, Membros e Convites
--- Ordem de execução: 2 de 8
+-- Ordem de execução: 2 de 9
 -- Finalidade:
---   1. Criar public.organizations (núcleo multi-tenant + product_scope).
+--   1. Criar/validar public.organizations (núcleo multi-tenant + product_scope).
 --   2. Criar matriz public.role_permissions para controlo RBAC granular.
 --   3. Criar public.organization_members e public.organization_invitations.
---   4. Criar funções SECURITY DEFINER seguras baseadas em auth.uid() para
---      validação de membresia, criação de organizações e aceitação de convites.
---   5. Ligar FK de public.profiles(default_organization_id) sem ciclo de criação.
+--   4. Criar funções SECURITY DEFINER seguras baseadas em auth.uid() com
+--      search_path fixo e REVOKE/GRANT explícito.
+--   5. Corrigir accept_organization_invitation() para persistir status='expired'
+--      sem rollback e adicionar create_organization_invitation() com SHA-256.
 -- Dependências: 0001_core_extensions_and_profiles.sql.
 -- ============================================================================
 
@@ -31,7 +32,10 @@ begin
     alter table public.organizations
       add column if not exists product_scope text not null default 'olhar-crm',
       add column if not exists is_personal boolean not null default false,
-      add column if not exists status text not null default 'active';
+      add column if not exists status text not null default 'active',
+      add column if not exists created_by uuid references auth.users(id) on delete set null,
+      add column if not exists created_at timestamptz not null default now(),
+      add column if not exists updated_at timestamptz not null default now();
   end if;
 end $$;
 
@@ -43,7 +47,6 @@ create trigger trg_organizations_updated_at
   before update on public.organizations
   for each row execute function public.set_updated_at();
 
--- Ligar FK de default_organization_id em profiles após organizations existir
 do $$
 begin
   if not exists (
@@ -91,7 +94,7 @@ insert into public.role_permissions (role, permission, description) values
   ('manager', 'crm.write', 'Gerir leads, clientes e atividades'),
   ('manager', 'ai.use', 'Utilizar agentes OLHAR AI'),
   ('manager', 'ai.manage', 'Aprovar mensagens e handoffs'),
-  ('agent', 'crm.read', 'Consultar leads e clientes atribuídos/da org'),
+  ('agent', 'crm.read', 'Consultar leads e clientes da organização'),
   ('agent', 'crm.write', 'Atualizar leads, contactos e atividades'),
   ('agent', 'ai.use', 'Utilizar agentes OLHAR AI em modo manual/assistido'),
   ('viewer', 'crm.read', 'Leitura apenas do CRM'),
@@ -115,6 +118,7 @@ begin
     );
   else
     alter table public.organization_members
+      add column if not exists display_name text,
       add column if not exists invited_by uuid references auth.users(id) on delete set null,
       add column if not exists updated_at timestamptz not null default now();
   end if;
@@ -144,6 +148,10 @@ begin
       created_at timestamptz not null default now(),
       accepted_at timestamptz
     );
+  else
+    alter table public.organization_invitations
+      add column if not exists accepted_by uuid references auth.users(id) on delete set null,
+      add column if not exists accepted_at timestamptz;
   end if;
 end $$;
 
@@ -165,10 +173,12 @@ as $$
     select 1
     from public.organization_members m
     join public.organizations o on o.id = m.organization_id
+    left join public.profiles p on p.id = m.user_id
     where m.organization_id = p_org_id
       and m.user_id = auth.uid()
       and m.status = 'active'
       and o.status = 'active'
+      and coalesce(p.is_active, true) = true
   );
 $$;
 
@@ -183,11 +193,13 @@ as $$
     select 1
     from public.organization_members m
     join public.organizations o on o.id = m.organization_id
+    left join public.profiles p on p.id = m.user_id
     where m.organization_id = p_org_id
       and m.user_id = auth.uid()
       and m.status = 'active'
       and m.role in ('owner', 'admin')
       and o.status = 'active'
+      and coalesce(p.is_active, true) = true
   );
 $$;
 
@@ -203,10 +215,12 @@ as $$
     from public.organization_members m
     join public.organizations o on o.id = m.organization_id
     join public.role_permissions rp on rp.role = m.role
+    left join public.profiles p on p.id = m.user_id
     where m.organization_id = p_org_id
       and m.user_id = auth.uid()
       and m.status = 'active'
       and o.status = 'active'
+      and coalesce(p.is_active, true) = true
       and rp.permission = p_permission
   );
 $$;
@@ -228,22 +242,24 @@ declare
   v_clean_name text;
   v_clean_slug text;
   v_user_name text;
+  v_scope text;
 begin
   if v_uid is null then
     raise exception 'Utilizador não autenticado.' using errcode = '28000';
   end if;
 
+  v_scope := case when p_product_scope = 'redeaula-crm' then 'redeaula-crm' else 'olhar-crm' end;
   v_clean_name := coalesce(nullif(trim(p_name), ''), 'Minha Organização');
   v_clean_slug := coalesce(
     nullif(regexp_replace(lower(trim(coalesce(p_slug, v_clean_name))), '[^a-z0-9]+', '-', 'g'), ''),
     'org'
   );
-  v_clean_slug := trim(both '-' from left(v_clean_slug, 48)) || '-' || substr(replace(v_uid::text, '-', ''), 1, 6);
+  v_clean_slug := trim(both '-' from left(v_clean_slug, 44)) || '-' || substr(replace(extensions.gen_random_uuid()::text, '-', ''), 1, 8);
 
   select full_name into v_user_name from public.profiles where id = v_uid;
 
   insert into public.organizations (name, slug, product_scope, is_personal, created_by)
-  values (v_clean_name, v_clean_slug, p_product_scope, p_is_personal, v_uid)
+  values (v_clean_name, v_clean_slug, v_scope, p_is_personal, v_uid)
   returning id into v_org_id;
 
   insert into public.organization_members (organization_id, user_id, display_name, role, status, invited_by)
@@ -257,8 +273,74 @@ begin
 end;
 $$;
 
+-- Cria convite com hash SHA-256 (nunca armazena token em texto plano na tabela)
+create or replace function public.create_organization_invitation(
+  p_organization_id uuid,
+  p_email text,
+  p_role text default 'agent',
+  p_expires_in_days integer default 7
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_raw_token text;
+  v_hash text;
+  v_inv_id uuid;
+  v_expires_at timestamptz;
+  v_clean_email text;
+begin
+  if v_uid is null then
+    raise exception 'Utilizador não autenticado.' using errcode = '28000';
+  end if;
+
+  if not public.has_org_permission(p_organization_id, 'members.manage') then
+    raise exception 'Sem permissão para convidar membros nesta organização.' using errcode = '42501';
+  end if;
+
+  if p_role not in ('admin', 'manager', 'agent', 'viewer') then
+    raise exception 'Função inválida para convite (%).', p_role using errcode = '22023';
+  end if;
+
+  v_clean_email := lower(trim(coalesce(p_email, '')));
+  if v_clean_email = '' or position('@' in v_clean_email) = 0 then
+    raise exception 'Email de convite inválido.' using errcode = '22023';
+  end if;
+
+  v_raw_token := 'inv-' || replace(extensions.gen_random_uuid()::text, '-', '') || substr(encode(extensions.gen_random_bytes(8), 'hex'), 1, 16);
+  v_hash := encode(extensions.digest(v_raw_token, 'sha256'), 'hex');
+  v_expires_at := now() + make_interval(days => greatest(1, least(coalesce(p_expires_in_days, 7), 30)));
+
+  update public.organization_invitations
+  set status = 'revoked'
+  where organization_id = p_organization_id
+    and email = v_clean_email
+    and status = 'pending';
+
+  insert into public.organization_invitations (
+    organization_id, email, role, token_hash, status, invited_by, expires_at
+  )
+  values (
+    p_organization_id, v_clean_email, p_role, v_hash, 'pending', v_uid, v_expires_at
+  )
+  returning id into v_inv_id;
+
+  return jsonb_build_object(
+    'ok', true,
+    'invitation_id', v_inv_id,
+    'token', v_raw_token,
+    'expires_at', v_expires_at
+  );
+end;
+$$;
+
+-- Aceita convite retornando jsonb (permite persistir status='expired' sem rollback por RAISE EXCEPTION)
+drop function if exists public.accept_organization_invitation(text);
 create or replace function public.accept_organization_invitation(p_token text)
-returns uuid
+returns jsonb
 language plpgsql
 security definer
 set search_path = public, auth, extensions
@@ -271,35 +353,62 @@ declare
   v_name text;
 begin
   if v_uid is null then
-    raise exception 'Utilizador não autenticado.' using errcode = '28000';
+    return jsonb_build_object(
+      'ok', false,
+      'status', 'unauthenticated',
+      'error', 'Utilizador não autenticado.'
+    );
   end if;
 
   select email into v_email from auth.users where id = v_uid;
-  v_hash := encode(extensions.digest(p_token, 'sha256'), 'hex');
+  v_hash := encode(extensions.digest(coalesce(p_token, ''), 'sha256'), 'hex');
 
   select * into v_inv
   from public.organization_invitations
   where token_hash = v_hash
-    and status = 'pending'
   for update;
 
   if not found then
-    raise exception 'Convite inválido ou já utilizado.' using errcode = 'P0002';
+    return jsonb_build_object(
+      'ok', false,
+      'status', 'invalid',
+      'error', 'Convite inválido ou inexistente.'
+    );
+  end if;
+
+  if v_inv.status <> 'pending' then
+    return jsonb_build_object(
+      'ok', false,
+      'status', v_inv.status,
+      'error', 'Convite já foi utilizado, revogado ou expirado.'
+    );
   end if;
 
   if v_inv.expires_at < now() then
-    update public.organization_invitations set status = 'expired' where id = v_inv.id;
-    raise exception 'Convite expirado.' using errcode = 'P0001';
+    update public.organization_invitations
+    set status = 'expired'
+    where id = v_inv.id;
+
+    return jsonb_build_object(
+      'ok', false,
+      'status', 'expired',
+      'organization_id', v_inv.organization_id,
+      'error', 'Convite expirado.'
+    );
   end if;
 
   if lower(coalesce(v_email, '')) <> lower(v_inv.email::text) then
-    raise exception 'Este convite pertence a outro endereço de email.' using errcode = '42501';
+    return jsonb_build_object(
+      'ok', false,
+      'status', 'email_mismatch',
+      'error', 'Este convite pertence a outro endereço de email.'
+    );
   end if;
 
   select full_name into v_name from public.profiles where id = v_uid;
 
   insert into public.organization_members (organization_id, user_id, display_name, role, status, invited_by)
-  values (v_inv.organization_id, v_uid, coalesce(v_name, v_email), v_inv.role, 'active', v_inv.invited_by)
+  values (v_inv.organization_id, v_uid, coalesce(nullif(v_name, ''), v_email), v_inv.role, 'active', v_inv.invited_by)
   on conflict (organization_id, user_id) do update
     set role = excluded.role,
         status = 'active',
@@ -311,8 +420,27 @@ begin
       accepted_at = now()
   where id = v_inv.id;
 
-  return v_inv.organization_id;
+  return jsonb_build_object(
+    'ok', true,
+    'status', 'accepted',
+    'organization_id', v_inv.organization_id,
+    'role', v_inv.role
+  );
 end;
 $$;
+
+revoke all on function public.is_active_org_member(uuid) from public, anon;
+revoke all on function public.is_org_admin_or_owner(uuid) from public, anon;
+revoke all on function public.has_org_permission(uuid, text) from public, anon;
+revoke all on function public.create_organization_with_owner(text, text, text, boolean) from public, anon;
+revoke all on function public.create_organization_invitation(uuid, text, text, integer) from public, anon;
+revoke all on function public.accept_organization_invitation(text) from public, anon;
+
+grant execute on function public.is_active_org_member(uuid) to authenticated;
+grant execute on function public.is_org_admin_or_owner(uuid) to authenticated;
+grant execute on function public.has_org_permission(uuid, text) to authenticated;
+grant execute on function public.create_organization_with_owner(text, text, text, boolean) to authenticated;
+grant execute on function public.create_organization_invitation(uuid, text, text, integer) to authenticated;
+grant execute on function public.accept_organization_invitation(text) to authenticated;
 
 commit;

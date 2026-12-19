@@ -1567,7 +1567,42 @@ export class AiCommunicationEngine {
     callId: string;
     speechResult: string;
     publicBaseUrl?: string;
-  }): Promise<{ ok: boolean; status: number; twiml: string; call?: CommunicationCall }> {
+    fullUrl?: string;
+    signatureHeader?: string;
+    bodyParams?: Record<string, string | undefined>;
+    enforceSignature?: boolean;
+  }): Promise<{ ok: boolean; status: number; error?: string; twiml: string; call?: CommunicationCall }> {
+    const authToken = getTwilioAuthToken();
+    const shouldVerifySig = Boolean(authToken || params.enforceSignature);
+    if (shouldVerifySig) {
+      const valid = verifyTwilioSignature({
+        authToken,
+        signatureHeader: params.signatureHeader,
+        fullUrl: params.fullUrl || '',
+        bodyParams: params.bodyParams || {},
+      });
+      if (!valid) {
+        this.appendAudit({
+          organizationId: 'security',
+          productScope: 'olhar-crm',
+          actorType: 'webhook',
+          actorId: 'twilio-voice-turn',
+          action: 'voice.turn.signature',
+          channelType: 'voice',
+          decision: 'denied',
+          reason: 'Assinatura X-Twilio-Signature inválida no callback voice-turn.',
+          resourceType: 'communication_webhook',
+        });
+        return {
+          ok: false,
+          status: 403,
+          error: 'Assinatura Twilio X-Twilio-Signature inválida.',
+          twiml:
+            '<?xml version="1.0" encoding="UTF-8"?><Response><Reject reason="rejected" /></Response>',
+        };
+      }
+    }
+
     const call = this.store.findCallByAnySid(params.callId);
     if (!call) {
       return {
@@ -1872,9 +1907,43 @@ export class AiCommunicationEngine {
     durationSeconds: number;
     transcriptAppend?: string;
     tokensUsed?: { in: number; out: number };
-  }): Promise<{ ok: boolean; call?: CommunicationCall }> {
+    fullUrl?: string;
+    signatureHeader?: string;
+    bodyParams?: Record<string, string | undefined>;
+    enforceSignature?: boolean;
+    internalTrusted?: boolean;
+  }): Promise<{ ok: boolean; status?: number; error?: string; call?: CommunicationCall }> {
+    const authToken = getTwilioAuthToken();
+    const shouldVerifySig = !params.internalTrusted && Boolean(authToken || params.enforceSignature);
+    if (shouldVerifySig) {
+      const valid = verifyTwilioSignature({
+        authToken,
+        signatureHeader: params.signatureHeader,
+        fullUrl: params.fullUrl || '',
+        bodyParams: params.bodyParams || {},
+      });
+      if (!valid) {
+        this.appendAudit({
+          organizationId: 'security',
+          productScope: 'olhar-crm',
+          actorType: 'webhook',
+          actorId: 'twilio-voice-status',
+          action: 'voice.status.signature',
+          channelType: 'voice',
+          decision: 'denied',
+          reason: 'Assinatura X-Twilio-Signature inválida no callback voice-status.',
+          resourceType: 'communication_webhook',
+        });
+        return {
+          ok: false,
+          status: 403,
+          error: 'Assinatura Twilio X-Twilio-Signature inválida.',
+        };
+      }
+    }
+
     const call = this.store.findCallByAnySid(params.callIdOrSid);
-    if (!call) return { ok: false };
+    if (!call) return { ok: false, status: 404 };
 
     const mapStatus = (s: string): CommunicationCall['status'] => {
       const lower = s.toLowerCase();

@@ -44,6 +44,7 @@ export function attachVoiceMediaStreamServer(
           callStatus: 'in-progress',
           durationSeconds: 0,
           transcriptAppend: transcriptLines.join('\n'),
+          internalTrusted: true,
         });
       }
     };

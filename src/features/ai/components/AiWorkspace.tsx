@@ -13,6 +13,12 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { STAGES } from '../../../data/initialData';
+import {
+  isRealOrganizationUuid,
+  useRealtimeAgents,
+  useRealtimeConversations,
+  useRealtimeMessages,
+} from '../../../lib/supabase';
 import { AuthUser, CrmSettings, Lead, ViewMode } from '../../../types/crm';
 import {
   formatFullDateTimePt,
@@ -67,6 +73,7 @@ type WorkspaceTab = 'chat' | 'agents' | 'audit';
 interface AiWorkspaceProps {
   authUser: AuthUser;
   organizationId?: string;
+  productScope?: 'olhar-crm' | 'redeaula-crm';
   leads: Lead[];
   settings: CrmSettings;
   activeView: ViewMode;
@@ -97,6 +104,7 @@ const DEFAULT_DB_TABLES = [
 export function AiWorkspace({
   authUser,
   organizationId: propOrganizationId,
+  productScope = 'olhar-crm',
   leads,
   settings,
   activeView,
@@ -104,7 +112,9 @@ export function AiWorkspace({
   onApplyCrmMutations,
 }: AiWorkspaceProps) {
   const organizationId =
-    propOrganizationId || authUser.activeOrganizationId || `user-${authUser.id}`;
+    propOrganizationId ||
+    authUser.activeOrganizationId ||
+    (isSupabaseClientConfigured ? '' : `user-${authUser.id}`);
   const userId = authUser.id;
 
   const [tab, setTab] = useState<WorkspaceTab>('chat');
@@ -414,6 +424,31 @@ export function AiWorkspace({
   useEffect(() => {
     void loadWorkspaceData(organizationId, userId, activeConversationId);
   }, [organizationId, userId, activeConversationId, loadWorkspaceData]);
+
+  const realtimeEnabled =
+    isSupabaseClientConfigured && isRealOrganizationUuid(organizationId);
+
+  useRealtimeAgents({
+    organizationId,
+    productScope,
+    enabled: realtimeEnabled,
+    onSync: () => loadWorkspaceData(organizationId, userId, activeConversationId),
+  });
+
+  useRealtimeConversations({
+    organizationId,
+    productScope,
+    enabled: realtimeEnabled,
+    onSync: () => loadWorkspaceData(organizationId, userId, activeConversationId),
+  });
+
+  useRealtimeMessages({
+    organizationId,
+    productScope,
+    conversationId: activeConversationId,
+    enabled: realtimeEnabled,
+    onSync: () => loadWorkspaceData(organizationId, userId, activeConversationId),
+  });
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });

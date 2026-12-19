@@ -28,7 +28,7 @@ interface AgendaViewProps {
   leads: Lead[];
   settings: CrmSettings;
   onSelectLead: (leadId: string) => void;
-  onUpdateLead: (updated: Lead) => void;
+  onUpdateLead: (updated: Lead) => Promise<{ ok: boolean; error?: string }>;
 }
 
 type AgendaFilter = 'all' | 'upcoming' | 'overdue' | 'past';
@@ -64,6 +64,7 @@ export function AgendaView({
   );
   const [bookingTopic, setBookingTopic] = useState('');
   const [bookingError, setBookingError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const now = Date.now();
 
@@ -142,23 +143,38 @@ export function AgendaView({
     setEditWhen(toDatetimeLocalValue(entry.timestamp));
   };
 
-  const saveEditEntry = (entry: AgendaEntry) => {
+  const saveEditEntry = async (entry: AgendaEntry) => {
+    if (saving) return;
     const ts = new Date(editWhen).getTime();
-    if (!editLabel.trim() || Number.isNaN(ts)) return;
-    onUpdateLead({
-      ...entry.lead,
-      next: {
-        t: ts,
-        label: editLabel.trim(),
-        topic: editTopic.trim() || undefined,
-      },
-      updatedAt: Date.now(),
-    });
-    setEditingKey(null);
+    if (!editLabel.trim() || Number.isNaN(ts)) {
+      setBookingError('Indique o título e uma data/hora válida.');
+      return;
+    }
+    setSaving(true);
+    setBookingError(null);
+    try {
+      const res = await onUpdateLead({
+        ...entry.lead,
+        next: {
+          t: ts,
+          label: editLabel.trim(),
+          topic: editTopic.trim() || undefined,
+        },
+        updatedAt: Date.now(),
+      });
+      if (res.ok) {
+        setEditingKey(null);
+      } else {
+        setBookingError(res.error || 'Erro ao atualizar marcação no Supabase.');
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleCreateBooking = (e: React.FormEvent) => {
+  const handleCreateBooking = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     setBookingError(null);
     const target = leads.find((l) => String(l.id) === String(bookingLeadId));
     if (!target) {
@@ -171,18 +187,27 @@ export function AgendaView({
       return;
     }
 
-    onUpdateLead({
-      ...target,
-      stage: target.stage === 'Novo lead' ? 'Visita agendada' : target.stage,
-      next: {
-        t: ts,
-        label: bookingLabel.trim() || 'Marcação agendada',
-        topic: bookingTopic.trim() || undefined,
-      },
-      updatedAt: Date.now(),
-    });
-    setShowNewBooking(false);
-    setBookingTopic('');
+    setSaving(true);
+    try {
+      const res = await onUpdateLead({
+        ...target,
+        stage: target.stage === 'Novo lead' ? 'Visita agendada' : target.stage,
+        next: {
+          t: ts,
+          label: bookingLabel.trim() || 'Marcação agendada',
+          topic: bookingTopic.trim() || undefined,
+        },
+        updatedAt: Date.now(),
+      });
+      if (res.ok) {
+        setShowNewBooking(false);
+        setBookingTopic('');
+      } else {
+        setBookingError(res.error || 'Erro ao guardar marcação no Supabase.');
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   const counts = {

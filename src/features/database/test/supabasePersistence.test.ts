@@ -5,13 +5,17 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   acceptOrganizationInvitation,
   createWorkspaceOrganization,
+  deleteSupabaseLead,
   ensureUserWorkspaceOrganization,
   fetchOrganizationMembers,
   fetchSupabaseActivities,
   fetchSupabaseAppointments,
   fetchSupabaseClients,
   fetchSupabaseLeads,
+  fetchSupabaseLeadsResult,
   fetchSupabaseSettings,
+  fetchSupabaseSettingsResult,
+  fetchUserOrganizationsResult,
   fetchUserProfile,
   insertSupabaseEvent,
   inviteOrganizationMember,
@@ -51,12 +55,17 @@ interface SimDatabase {
   activities: TableRow[];
   appointments: TableRow[];
   crm_settings: TableRow[];
+  ai_agents: TableRow[];
   ai_execution_policies: TableRow[];
   ai_agent_assignments: TableRow[];
   ai_conversations: TableRow[];
   ai_messages: TableRow[];
   ai_agent_runs: TableRow[];
   ai_audit_logs: TableRow[];
+  notifications: TableRow[];
+  integrations: TableRow[];
+  automation_runs: TableRow[];
+  security_audit_logs: TableRow[];
   communication_channels: TableRow[];
   communication_consents: TableRow[];
   communication_templates: TableRow[];
@@ -83,12 +92,17 @@ function createRelationalPostgresSim(): SimDatabase {
     activities: [],
     appointments: [],
     crm_settings: [],
+    ai_agents: [],
     ai_execution_policies: [],
     ai_agent_assignments: [],
     ai_conversations: [],
     ai_messages: [],
     ai_agent_runs: [],
     ai_audit_logs: [],
+    notifications: [],
+    integrations: [],
+    automation_runs: [],
+    security_audit_logs: [],
     communication_channels: [],
     communication_consents: [],
     communication_templates: [],
@@ -116,9 +130,10 @@ function registerAuthUserSim(
       email: user.email.toLowerCase(),
       full_name: user.fullName,
       avatar_url: null,
-      phone: null,
+      phone_e164: null,
       default_organization_id: null,
-      preferred_language: 'pt-PT',
+      locale: 'pt-PT',
+      is_active: true,
       created_at: nowIso,
       updated_at: nowIso,
     });
@@ -126,7 +141,23 @@ function registerAuthUserSim(
   return `jwt.${Buffer.from(user.id).toString('base64url')}.sig`;
 }
 
-function createRlsSupabaseClient(db: SimDatabase, authUid: string): SupabaseClient {
+const CLIENT_READ_ONLY_TABLES = new Set([
+  'ai_agent_runs',
+  'ai_audit_logs',
+  'communication_usage',
+  'communication_audit_logs',
+  'communication_messages',
+  'communication_calls',
+  'automation_runs',
+  'security_audit_logs',
+]);
+
+function createRlsSupabaseClient(
+  db: SimDatabase,
+  authUid: string,
+  opts?: { isServiceRole?: boolean },
+): SupabaseClient {
+  const isServiceRole = Boolean(opts?.isServiceRole);
   const getMember = (orgId: unknown) =>
     db.organization_members.find(
       (m) =>
@@ -136,6 +167,7 @@ function createRlsSupabaseClient(db: SimDatabase, authUid: string): SupabaseClie
     );
 
   const canReadRow = (table: string, row: TableRow): boolean => {
+    if (isServiceRole) return true;
     if (table === 'profiles') return row.id === authUid;
     if (table === 'organizations') return Boolean(getMember(row.id));
     if (table === 'organization_members') {
@@ -145,16 +177,25 @@ function createRlsSupabaseClient(db: SimDatabase, authUid: string): SupabaseClie
       const m = getMember(row.organization_id);
       return Boolean(m && (m.role === 'owner' || m.role === 'admin'));
     }
+    if (table === 'notifications') {
+      return row.user_id === authUid && Boolean(getMember(row.organization_id));
+    }
     return Boolean(getMember(row.organization_id));
   };
 
   const canWriteRow = (table: string, row: TableRow): boolean => {
+    if (isServiceRole) return true;
+    if (CLIENT_READ_ONLY_TABLES.has(table)) return false;
     if (table === 'profiles') return row.id === authUid;
     if (table === 'organization_invitations') {
       const m = getMember(row.organization_id);
       return Boolean(m && (m.role === 'owner' || m.role === 'admin'));
     }
     if (table === 'organization_members') {
+      const m = getMember(row.organization_id);
+      return Boolean(m && (m.role === 'owner' || m.role === 'admin'));
+    }
+    if (table === 'ai_execution_policies' || table === 'integrations' || table === 'ai_agents') {
       const m = getMember(row.organization_id);
       return Boolean(m && (m.role === 'owner' || m.role === 'admin'));
     }
@@ -338,48 +379,68 @@ function createRlsSupabaseClient(db: SimDatabase, authUid: string): SupabaseClie
       },
       update(patch: TableRow) {
         const uFilters: ((r: TableRow) => boolean)[] = [];
+        const executeUpdate = (): { data: TableRow[] | null; error: { code: string; message: string } | null } => {
+          const rows = getRows(table);
+          const updated: TableRow[] = [];
+          for (let i = 0; i < rows.length; i += 1) {
+            if (uFilters.every((fn) => fn(rows[i]))) {
+              if (!canWriteRow(table, rows[i])) {
+                return {
+                  data: null,
+                  error: { code: '42501', message: 'RLS violation on update' },
+                };
+              }
+              rows[i] = { ...rows[i], ...patch };
+              updated.push({ ...rows[i] });
+            }
+          }
+          return { data: updated, error: null };
+        };
         const updater = {
           eq(col: string, val: unknown) {
             uFilters.push((r) => r[col] === val);
             return updater;
           },
+          select(_cols?: string) {
+            return updater;
+          },
           then<TResult1 = unknown>(
             onfulfilled?: (v: { data: TableRow[] | null; error: { code: string; message: string } | null }) => TResult1,
           ) {
-            const rows = getRows(table);
-            for (let i = 0; i < rows.length; i += 1) {
-              if (uFilters.every((fn) => fn(rows[i]))) {
-                if (!canWriteRow(table, rows[i])) {
-                  return Promise.resolve({
-                    data: null,
-                    error: { code: '42501', message: 'RLS violation on update' },
-                  }).then(onfulfilled as never);
-                }
-                rows[i] = { ...rows[i], ...patch };
-              }
-            }
-            return Promise.resolve({ data: [], error: null }).then(onfulfilled as never);
+            return Promise.resolve(executeUpdate()).then(onfulfilled as never);
           },
         };
         return updater;
       },
       delete() {
         const dFilters: ((r: TableRow) => boolean)[] = [];
+        const executeDelete = (): { data: TableRow[] | null; error: null } => {
+          const ref = getRows(table);
+          const deleted: TableRow[] = [];
+          const kept: TableRow[] = [];
+          for (const r of ref) {
+            if (canWriteRow(table, r) && dFilters.every((fn) => fn(r))) {
+              deleted.push({ ...r });
+            } else {
+              kept.push(r);
+            }
+          }
+          ref.length = 0;
+          ref.push(...kept);
+          return { data: deleted, error: null };
+        };
         const deleter = {
           eq(col: string, val: unknown) {
             dFilters.push((r) => r[col] === val);
             return deleter;
           },
+          select(_cols?: string) {
+            return deleter;
+          },
           then<TResult1 = unknown>(
-            onfulfilled?: (v: { data: null; error: null }) => TResult1,
+            onfulfilled?: (v: { data: TableRow[] | null; error: null }) => TResult1,
           ) {
-            const ref = getRows(table);
-            const kept = ref.filter(
-              (r) => !(canWriteRow(table, r) && dFilters.every((fn) => fn(r))),
-            );
-            ref.length = 0;
-            ref.push(...kept);
-            return Promise.resolve({ data: null, error: null }).then(onfulfilled as never);
+            return Promise.resolve(executeDelete()).then(onfulfilled as never);
           },
         };
         return deleter;
@@ -427,6 +488,7 @@ function createRlsSupabaseClient(db: SimDatabase, authUid: string): SupabaseClie
         db.ai_execution_policies.push({
           id: crypto.randomUUID(),
           organization_id: orgId,
+          product_scope: String(args.p_product_scope || 'olhar-crm'),
           name: 'default',
           allow_chat: true,
           allow_assisted: true,
@@ -445,13 +507,48 @@ function createRlsSupabaseClient(db: SimDatabase, authUid: string): SupabaseClie
         return { data: orgId, error: null };
       }
 
+      if (fnName === 'create_organization_invitation') {
+        const orgId = String(args.p_organization_id || '');
+        const m = getMember(orgId);
+        if (!m || !['owner', 'admin'].includes(String(m.role))) {
+          return { data: null, error: { code: '42501', message: 'Sem permissão para convidar' } };
+        }
+        const token = crypto.randomBytes(24).toString('hex');
+        const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+        const invId = crypto.randomUUID();
+        const nowIso = new Date().toISOString();
+        db.organization_invitations.push({
+          id: invId,
+          organization_id: orgId,
+          email: String(args.p_email || '').trim().toLowerCase(),
+          role: String(args.p_role || 'agent'),
+          token_hash: tokenHash,
+          status: 'pending',
+          invited_by: authUid,
+          expires_at: new Date(Date.now() + 7 * 86400 * 1000).toISOString(),
+          created_at: nowIso,
+        });
+        return { data: { ok: true, invitation_id: invId, token }, error: null };
+      }
+
       if (fnName === 'accept_organization_invitation') {
         const token = String(args.p_token || '');
+        const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
         const inv = db.organization_invitations.find(
-          (i) => i.token === token && i.status === 'pending',
+          (i) => (i.token_hash === tokenHash || i.token === token) && i.status === 'pending',
         );
         if (!inv) {
-          return { data: null, error: { code: 'P0001', message: 'Convite inválido ou expirado' } };
+          return {
+            data: { ok: false, status: 'invalid', error: 'Convite inválido ou expirado.' },
+            error: null,
+          };
+        }
+        if (new Date(String(inv.expires_at)).getTime() < Date.now()) {
+          inv.status = 'expired';
+          return {
+            data: { ok: false, status: 'expired', error: 'Este convite expirou.' },
+            error: null,
+          };
         }
         if (String(inv.email).toLowerCase() !== user.email.toLowerCase()) {
           return { data: null, error: { code: '42501', message: 'Email não corresponde ao convite' } };
@@ -476,7 +573,7 @@ function createRlsSupabaseClient(db: SimDatabase, authUid: string): SupabaseClie
             updated_at: new Date().toISOString(),
           });
         }
-        return { data: orgId, error: null };
+        return { data: { ok: true, status: 'accepted', organization_id: orgId }, error: null };
       }
 
       return { data: null, error: { code: '42883', message: `Unknown RPC ${fnName}` } };
@@ -707,10 +804,13 @@ test('FASE 6 (1-12): Multi-tenancy, RLS, Auth, CRUD, Agentes AI, Comunicação e
     clientOwnerA,
   );
 
-  // 7. Histórico dos agentes AI
+  // 7. Histórico dos agentes AI (userClient com RLS + serviceAdminClient após validar JWT/org)
+  const serviceAdminClient = createRlsSupabaseClient(db, 'service-role', {
+    isServiceRole: true,
+  });
   const repoFactory = (jwt: string) => {
     const uid = Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8');
-    return new SupabaseAiRepository(createRlsSupabaseClient(db, uid));
+    return new SupabaseAiRepository(createRlsSupabaseClient(db, uid), serviceAdminClient);
   };
 
   const chatRes = await handlePostChat(
@@ -807,7 +907,7 @@ test('FASE 6 (1-12): Multi-tenancy, RLS, Auth, CRUD, Agentes AI, Comunicação e
   // Persistência da Central de Comunicação entre restarts de CommunicationStore
   const commStoreBeforeRestart = new CommunicationStore();
   const commEngine1 = new AiCommunicationEngine({ store: commStoreBeforeRestart, provider });
-  const commRepoA1 = new SupabaseCommunicationRepository(clientOwnerA);
+  const commRepoA1 = new SupabaseCommunicationRepository(clientOwnerA, serviceAdminClient);
 
   const saveChannelRes = await handlePostCommunicationUnifiedAction(
     {
@@ -837,7 +937,10 @@ test('FASE 6 (1-12): Multi-tenancy, RLS, Auth, CRUD, Agentes AI, Comunicação e
   // Simula restart criando uma CommunicationStore 100% vazia
   const commStoreAfterRestart = new CommunicationStore();
   const commEngine2 = new AiCommunicationEngine({ store: commStoreAfterRestart, provider });
-  const commRepoA2 = new SupabaseCommunicationRepository(createRlsSupabaseClient(db, ownerAId));
+  const commRepoA2 = new SupabaseCommunicationRepository(
+    createRlsSupabaseClient(db, ownerAId),
+    serviceAdminClient,
+  );
   const stateAfterRestart = await handleGetCommunicationState(
     { organizationId: orgAId, productScope: 'olhar-crm' },
     {
@@ -923,4 +1026,276 @@ test('FASE 6 (1-12): Multi-tenancy, RLS, Auth, CRUD, Agentes AI, Comunicação e
     (r) => r.organization_id === orgAId && r.idempotency_key === 'idem-concurrent-same',
   );
   assert.equal(runsForSameKey.length, 1, 'Chave de idempotência deve impedir execuções duplicadas concorrentes');
+});
+
+test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org error e erros AI/Comunicação', async () => {
+  const db = createRelationalPostgresSim();
+  const ownerId = '55555555-5555-4555-8555-555555555555';
+  const viewerId = '66666666-6666-4666-8666-666666666666';
+
+  registerAuthUserSim(db, {
+    id: ownerId,
+    email: 'owner.audit@empresa.ao',
+    fullName: 'Gestor Auditoria',
+  });
+  registerAuthUserSim(db, {
+    id: viewerId,
+    email: 'viewer.audit@empresa.ao',
+    fullName: 'Leitor Auditoria',
+  });
+
+  const ownerClient = createRlsSupabaseClient(db, ownerId);
+  const viewerClient = createRlsSupabaseClient(db, viewerId);
+
+  const ws = await ensureUserWorkspaceOrganization(
+    ownerId,
+    'Gestor Auditoria',
+    'owner.audit@empresa.ao',
+    ownerClient,
+  );
+  assert.ok(ws.activeOrganization);
+  const orgId = ws.activeOrganization.id;
+
+  const invViewer = await inviteOrganizationMember(
+    { organizationId: orgId, email: 'viewer.audit@empresa.ao', role: 'viewer', invitedByUserId: ownerId },
+    ownerClient,
+  );
+  assert.equal(invViewer.ok, true);
+  assert.equal((await acceptOrganizationInvitation(invViewer.token!, viewerClient)).ok, true);
+
+  // 1-9. Ciclo CRUD completo com recarregamento (nova instância de cliente autenticado)
+  const now = Date.now();
+  const leadPayload = {
+    id: 'lead-audit-1',
+    organizationId: orgId,
+    name: 'Banco Atlântico',
+    contact: 'Dra. Luísa',
+    phone: '+244923555666',
+    product: 'Gestão Pro',
+    stage: 'Novo lead' as const,
+    source: 'Indicação',
+    estimatedValue: 1000000,
+    createdAt: now,
+    updatedAt: now,
+    events: [],
+    next: null,
+  };
+  assert.equal(
+    (await upsertSupabaseLead(ownerId, leadPayload, orgId, ownerClient, 'olhar-crm')).ok,
+    true,
+  );
+
+  // Reload após F5 (olhar-crm vê o lead; redeaula-crm NÃO vê)
+  const reloadOlhar = await fetchSupabaseLeadsResult(
+    ownerId,
+    orgId,
+    createRlsSupabaseClient(db, ownerId),
+    'olhar-crm',
+  );
+  assert.equal(reloadOlhar.error, undefined);
+  assert.equal(reloadOlhar.leads?.length, 1);
+  assert.equal(reloadOlhar.leads?.[0].name, 'Banco Atlântico');
+
+  const reloadRedeAula = await fetchSupabaseLeadsResult(
+    ownerId,
+    orgId,
+    createRlsSupabaseClient(db, ownerId),
+    'redeaula-crm',
+  );
+  assert.equal(reloadRedeAula.leads?.length, 0, 'product_scope deve isolar olhar-crm de redeaula-crm');
+
+  // Edição e reload
+  assert.equal(
+    (
+      await upsertSupabaseLead(
+        ownerId,
+        { ...leadPayload, stage: 'Negociação', estimatedValue: 1500000, updatedAt: now + 5000 },
+        orgId,
+        ownerClient,
+        'olhar-crm',
+      )
+    ).ok,
+    true,
+  );
+  const afterEdit = await fetchSupabaseLeadsResult(
+    ownerId,
+    orgId,
+    createRlsSupabaseClient(db, ownerId),
+    'olhar-crm',
+  );
+  assert.equal(afterEdit.leads?.[0].stage, 'Negociação');
+  assert.equal(afterEdit.leads?.[0].estimatedValue, 1500000);
+
+  // Viewer tenta eliminar -> deleteSupabaseLead DEVE devolver ok: false (sem no-op silencioso!)
+  const viewerDel = await deleteSupabaseLead(ownerId, 'lead-audit-1', orgId, viewerClient, 'olhar-crm');
+  assert.equal(viewerDel.ok, false, 'Delete bloqueado por RLS não pode devolver ok: true');
+  assert.equal(db.leads.length, 1, 'Lead deve continuar na base de dados');
+
+  // Delete inexistente -> ok: false
+  const missingDel = await deleteSupabaseLead(ownerId, 'lead-inexistente', orgId, ownerClient, 'olhar-crm');
+  assert.equal(missingDel.ok, false, 'Delete com 0 linhas afetadas deve devolver ok: false');
+
+  // Owner elimina com sucesso -> confirmado na BD após reload
+  const ownerDel = await deleteSupabaseLead(ownerId, 'lead-audit-1', orgId, ownerClient, 'olhar-crm');
+  assert.equal(ownerDel.ok, true);
+  const afterDelete = await fetchSupabaseLeadsResult(
+    ownerId,
+    orgId,
+    createRlsSupabaseClient(db, ownerId),
+    'olhar-crm',
+  );
+  assert.equal(afterDelete.leads?.length, 0);
+
+  // Definições isoladas por product_scope
+  assert.equal(
+    (
+      await upsertSupabaseSettings(
+        ownerId,
+        {
+          sellerName: 'Olhar Empresa',
+          whatsappTemplate: 'Olá',
+          currencySymbol: 'Kz',
+          products: ['Produto A'],
+          sources: ['Site'],
+          theme: 'light',
+        },
+        orgId,
+        ownerClient,
+        'olhar-crm',
+      )
+    ).ok,
+    true,
+  );
+  const settingsOlhar = await fetchSupabaseSettingsResult(ownerId, orgId, ownerClient, 'olhar-crm');
+  assert.equal(settingsOlhar.settings?.sellerName, 'Olhar Empresa');
+  const settingsRedeAula = await fetchSupabaseSettingsResult(ownerId, orgId, ownerClient, 'redeaula-crm');
+  assert.equal(settingsRedeAula.settings, null);
+
+  // fetchUserOrganizationsResult distingue erro real de "0 organizações" (evita criar org duplicada!)
+  const failingOrgClient = {
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          eq: async () => ({
+            data: null,
+            error: { code: '50000', message: 'connection timeout' },
+          }),
+        }),
+      }),
+    }),
+    rpc: async () => {
+      throw new Error('Não deve chamar create_organization_with_owner quando a query falha!');
+    },
+  } as unknown as SupabaseClient;
+
+  const orgErrResult = await fetchUserOrganizationsResult(ownerId, failingOrgClient);
+  assert.equal(orgErrResult.schemaReady, true);
+  assert.equal(orgErrResult.organizations, null);
+  assert.match(orgErrResult.error || '', /connection timeout/i);
+
+  const wsOnError = await ensureUserWorkspaceOrganization(
+    ownerId,
+    'Gestor Auditoria',
+    'owner.audit@empresa.ao',
+    failingOrgClient,
+  );
+  assert.equal(wsOnError.activeOrganization, null);
+  assert.match(wsOnError.error || '', /connection timeout/i);
+
+  // Persistência real de agentConfigs (ai_agents) e budgetPolicy (ai_execution_policies) + hydrateStore
+  db.ai_agents.push({
+    id: crypto.randomUUID(),
+    organization_id: orgId,
+    product_scope: 'olhar-crm',
+    slug: 'olhar-sales',
+    name: 'Agente Vendas',
+    can_receive_messages: true,
+    can_send_messages: false,
+    can_receive_calls: false,
+    can_make_calls: false,
+    can_initiate_conversations: false,
+    can_work_autonomously: false,
+    requires_human_approval: true,
+    daily_limit: 50,
+    language: 'pt-PT',
+    updated_at: new Date().toISOString(),
+  });
+
+  const serviceAdmin = createRlsSupabaseClient(db, 'service-role', { isServiceRole: true });
+  const commRepo = new SupabaseCommunicationRepository(ownerClient, serviceAdmin);
+  await commRepo.persistAgentConfig({
+    agentId: 'olhar-sales',
+    organizationId: orgId,
+    productScope: 'olhar-crm',
+    canReceiveMessages: true,
+    canSendMessages: true,
+    canReceiveCalls: true,
+    canMakeCalls: false,
+    canInitiateConversations: false,
+    canWorkAutonomously: false,
+    requiresHumanApproval: true,
+    serviceHours: { timezone: 'Africa/Luanda', start: '08:00', end: '18:00', weekdays: [1, 2, 3, 4, 5] },
+    dailyLimit: 75,
+    language: 'pt-PT',
+    personality: 'Consultivo',
+    department: 'Comercial',
+    assignedPhoneNumber: '+244923111000',
+    updatedAt: now,
+  });
+  await commRepo.persistBudgetPolicy({
+    organizationId: orgId,
+    productScope: 'olhar-crm',
+    dailyCostLimitUsd: 12.5,
+    dailyMessageLimit: 300,
+    dailyCallLimit: 40,
+    humanTransferPhoneE164: '+244923999888',
+  });
+
+  const freshStore = new CommunicationStore();
+  assert.equal(await commRepo.hydrateStore(freshStore, orgId, 'olhar-crm'), true);
+  const hydratedAgent = freshStore.getAgentConfig(orgId, 'olhar-crm', 'olhar-sales');
+  assert.equal(hydratedAgent.canSendMessages, true);
+  assert.equal(hydratedAgent.dailyLimit, 75);
+  assert.equal(hydratedAgent.assignedPhoneNumber, '+244923111000');
+  const hydratedPolicy = freshStore.getBudgetPolicy(orgId, 'olhar-crm');
+  assert.equal(hydratedPolicy.dailyCostLimitUsd, 12.5);
+  assert.equal(hydratedPolicy.dailyMessageLimit, 300);
+
+  // persistAgentConfig e syncSnapshotToDb lançam erro quando Supabase devolve erro (sem silenciar)
+  const failingCommClient = {
+    from: () => ({
+      update: () => ({
+        eq: () => ({
+          eq: () => ({
+            eq: () => ({
+              select: async () => ({ data: null, error: { code: '42501', message: 'RLS denied' } }),
+            }),
+          }),
+        }),
+      }),
+      upsert: async () => ({ data: null, error: { code: '23503', message: 'FK violation' } }),
+    }),
+  } as unknown as SupabaseClient;
+
+  const failingRepo = new SupabaseCommunicationRepository(failingCommClient, failingCommClient);
+  await assert.rejects(
+    () => failingRepo.persistAgentConfig(hydratedAgent),
+    /RLS denied/i,
+  );
+  freshStore.upsertChannel({
+    id: 'ch-fail-1',
+    organizationId: orgId,
+    productScope: 'olhar-crm',
+    channelType: 'whatsapp',
+    provider: 'twilio',
+    displayName: 'Canal Teste',
+    phoneNumberE164: '+244923000111',
+    isActive: true,
+    hasServerCredentials: false,
+    updatedAt: now,
+  });
+  await assert.rejects(
+    () => failingRepo.syncSnapshotToDb(freshStore, orgId, 'olhar-crm'),
+    /FK violation/i,
+  );
 });

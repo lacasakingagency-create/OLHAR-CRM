@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AgendaView } from './components/AgendaView';
 import { AuthScreen } from './components/AuthScreen';
 import { KanbanBoard } from './components/KanbanBoard';
@@ -17,18 +17,21 @@ import { CommunicationCenter } from './features/communication/components/Communi
 import {
   deleteSupabaseLead,
   ensureUserWorkspaceOrganization,
-  fetchSupabaseLeads,
-  fetchSupabaseSettings,
+  fetchSupabaseLeadsResult,
+  fetchSupabaseSettingsResult,
   insertSupabaseEvent,
   isRealOrganizationUuid,
   isSupabaseConfigured,
-  subscribeToSupabaseCrm,
+  ProductScope,
+  sharedRealtimeManager,
   supabase,
   upsertSupabaseActivity,
   upsertSupabaseAppointment,
   upsertSupabaseClient,
   upsertSupabaseLead,
   upsertSupabaseSettings,
+  useRealtimeLeads,
+  useRealtimeNotifications,
 } from './lib/supabase';
 import {
   AuthUser,
@@ -59,87 +62,33 @@ import {
   loadCachedExchangeRates,
 } from './utils/currencyConverter';
 
-const STORAGE_LEADS_KEY = 'prospeccao_crm_leads_v1';
-const STORAGE_SETTINGS_KEY = 'prospeccao_crm_settings_v1';
-const STORAGE_SESSION_KEY = 'olhar_crm_session_v1';
-
-function loadSession(): AuthUser | null {
-  if (isSupabaseConfigured) {
-    return null;
-  }
-  try {
-    const raw = localStorage.getItem(STORAGE_SESSION_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed.id === 'string') return parsed;
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  return null;
-}
-
-const LEGACY_DEMO_NAMES = new Set([
-  'Colégio Johutaya',
-  'Colégio Twapandula',
-  'Clínica Vida',
-  'Escola Horizonte',
-  'Loja Mwangolé',
-]);
-
-function loadLeads(): Lead[] {
-  if (isSupabaseConfigured) {
-    return [];
-  }
-  try {
-    const raw = localStorage.getItem(STORAGE_LEADS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        return parsed
-          .filter((item) => item && !LEGACY_DEMO_NAMES.has(String(item.name || '')))
-          .map((item) => ({ ...item, id: String(item.id) }));
-      }
-    }
-  } catch {
-    // Fallback to empty array if storage is unreadable
-  }
-  return [];
-}
-
-function loadSettings(): CrmSettings {
-  if (isSupabaseConfigured) {
-    return DEFAULT_SETTINGS;
-  }
-  try {
-    const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') {
-        return { ...DEFAULT_SETTINGS, ...parsed };
-      }
-    }
-  } catch {
-    // Fallback to default settings
-  }
-  return DEFAULT_SETTINGS;
-}
+const LEGACY_LOCAL_KEYS = [
+  'prospeccao_crm_leads_v1',
+  'prospeccao_crm_settings_v1',
+  'olhar_crm_session_v1',
+  'olhar_crm_accounts_v1',
+];
 
 export default function App() {
-  const [authUser, setAuthUser] = useState<AuthUser | null>(loadSession);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [activeOrg, setActiveOrg] = useState<OrganizationSummary | null>(null);
-  const [leads, setLeads] = useState<Lead[]>(loadLeads);
-  const [settings, setSettings] = useState<CrmSettings>(loadSettings);
+  const [leads, setLeads] = useState<Lead[]>([]);
+  const [settings, setSettings] = useState<CrmSettings>(DEFAULT_SETTINGS);
   const [view, setView] = useState<ViewMode>('funil');
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [newLeadOpen, setNewLeadOpen] = useState(false);
   const [newLeadStage, setNewLeadStage] = useState<Stage>('Novo lead');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [crmLoading, setCrmLoading] = useState(false);
+  const [crmError, setCrmError] = useState<string | null>(null);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRatesSnapshot>(
     loadCachedExchangeRates,
   );
   const [refreshingRates, setRefreshingRates] = useState(false);
+
+  const activeProductScope: ProductScope =
+    activeOrg?.productScope === 'redeaula-crm' ? 'redeaula-crm' : 'olhar-crm';
 
   const [filters, setFilters] = useState<CrmFilters>({
     search: '',
@@ -148,16 +97,17 @@ export default function App() {
     onlyUrgent: false,
   });
 
-  // Sync Supabase auth session and initial remote data when configured
+  // Sync Supabase auth session (PostgreSQL + Supabase Auth sole source of truth)
   useEffect(() => {
-    if (!supabase || !isSupabaseConfigured) return;
-
     try {
-      localStorage.removeItem(STORAGE_SESSION_KEY);
-      localStorage.removeItem(STORAGE_LEADS_KEY);
+      for (const k of LEGACY_LOCAL_KEYS) {
+        localStorage.removeItem(k);
+      }
     } catch {
       // Ignore storage cleanup errors
     }
+
+    if (!supabase || !isSupabaseConfigured) return;
 
     supabase.auth.getSession().then(({ data }) => {
       const u = data.session?.user;
@@ -185,9 +135,13 @@ export default function App() {
           createdAt: Date.now(),
         });
       } else {
+        sharedRealtimeManager.unsubscribeAll();
         setAuthUser(null);
         setActiveOrg(null);
         setLeads([]);
+        setSettings(DEFAULT_SETTINGS);
+        setCrmError(null);
+        setCrmLoading(false);
       }
     });
 
@@ -196,13 +150,65 @@ export default function App() {
     };
   }, []);
 
-  // Resolve organization + load leads & settings from Supabase when authenticated and subscribe in real time
+  const syncRemoteCrmState = useCallback(
+    async (
+      userId: string,
+      organizationId?: string | null,
+      productScope: ProductScope = 'olhar-crm',
+    ) => {
+      if (!supabase || !isSupabaseConfigured) {
+        setCrmError(
+          'Supabase não está configurado neste ambiente (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY ausentes). Os dados não podem ser carregados nem gravados.',
+        );
+        return;
+      }
+      if (!isRealOrganizationUuid(organizationId)) {
+        setCrmError('Organização ativa inválida. Termine sessão e volte a entrar.');
+        return;
+      }
+
+      setCrmLoading(true);
+      try {
+        const [leadsRes, settingsRes] = await Promise.all([
+          fetchSupabaseLeadsResult(userId, organizationId, null, productScope),
+          fetchSupabaseSettingsResult(userId, organizationId, null, productScope),
+        ]);
+
+        const errs: string[] = [];
+        if (leadsRes.leads !== null) {
+          setLeads(leadsRes.leads);
+        } else if (leadsRes.error) {
+          errs.push(leadsRes.error);
+        }
+
+        if (settingsRes.settings) {
+          setSettings((prev) => ({ ...prev, ...settingsRes.settings }));
+        } else if (settingsRes.error) {
+          errs.push(settingsRes.error);
+        }
+
+        setCrmError(errs.length > 0 ? errs.join(' · ') : null);
+      } finally {
+        setCrmLoading(false);
+      }
+    },
+    [],
+  );
+
+  // Resolve organization + load leads & settings from PostgreSQL when authenticated
   useEffect(() => {
-    if (!supabase || !isSupabaseConfigured || !authUser) return;
+    if (!authUser) return;
+    if (!supabase || !isSupabaseConfigured) {
+      setCrmError(
+        'Supabase não está configurado neste ambiente (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY ausentes). A persistência real está bloqueada.',
+      );
+      return;
+    }
     let active = true;
-    let unsubscribe: () => void = () => {};
 
     const bootstrapAndSync = async () => {
+      setCrmLoading(true);
+      setCrmError(null);
       const workspace = await ensureUserWorkspaceOrganization(
         authUser.id,
         authUser.name,
@@ -210,62 +216,63 @@ export default function App() {
       );
       if (!active) return;
 
+      if (!workspace.schemaReady) {
+        const msg =
+          workspace.error ||
+          'Schema Supabase incompleto: aplique as migrations 0001 a 0009 antes de utilizar.';
+        setCrmError(msg);
+        setToast(msg);
+      }
+
       const resolvedOrg = workspace.activeOrganization;
       setActiveOrg(resolvedOrg);
-      const resolvedOrgId = resolvedOrg?.id || null;
-
-      const syncRemote = async () => {
-        const [remoteLeads, remoteSettings] = await Promise.all([
-          fetchSupabaseLeads(authUser.id, resolvedOrgId),
-          fetchSupabaseSettings(authUser.id, resolvedOrgId),
-        ]);
-        if (!active) return;
-        if (remoteLeads !== null) {
-          setLeads(remoteLeads);
-        }
-        if (remoteSettings) {
-          setSettings((prev) => ({ ...prev, ...remoteSettings }));
-        }
-      };
-
-      await syncRemote();
-      if (!active) return;
-      unsubscribe = subscribeToSupabaseCrm(
-        authUser.id,
-        () => {
-          void syncRemote();
-        },
-        resolvedOrgId,
-      );
+      if (resolvedOrg) {
+        const scope: ProductScope =
+          resolvedOrg.productScope === 'redeaula-crm' ? 'redeaula-crm' : 'olhar-crm';
+        await syncRemoteCrmState(authUser.id, resolvedOrg.id, scope);
+      } else {
+        setCrmLoading(false);
+        const msg =
+          workspace.error ||
+          'Não foi possível resolver a organização ativa no Supabase. Nenhuma alteração será gravada em memória.';
+        setCrmError(msg);
+        setToast(msg);
+      }
     };
 
     void bootstrapAndSync();
 
     return () => {
       active = false;
-      unsubscribe();
     };
-  }, [authUser?.id]);
+  }, [authUser?.id, authUser?.name, authUser?.identifier, syncRemoteCrmState]);
 
-  // Persist leads locally only when Supabase is not configured
-  useEffect(() => {
-    if (isSupabaseConfigured) return;
-    try {
-      localStorage.setItem(STORAGE_LEADS_KEY, JSON.stringify(leads));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [leads]);
-
-  // Persist settings locally only when Supabase is not configured, and apply dark class
-  useEffect(() => {
-    if (!isSupabaseConfigured) {
-      try {
-        localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(settings));
-      } catch {
-        // Ignore storage quota errors
+  useRealtimeLeads({
+    organizationId: activeOrg?.id,
+    productScope: activeProductScope,
+    enabled: Boolean(authUser && isSupabaseConfigured && isRealOrganizationUuid(activeOrg?.id)),
+    onSync: () => {
+      if (authUser && activeOrg?.id) {
+        return syncRemoteCrmState(authUser.id, activeOrg.id, activeProductScope);
       }
-    }
+    },
+  });
+
+  useRealtimeNotifications({
+    organizationId: activeOrg?.id,
+    productScope: activeProductScope,
+    userId: authUser?.id,
+    enabled: Boolean(authUser && isSupabaseConfigured && isRealOrganizationUuid(activeOrg?.id)),
+    onSync: () => undefined,
+    onEvent: (payload) => {
+      if (payload.eventType === 'INSERT' && payload.new?.title) {
+        setToast(String(payload.new.title));
+      }
+    },
+  });
+
+  // Apply dark class from loaded CRM settings
+  useEffect(() => {
     const root = document.documentElement;
     if (settings.theme === 'dark') {
       root.classList.add('dark');
@@ -313,28 +320,66 @@ export default function App() {
 
   const showToast = (msg: string) => setToast(msg);
 
-  const persistSettingsImmediately = (
+  const ensureWriteContext = ():
+    | { ok: true; userId: string; orgId: string; productScope: ProductScope }
+    | { ok: false; error: string } => {
+    if (!authUser) {
+      return { ok: false, error: 'Sessão inválida. Inicie sessão novamente.' };
+    }
+    if (!supabase || !isSupabaseConfigured) {
+      return {
+        ok: false,
+        error:
+          'Supabase não configurado neste ambiente. Nenhuma alteração foi gravada.',
+      };
+    }
+    if (!isRealOrganizationUuid(activeOrg?.id)) {
+      return {
+        ok: false,
+        error:
+          crmError ||
+          'Organização ativa ainda não foi resolvida no Supabase. Aguarde ou recarregue a página.',
+      };
+    }
+    return {
+      ok: true,
+      userId: authUser.id,
+      orgId: activeOrg.id,
+      productScope: activeProductScope,
+    };
+  };
+
+  const persistSettingsImmediately = async (
     next: CrmSettings,
     feedbackMessage?: string,
-  ) => {
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const ctx = ensureWriteContext();
+    if (!ctx.ok) {
+      setCrmError(ctx.error);
+      showToast(ctx.error);
+      return ctx;
+    }
+
+    const res = await upsertSupabaseSettings(
+      ctx.userId,
+      next,
+      ctx.orgId,
+      null,
+      ctx.productScope,
+    );
+    if (!res.ok) {
+      const msg = `Erro ao guardar definições no Supabase: ${res.error || 'falha desconhecida'}`;
+      setCrmError(msg);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    setCrmError(null);
     setSettings(next);
-    if (!isSupabaseConfigured) {
-      try {
-        localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore storage quota errors
-      }
-    }
-    if (authUser && isSupabaseConfigured) {
-      void upsertSupabaseSettings(authUser.id, next, activeOrg?.id).then((res) => {
-        if (!res.ok && res.error) {
-          showToast(`Erro ao guardar definições no Supabase: ${res.error}`);
-        }
-      });
-    }
     if (feedbackMessage) {
       showToast(feedbackMessage);
     }
+    return { ok: true };
   };
 
   const handleRefreshRates = async () => {
@@ -352,9 +397,18 @@ export default function App() {
     }
   };
 
-  const handleChangeCurrencyRealtime = async (nextCurrency: string) => {
+  const handleChangeCurrencyRealtime = async (
+    nextCurrency: string,
+  ): Promise<{ ok: boolean; error?: string }> => {
     const prevCurrency = settings.currencySymbol;
-    if (!nextCurrency || prevCurrency === nextCurrency) return;
+    if (!nextCurrency || prevCurrency === nextCurrency) return { ok: true };
+
+    const ctx = ensureWriteContext();
+    if (!ctx.ok) {
+      setCrmError(ctx.error);
+      showToast(ctx.error);
+      return ctx;
+    }
 
     let activeSnapshot = exchangeRates;
     if (Date.now() - exchangeRates.updatedAt > 60_000 || exchangeRates.source !== 'live') {
@@ -386,23 +440,53 @@ export default function App() {
       return updatedLead;
     });
 
-    if (convertedLeads.length > 0) {
-      setLeads(nextLeads);
-      if (authUser && isSupabaseConfigured) {
-        for (const item of convertedLeads) {
-          void upsertSupabaseLead(authUser.id, item, activeOrg?.id);
-        }
-      }
-    }
-
     const nextSettings: CrmSettings = {
       ...settings,
       currencySymbol: nextCurrency,
     };
-    persistSettingsImmediately(
+
+    const settingsRes = await upsertSupabaseSettings(
+      ctx.userId,
       nextSettings,
-      `Moeda convertida para ${nextCurrency} em tempo real.`,
+      ctx.orgId,
+      null,
+      ctx.productScope,
     );
+    if (!settingsRes.ok) {
+      const msg = `Erro ao guardar moeda no Supabase: ${settingsRes.error || 'falha desconhecida'}`;
+      setCrmError(msg);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const failedLeads: string[] = [];
+    for (const item of convertedLeads) {
+      const res = await upsertSupabaseLead(
+        ctx.userId,
+        item,
+        ctx.orgId,
+        null,
+        ctx.productScope,
+      );
+      if (!res.ok) {
+        failedLeads.push(`${item.name}: ${res.error || 'erro'}`);
+      }
+    }
+
+    if (failedLeads.length > 0) {
+      const msg = `Moeda guardada, mas falha ao converter ${failedLeads.length} lead(s) no Supabase: ${failedLeads[0]}`;
+      setCrmError(msg);
+      showToast(msg);
+      setSettings(nextSettings);
+      await syncRemoteCrmState(ctx.userId, ctx.orgId, ctx.productScope);
+      return { ok: false, error: msg };
+    }
+
+    setCrmError(null);
+    setLeads(nextLeads);
+    setSettings(nextSettings);
+    showToast(`Moeda convertida para ${nextCurrency} e guardada no Supabase.`);
+    return { ok: true };
   };
 
   const urgentCount = useMemo(() => {
@@ -471,99 +555,200 @@ export default function App() {
     [leads, selectedLeadId],
   );
 
-  const syncLeadClientRecord = (lead: Lead) => {
-    if (!authUser || !isSupabaseConfigured || !isRealOrganizationUuid(activeOrg?.id)) {
-      return;
-    }
+  const syncLeadClientRecord = async (
+    lead: Lead,
+    ctx: { userId: string; orgId: string; productScope: ProductScope },
+  ): Promise<{ ok: boolean; clientId: string; error?: string }> => {
     const clientId = lead.clientId || `cli-${lead.id}`;
-    void upsertSupabaseClient({
-      id: clientId,
-      organizationId: activeOrg.id,
-      createdByUserId: authUser.id,
-      name: lead.name,
-      primaryContactName: lead.contact || undefined,
-      phone: lead.phone,
-      email: lead.email,
-      status: lead.stage === 'Ganho' ? 'active' : lead.stage === 'Perdido' ? 'inactive' : 'prospect',
-      notes: lead.generalNotes,
-      createdAt: lead.createdAt,
-      updatedAt: lead.updatedAt,
-    });
+    const res = await upsertSupabaseClient(
+      {
+        id: clientId,
+        organizationId: ctx.orgId,
+        createdByUserId: ctx.userId,
+        name: lead.name,
+        primaryContactName: lead.contact || undefined,
+        phone: lead.phone,
+        email: lead.email,
+        status:
+          lead.stage === 'Ganho'
+            ? 'active'
+            : lead.stage === 'Perdido'
+              ? 'inactive'
+              : 'prospect',
+        notes: lead.generalNotes,
+        createdAt: lead.createdAt,
+        updatedAt: lead.updatedAt,
+      },
+      null,
+      ctx.productScope,
+    );
+    return { ok: res.ok, clientId, error: res.error };
   };
 
-  const handleCreateLead = (lead: Lead) => {
-    const clientId = isRealOrganizationUuid(activeOrg?.id)
-      ? lead.clientId || `cli-${lead.id}`
-      : lead.clientId;
+  const handleCreateLead = async (
+    lead: Lead,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const ctx = ensureWriteContext();
+    if (!ctx.ok) {
+      setCrmError(ctx.error);
+      showToast(ctx.error);
+      return ctx;
+    }
+
+    const clientRes = await syncLeadClientRecord(lead, ctx);
+    if (!clientRes.ok) {
+      const msg = `Erro ao gravar cliente no Supabase: ${clientRes.error || 'falha desconhecida'}`;
+      setCrmError(msg);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+
     const enrichedLead: Lead = {
       ...lead,
-      organizationId: activeOrg?.id || lead.organizationId,
-      clientId,
+      organizationId: ctx.orgId,
+      clientId: clientRes.clientId,
     };
-    setLeads((prev) => [enrichedLead, ...prev]);
-    if (authUser && isSupabaseConfigured) {
-      syncLeadClientRecord(enrichedLead);
-      void upsertSupabaseLead(authUser.id, enrichedLead, activeOrg?.id);
+
+    const leadRes = await upsertSupabaseLead(
+      ctx.userId,
+      enrichedLead,
+      ctx.orgId,
+      null,
+      ctx.productScope,
+    );
+    if (!leadRes.ok) {
+      const msg = `Erro ao gravar lead no Supabase: ${leadRes.error || 'falha desconhecida'}`;
+      setCrmError(msg);
+      showToast(msg);
+      return { ok: false, error: msg };
     }
-    showToast(`Lead "${lead.name}" adicionado ao funil.`);
+
+    setCrmError(null);
+    setLeads((prev) => [
+      enrichedLead,
+      ...prev.filter((l) => String(l.id) !== String(enrichedLead.id)),
+    ]);
+    showToast(`Lead "${lead.name}" gravado no Supabase.`);
+    return { ok: true };
   };
 
-  const handleUpdateLead = (updated: Lead) => {
+  const handleUpdateLead = async (
+    updated: Lead,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const ctx = ensureWriteContext();
+    if (!ctx.ok) {
+      setCrmError(ctx.error);
+      showToast(ctx.error);
+      return ctx;
+    }
+
+    const clientRes = await syncLeadClientRecord(updated, ctx);
+    if (!clientRes.ok) {
+      const msg = `Erro ao atualizar cliente no Supabase: ${clientRes.error || 'falha desconhecida'}`;
+      setCrmError(msg);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+
     const enriched: Lead = {
       ...updated,
-      organizationId: activeOrg?.id || updated.organizationId,
+      organizationId: ctx.orgId,
+      clientId: clientRes.clientId,
     };
+
+    const leadRes = await upsertSupabaseLead(
+      ctx.userId,
+      enriched,
+      ctx.orgId,
+      null,
+      ctx.productScope,
+    );
+    if (!leadRes.ok) {
+      const msg = `Erro ao atualizar lead no Supabase: ${leadRes.error || 'falha desconhecida'}`;
+      setCrmError(msg);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    setCrmError(null);
     setLeads((prev) =>
       prev.map((l) => (String(l.id) === String(enriched.id) ? enriched : l)),
     );
-    if (authUser && isSupabaseConfigured) {
-      syncLeadClientRecord(enriched);
-      void upsertSupabaseLead(authUser.id, enriched, activeOrg?.id);
-    }
+    return { ok: true };
   };
 
-  const handleDeleteLead = (leadId: string) => {
+  const handleDeleteLead = async (
+    leadId: string,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const ctx = ensureWriteContext();
+    if (!ctx.ok) {
+      setCrmError(ctx.error);
+      showToast(ctx.error);
+      return ctx;
+    }
+
     const target = leads.find((l) => String(l.id) === String(leadId));
+    const delRes = await deleteSupabaseLead(
+      ctx.userId,
+      leadId,
+      ctx.orgId,
+      null,
+      ctx.productScope,
+    );
+    if (!delRes.ok) {
+      const msg = `Erro ao eliminar lead no Supabase: ${delRes.error || 'falha desconhecida'}`;
+      setCrmError(msg);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    setCrmError(null);
     setLeads((prev) => prev.filter((l) => String(l.id) !== String(leadId)));
     setSelectedLeadId(null);
-    if (authUser && isSupabaseConfigured) {
-      void deleteSupabaseLead(authUser.id, leadId, activeOrg?.id);
-    }
     if (target) {
-      showToast(`Lead "${target.name}" eliminado.`);
+      showToast(`Lead "${target.name}" eliminado do Supabase.`);
+    }
+    return { ok: true };
+  };
+
+  const handleMoveStage = async (leadId: string, newStage: Stage) => {
+    const target = leads.find((l) => String(l.id) === String(leadId));
+    if (!target || target.stage === newStage) return;
+
+    const movedLead: Lead = {
+      ...target,
+      stage: newStage,
+      updatedAt: Date.now(),
+    };
+    const res = await handleUpdateLead(movedLead);
+    if (res.ok) {
+      showToast(`"${movedLead.name}" movido para ${newStage}.`);
     }
   };
 
-  const handleMoveStage = (leadId: string, newStage: Stage) => {
-    const now = Date.now();
-    let movedLead: Lead | null = null;
-    setLeads((prev) =>
-      prev.map((l) => {
-        if (String(l.id) === String(leadId) && l.stage !== newStage) {
-          movedLead = { ...l, stage: newStage, updatedAt: now };
-          return movedLead;
-        }
-        return l;
-      }),
-    );
-    if (movedLead && authUser && isSupabaseConfigured) {
-      syncLeadClientRecord(movedLead);
-      void upsertSupabaseLead(authUser.id, movedLead, activeOrg?.id);
-    }
-  };
-
-  const handleLogContact = (
+  const handleLogContact = async (
     leadId: string,
     channel: Channel,
     result: ContactResult,
     note: string,
     appointmentTs: number | null,
     clientContact?: Omit<ClientContact, 'id' | 'createdAt'>,
-  ) => {
-    const now = Date.now();
-    const targetLead = leads.find((l) => String(l.id) === String(leadId));
-    if (!targetLead) return;
+    leadOverride?: Lead,
+  ): Promise<{ ok: boolean; error?: string; updatedLead?: Lead }> => {
+    const ctx = ensureWriteContext();
+    if (!ctx.ok) {
+      setCrmError(ctx.error);
+      showToast(ctx.error);
+      return ctx;
+    }
 
+    const targetLead =
+      leadOverride || leads.find((l) => String(l.id) === String(leadId));
+    if (!targetLead) {
+      return { ok: false, error: 'Lead não encontrado.' };
+    }
+
+    const now = Date.now();
     const newEvent: LeadEvent = {
       id: `ev-${now}-${Math.random().toString(36).slice(2, 6)}`,
       t: now,
@@ -605,7 +790,7 @@ export default function App() {
 
     const updatedLead: Lead = {
       ...targetLead,
-      organizationId: activeOrg?.id || targetLead.organizationId,
+      organizationId: ctx.orgId,
       contact: targetLead.contact || addedContact?.name || '',
       phone: targetLead.phone || addedContact?.phone || '',
       email: targetLead.email || addedContact?.email,
@@ -618,71 +803,119 @@ export default function App() {
       events: [...targetLead.events, newEvent],
     };
 
-    setLeads((prev) =>
-      prev.map((l) => (String(l.id) === String(leadId) ? updatedLead : l)),
+    // Ordem estrita de FK: lead -> lead_event -> activity -> appointment
+    const leadRes = await upsertSupabaseLead(
+      ctx.userId,
+      updatedLead,
+      ctx.orgId,
+      null,
+      ctx.productScope,
     );
+    if (!leadRes.ok) {
+      const msg = `Erro ao gravar lead no Supabase: ${leadRes.error || 'falha desconhecida'}`;
+      setCrmError(msg);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
 
-    if (authUser && isSupabaseConfigured) {
-      void upsertSupabaseLead(authUser.id, updatedLead, activeOrg?.id);
-      void insertSupabaseEvent(authUser.id, leadId, newEvent, activeOrg?.id);
+    const evRes = await insertSupabaseEvent(ctx.userId, leadId, newEvent, ctx.orgId);
+    if (!evRes.ok) {
+      const msg = `Erro ao gravar evento de contacto no Supabase: ${evRes.error || 'falha desconhecida'}`;
+      setCrmError(msg);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
 
-      if (isRealOrganizationUuid(activeOrg?.id)) {
-        const actType =
-          channel === 'Chamada'
-            ? 'call'
-            : channel === 'WhatsApp'
-              ? 'whatsapp'
-              : channel === 'Email'
-                ? 'email'
-                : channel === 'Visita'
-                  ? 'visit'
-                  : 'note';
-        void upsertSupabaseActivity({
-          id: `act-${newEvent.id}`,
-          organizationId: activeOrg.id,
+    const actType =
+      channel === 'Chamada'
+        ? 'call'
+        : channel === 'WhatsApp'
+          ? 'whatsapp'
+          : channel === 'Email'
+            ? 'email'
+            : channel === 'Visita'
+              ? 'visit'
+              : 'note';
+    const actRes = await upsertSupabaseActivity(
+      {
+        id: `act-${newEvent.id}`,
+        organizationId: ctx.orgId,
+        leadId: targetLead.id,
+        clientId: targetLead.clientId,
+        assignedUserId: ctx.userId,
+        type: actType,
+        title: `${channel} · ${result} (${targetLead.name})`,
+        description: note || undefined,
+        status: 'completed',
+        priority: 'medium',
+        completedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      },
+      null,
+      ctx.productScope,
+    );
+    if (!actRes.ok) {
+      const msg = `Erro ao gravar atividade no Supabase: ${actRes.error || 'falha desconhecida'}`;
+      setCrmError(msg);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    if (result === 'Marcou' && appointmentTs !== null) {
+      const apptRes = await upsertSupabaseAppointment(
+        {
+          id: `appt-${newEvent.id}`,
+          organizationId: ctx.orgId,
           leadId: targetLead.id,
           clientId: targetLead.clientId,
-          assignedUserId: authUser.id,
-          type: actType,
-          title: `${channel} · ${result} (${targetLead.name})`,
+          organizerUserId: ctx.userId,
+          title: `Compromisso com ${targetLead.name}`,
           description: note || undefined,
-          status: 'completed',
-          priority: 'medium',
-          completedAt: now,
+          channel,
+          startsAt: appointmentTs,
+          status: 'scheduled',
           createdAt: now,
           updatedAt: now,
-        });
-
-        if (result === 'Marcou' && appointmentTs !== null) {
-          void upsertSupabaseAppointment({
-            id: `appt-${newEvent.id}`,
-            organizationId: activeOrg.id,
-            leadId: targetLead.id,
-            clientId: targetLead.clientId,
-            organizerUserId: authUser.id,
-            title: `Compromisso com ${targetLead.name}`,
-            description: note || undefined,
-            channel,
-            startsAt: appointmentTs,
-            status: 'scheduled',
-            createdAt: now,
-            updatedAt: now,
-          });
-        }
+        },
+        null,
+        ctx.productScope,
+      );
+      if (!apptRes.ok) {
+        const msg = `Erro ao gravar compromisso no Supabase: ${apptRes.error || 'falha desconhecida'}`;
+        setCrmError(msg);
+        showToast(msg);
+        return { ok: false, error: msg };
       }
     }
 
-    showToast(`Contacto registado e salvo (${channel}: ${result}).`);
+    setCrmError(null);
+    setLeads((prev) =>
+      prev.map((l) => (String(l.id) === String(leadId) ? updatedLead : l)),
+    );
+    showToast(`Contacto gravado no Supabase (${channel}: ${result}).`);
+    return { ok: true, updatedLead };
   };
 
-  const handleSaveClientContact = (
+  const handleSaveClientContact = async (
     leadId: string,
     clientContact: Omit<ClientContact, 'id' | 'createdAt'>,
-  ) => {
-    const now = Date.now();
-    const targetLead = leads.find((l) => String(l.id) === String(leadId));
-    if (!targetLead) return;
+    leadOverride?: Lead,
+  ): Promise<{ ok: boolean; error?: string; updatedLead?: Lead }> => {
+    const ctx = ensureWriteContext();
+    if (!ctx.ok) {
+      setCrmError(ctx.error);
+      showToast(ctx.error);
+      return ctx;
+    }
 
+    const targetLead =
+      leadOverride || leads.find((l) => String(l.id) === String(leadId));
+    if (!targetLead) {
+      return { ok: false, error: 'Lead não encontrado.' };
+    }
+
+    const now = Date.now();
     const created: ClientContact = {
       ...clientContact,
       id: `cc-${now}-${Math.random().toString(36).slice(2, 6)}`,
@@ -691,7 +924,7 @@ export default function App() {
 
     const updatedLead: Lead = {
       ...targetLead,
-      organizationId: activeOrg?.id || targetLead.organizationId,
+      organizationId: ctx.orgId,
       contact: targetLead.contact || created.name,
       phone: targetLead.phone || created.phone,
       email: targetLead.email || created.email,
@@ -699,22 +932,47 @@ export default function App() {
       updatedAt: now,
     };
 
+    const res = await upsertSupabaseLead(
+      ctx.userId,
+      updatedLead,
+      ctx.orgId,
+      null,
+      ctx.productScope,
+    );
+    if (!res.ok) {
+      const msg = `Erro ao gravar contacto do cliente no Supabase: ${res.error || 'falha desconhecida'}`;
+      setCrmError(msg);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    setCrmError(null);
     setLeads((prev) =>
       prev.map((l) => (String(l.id) === String(leadId) ? updatedLead : l)),
     );
-
-    if (authUser && isSupabaseConfigured) {
-      void upsertSupabaseLead(authUser.id, updatedLead, activeOrg?.id);
-    }
-
-    showToast(`Contacto "${created.name}" salvo em ${targetLead.name}.`);
+    showToast(`Contacto "${created.name}" gravado em ${targetLead.name}.`);
+    return { ok: true, updatedLead };
   };
 
-  const handleSaveContactNote = (leadId: string, note: string) => {
-    const now = Date.now();
-    const targetLead = leads.find((l) => String(l.id) === String(leadId));
-    if (!targetLead) return;
+  const handleSaveContactNote = async (
+    leadId: string,
+    note: string,
+    leadOverride?: Lead,
+  ): Promise<{ ok: boolean; error?: string; updatedLead?: Lead }> => {
+    const ctx = ensureWriteContext();
+    if (!ctx.ok) {
+      setCrmError(ctx.error);
+      showToast(ctx.error);
+      return ctx;
+    }
 
+    const targetLead =
+      leadOverride || leads.find((l) => String(l.id) === String(leadId));
+    if (!targetLead) {
+      return { ok: false, error: 'Lead não encontrado.' };
+    }
+
+    const now = Date.now();
     const newEvent: LeadEvent = {
       id: `ev-${now}-${Math.random().toString(36).slice(2, 6)}`,
       t: now,
@@ -726,66 +984,85 @@ export default function App() {
 
     const updatedLead: Lead = {
       ...targetLead,
-      organizationId: activeOrg?.id || targetLead.organizationId,
+      organizationId: ctx.orgId,
       updatedAt: now,
       events: [...targetLead.events, newEvent],
     };
 
+    const leadRes = await upsertSupabaseLead(
+      ctx.userId,
+      updatedLead,
+      ctx.orgId,
+      null,
+      ctx.productScope,
+    );
+    if (!leadRes.ok) {
+      const msg = `Erro ao gravar lead no Supabase: ${leadRes.error || 'falha desconhecida'}`;
+      setCrmError(msg);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const evRes = await insertSupabaseEvent(ctx.userId, leadId, newEvent, ctx.orgId);
+    if (!evRes.ok) {
+      const msg = `Erro ao gravar nota no Supabase: ${evRes.error || 'falha desconhecida'}`;
+      setCrmError(msg);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const actRes = await upsertSupabaseActivity(
+      {
+        id: `act-${newEvent.id}`,
+        organizationId: ctx.orgId,
+        leadId: targetLead.id,
+        clientId: targetLead.clientId,
+        assignedUserId: ctx.userId,
+        type: 'note',
+        title: `Nota em ${targetLead.name}`,
+        description: note,
+        status: 'completed',
+        priority: 'low',
+        completedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      },
+      null,
+      ctx.productScope,
+    );
+    if (!actRes.ok) {
+      const msg = `Erro ao gravar atividade da nota no Supabase: ${actRes.error || 'falha desconhecida'}`;
+      setCrmError(msg);
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    setCrmError(null);
     setLeads((prev) =>
       prev.map((l) => (String(l.id) === String(leadId) ? updatedLead : l)),
     );
-
-    if (authUser && isSupabaseConfigured) {
-      void upsertSupabaseLead(authUser.id, updatedLead, activeOrg?.id);
-      void insertSupabaseEvent(authUser.id, leadId, newEvent, activeOrg?.id);
-      if (isRealOrganizationUuid(activeOrg?.id)) {
-        void upsertSupabaseActivity({
-          id: `act-${newEvent.id}`,
-          organizationId: activeOrg.id,
-          leadId: targetLead.id,
-          clientId: targetLead.clientId,
-          assignedUserId: authUser.id,
-          type: 'note',
-          title: `Nota em ${targetLead.name}`,
-          description: note,
-          status: 'completed',
-          priority: 'low',
-          completedAt: now,
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
-    }
-
-    showToast('Nota do contacto salva no histórico.');
+    showToast('Nota do contacto gravada no Supabase.');
+    return { ok: true, updatedLead };
   };
 
   const handleAuthenticated = (user: AuthUser) => {
     setAuthUser(user);
-    if (!isSupabaseConfigured) {
-      try {
-        localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(user));
-      } catch {
-        // Ignore storage quota errors
-      }
-    }
     if (user.name) {
       setSettings((prev) => ({ ...prev, sellerName: user.name }));
     }
   };
 
   const handleLogout = () => {
+    sharedRealtimeManager.unsubscribeAll();
     setAuthUser(null);
     setActiveOrg(null);
     setLeads([]);
+    setSettings(DEFAULT_SETTINGS);
+    setCrmError(null);
+    setCrmLoading(false);
     setSelectedLeadId(null);
     if (supabase && isSupabaseConfigured) {
       void supabase.auth.signOut();
-    }
-    try {
-      localStorage.removeItem(STORAGE_SESSION_KEY);
-    } catch {
-      // Ignore storage errors
     }
   };
 
@@ -794,7 +1071,7 @@ export default function App() {
     setNewLeadOpen(true);
   };
 
-  const handleApplyCrmMutations = (mutations: CrmAiMutation[]) => {
+  const handleApplyCrmMutations = async (mutations: CrmAiMutation[]) => {
     const validChannels: Channel[] = ['Chamada', 'WhatsApp', 'Visita', 'Email', 'Nota'];
     const validResults: ContactResult[] = [
       'Atendeu',
@@ -805,6 +1082,8 @@ export default function App() {
       'Recusou',
       'Nota guardada',
     ];
+
+    const workingLeads = [...leads];
 
     for (const mut of mutations) {
       if (mut.type === 'create_lead') {
@@ -829,39 +1108,65 @@ export default function App() {
           events: [],
           next: null,
         };
-        handleCreateLead(created);
+        const res = await handleCreateLead(created);
+        if (res.ok) {
+          workingLeads.unshift({
+            ...created,
+            organizationId: activeOrg?.id,
+            clientId: `cli-${created.id}`,
+          });
+        }
       } else if (mut.type === 'log_event') {
         const target =
-          leads.find((l) => String(l.id) === String(mut.leadId)) ||
-          leads.find((l) => l.name.toLowerCase() === mut.leadName.toLowerCase());
+          workingLeads.find((l) => String(l.id) === String(mut.leadId)) ||
+          workingLeads.find((l) => l.name.toLowerCase() === mut.leadName.toLowerCase());
         if (target) {
           const ch: Channel = validChannels.includes(mut.channel as Channel)
             ? (mut.channel as Channel)
             : 'Nota';
-          const res: ContactResult = validResults.includes(mut.result as ContactResult)
+          const resType: ContactResult = validResults.includes(mut.result as ContactResult)
             ? (mut.result as ContactResult)
             : 'Nota guardada';
-          if (ch === 'Nota' && res === 'Nota guardada') {
-            handleSaveContactNote(target.id, mut.note);
-          } else {
-            handleLogContact(target.id, ch, res, mut.note, mut.appointmentTs ?? null);
+          const out =
+            ch === 'Nota' && resType === 'Nota guardada'
+              ? await handleSaveContactNote(target.id, mut.note, target)
+              : await handleLogContact(
+                  target.id,
+                  ch,
+                  resType,
+                  mut.note,
+                  mut.appointmentTs ?? null,
+                  undefined,
+                  target,
+                );
+          if (out.ok && out.updatedLead) {
+            const idx = workingLeads.findIndex((l) => l.id === target.id);
+            if (idx >= 0) workingLeads[idx] = out.updatedLead;
           }
         }
       } else if (mut.type === 'add_contact') {
         const target =
-          leads.find((l) => String(l.id) === String(mut.leadId)) ||
-          leads.find((l) => l.name.toLowerCase() === mut.leadName.toLowerCase());
+          workingLeads.find((l) => String(l.id) === String(mut.leadId)) ||
+          workingLeads.find((l) => l.name.toLowerCase() === mut.leadName.toLowerCase());
         if (target) {
           const ch: Channel = validChannels.includes(mut.preferredChannel as Channel)
             ? (mut.preferredChannel as Channel)
             : 'WhatsApp';
-          handleSaveClientContact(target.id, {
-            name: mut.contactName,
-            phone: mut.phone,
-            email: mut.email,
-            role: mut.role,
-            preferredChannel: ch,
-          });
+          const out = await handleSaveClientContact(
+            target.id,
+            {
+              name: mut.contactName,
+              phone: mut.phone,
+              email: mut.email,
+              role: mut.role,
+              preferredChannel: ch,
+            },
+            target,
+          );
+          if (out.ok && out.updatedLead) {
+            const idx = workingLeads.findIndex((l) => l.id === target.id);
+            if (idx >= 0) workingLeads[idx] = out.updatedLead;
+          }
         }
       }
     }
@@ -884,6 +1189,38 @@ export default function App() {
         agendaCount={agendaCount}
       />
 
+      {(crmLoading || crmError) && (
+        <div className="mx-auto max-w-[1440px] px-4 pt-3 sm:px-6">
+          {crmError ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C2410C]/40 bg-[#FDEADF] px-4 py-2.5 text-xs font-semibold text-[#9A3412] dark:border-[#F08A55]/40 dark:bg-[#3A2316] dark:text-[#FED7AA]"
+            >
+              <span>{crmError}</span>
+              {authUser && activeOrg?.id && isSupabaseConfigured && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void syncRemoteCrmState(
+                      authUser.id,
+                      activeOrg.id,
+                      activeProductScope,
+                    );
+                  }}
+                  className="cursor-pointer rounded-md border border-[#9A3412]/30 px-2.5 py-1 text-[11px] font-bold hover:bg-[#9A3412]/10 dark:border-[#FED7AA]/30"
+                >
+                  Tentar novamente
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] px-4 py-2 text-xs font-medium text-[#6a381f]/80 dark:border-[#ffffb3]/20 dark:bg-[#24140b] dark:text-[#ffffb3]/80">
+              A sincronizar dados com o Supabase...
+            </div>
+          )}
+        </div>
+      )}
+
       {view !== 'ai' && view !== 'comunicacao' && (
         <>
           <TodaySummary
@@ -898,18 +1235,13 @@ export default function App() {
             products={availableProducts}
             sources={availableSources}
             theme={settings.theme}
-            onToggleTheme={() =>
-              setSettings((prev) => {
-                const nextSettings: CrmSettings = {
-                  ...prev,
-                  theme: prev.theme === 'dark' ? 'light' : 'dark',
-                };
-                if (authUser && isSupabaseConfigured) {
-                  void upsertSupabaseSettings(authUser.id, nextSettings, activeOrg?.id);
-                }
-                return nextSettings;
-              })
-            }
+            onToggleTheme={() => {
+              const nextSettings: CrmSettings = {
+                ...settings,
+                theme: settings.theme === 'dark' ? 'light' : 'dark',
+              };
+              void persistSettingsImmediately(nextSettings);
+            }}
             onExportCsv={() => {
               exportLeadsToCsv(filteredLeads, settings);
               showToast('Ficheiro CSV exportado.');
@@ -926,7 +1258,9 @@ export default function App() {
           leads={filteredLeads}
           settings={settings}
           onSelectLead={setSelectedLeadId}
-          onMoveStage={handleMoveStage}
+          onMoveStage={(leadId, newStage) => {
+            void handleMoveStage(leadId, newStage);
+          }}
           onOpenNewLeadWithStage={handleOpenNewLead}
         />
       )}
@@ -962,6 +1296,7 @@ export default function App() {
         <CommunicationCenter
           authUser={authUser}
           organizationId={activeOrg?.id}
+          productScope={activeProductScope}
           leads={leads}
         />
       )}
@@ -970,11 +1305,14 @@ export default function App() {
         <AiWorkspace
           authUser={authUser}
           organizationId={activeOrg?.id}
+          productScope={activeProductScope}
           leads={leads}
           settings={settings}
           activeView={view}
           isSupabaseClientConfigured={isSupabaseConfigured}
-          onApplyCrmMutations={handleApplyCrmMutations}
+          onApplyCrmMutations={(mutations) => {
+            void handleApplyCrmMutations(mutations);
+          }}
         />
       )}
 
@@ -1007,12 +1345,12 @@ export default function App() {
           void handleRefreshRates();
         }}
         onClose={() => setSettingsOpen(false)}
-        onUpdateSettings={(next, feedbackMessage) => {
-          persistSettingsImmediately(next, feedbackMessage);
-        }}
-        onChangeCurrencyRealtime={(nextCurrency) => {
-          void handleChangeCurrencyRealtime(nextCurrency);
-        }}
+        onUpdateSettings={(next, feedbackMessage) =>
+          persistSettingsImmediately(next, feedbackMessage)
+        }
+        onChangeCurrencyRealtime={(nextCurrency) =>
+          handleChangeCurrencyRealtime(nextCurrency)
+        }
         onLogout={handleLogout}
       />
 

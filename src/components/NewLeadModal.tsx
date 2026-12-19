@@ -8,7 +8,7 @@ interface NewLeadModalProps {
   defaultStage: Stage;
   settings: CrmSettings;
   onClose: () => void;
-  onCreateLead: (lead: Lead) => void;
+  onCreateLead: (lead: Lead) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export function NewLeadModal({
@@ -30,6 +30,7 @@ export function NewLeadModal({
   const [nextLabel, setNextLabel] = useState('');
   const [nextWhen, setNextWhen] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -45,12 +46,14 @@ export function NewLeadModal({
     setNextLabel('');
     setNextWhen('');
     setError(null);
+    setSaving(false);
   }, [isOpen, defaultStage, settings.products, settings.sources]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
     if (!name.trim()) {
       setError('Indique o nome da empresa ou cliente.');
       return;
@@ -94,8 +97,18 @@ export function NewLeadModal({
       next: nextAction,
     };
 
-    onCreateLead(newLead);
-    onClose();
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await onCreateLead(newLead);
+      if (res.ok) {
+        onClose();
+      } else {
+        setError(res.error || 'Erro ao gravar lead no Supabase.');
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -349,15 +362,17 @@ export function NewLeadModal({
             <button
               type="button"
               onClick={onClose}
-              className="min-h-[44px] cursor-pointer rounded-lg border border-[#6a381f]/25 px-4 text-sm font-medium text-[#6a381f] hover:bg-[#f4f49e] dark:border-[#ffffb3]/25 dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+              disabled={saving}
+              className="min-h-[44px] cursor-pointer rounded-lg border border-[#6a381f]/25 px-4 text-sm font-medium text-[#6a381f] hover:bg-[#f4f49e] disabled:opacity-50 dark:border-[#ffffb3]/25 dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              className="min-h-[44px] cursor-pointer rounded-lg bg-[#6a381f] px-5 text-sm font-semibold text-[#ffffb3] hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f] dark:hover:bg-[#f4f49e]"
+              disabled={saving}
+              className="min-h-[44px] cursor-pointer rounded-lg bg-[#6a381f] px-5 text-sm font-semibold text-[#ffffb3] hover:bg-[#532a16] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#ffffb3] dark:text-[#6a381f] dark:hover:bg-[#f4f49e]"
             >
-              Guardar lead
+              {saving ? 'A guardar...' : 'Guardar lead'}
             </button>
           </div>
         </form>

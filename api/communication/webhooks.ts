@@ -39,10 +39,23 @@ export default async function handler(
       );
     }
     if (hook === 'voice-turn') {
-      return handleTwilioVoiceTurnWebhookHttp(req.body, base, req.query);
+      return handleTwilioVoiceTurnWebhookHttp(
+        req.body,
+        base,
+        req.query,
+        undefined,
+        headers,
+        fullUrl,
+      );
     }
     if (hook === 'voice-status') {
-      return handleTwilioVoiceStatusWebhookHttp(req.body, req.query);
+      return handleTwilioVoiceStatusWebhookHttp(
+        req.body,
+        req.query,
+        undefined,
+        headers,
+        fullUrl,
+      );
     }
     return handleTwilioWhatsappWebhookHttp(
       req.body,
