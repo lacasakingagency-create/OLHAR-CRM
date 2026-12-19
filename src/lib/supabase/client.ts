@@ -306,6 +306,7 @@ export async function ensureUserWorkspaceOrganization(
   displayName?: string,
   email?: string,
   clientOverride?: SupabaseClient | null,
+  options?: { autoCreatePersonal?: boolean },
 ): Promise<{
   activeOrganization: OrganizationSummary | null;
   organizations: OrganizationSummary[];
@@ -335,6 +336,13 @@ export async function ensureUserWorkspaceOrganization(
   const orgs = orgRes.organizations;
 
   if (orgs.length === 0) {
+    if (options?.autoCreatePersonal === false) {
+      return {
+        activeOrganization: null,
+        organizations: [],
+        schemaReady: true,
+      };
+    }
     const label = displayName?.trim() || (email ? email.split('@')[0] : 'Workspace');
     const created = await createWorkspaceOrganization(
       {

@@ -5,12 +5,18 @@ import { KanbanBoard } from './components/KanbanBoard';
 import { LeadDrawer } from './components/LeadDrawer';
 import { LeadsTableView } from './components/LeadsTableView';
 import { NewLeadModal } from './components/NewLeadModal';
+import { OlharOrgBootstrapBanner } from './components/OlharOrgBootstrapBanner';
 import { SettingsModal } from './components/SettingsModal';
 import { TodayAgendaView } from './components/TodayAgendaView';
 import { TodaySummary } from './components/TodaySummary';
 import { Toolbar } from './components/Toolbar';
 import { TopBar } from './components/TopBar';
 import { DEFAULT_SETTINGS, STAGES } from './data/initialData';
+import {
+  BootstrapExecutionResult,
+  findExistingOlharOrganization,
+  isBootstrapOwner,
+} from './features/admin/olharBootstrap';
 import { AiWorkspace } from './features/ai/components/AiWorkspace';
 import { CrmAiMutation } from './features/ai/types/ai';
 import { CommunicationCenter } from './features/communication/components/CommunicationCenter';
@@ -72,6 +78,9 @@ const LEGACY_LOCAL_KEYS = [
 export default function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [activeOrg, setActiveOrg] = useState<OrganizationSummary | null>(null);
+  const [userOrgs, setUserOrgs] = useState<OrganizationSummary[]>([]);
+  const [bootstrapResult, setBootstrapResult] = useState<BootstrapExecutionResult | null>(null);
+  const [bootstrapDismissed, setBootstrapDismissed] = useState(false);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [settings, setSettings] = useState<CrmSettings>(DEFAULT_SETTINGS);
   const [view, setView] = useState<ViewMode>('funil');
@@ -138,6 +147,9 @@ export default function App() {
         sharedRealtimeManager.unsubscribeAll();
         setAuthUser(null);
         setActiveOrg(null);
+        setUserOrgs([]);
+        setBootstrapResult(null);
+        setBootstrapDismissed(false);
         setLeads([]);
         setSettings(DEFAULT_SETTINGS);
         setCrmError(null);
@@ -209,12 +221,17 @@ export default function App() {
     const bootstrapAndSync = async () => {
       setCrmLoading(true);
       setCrmError(null);
+      const isOwnerBootstrapUser = isBootstrapOwner(authUser.id);
       const workspace = await ensureUserWorkspaceOrganization(
         authUser.id,
         authUser.name,
         authUser.identifier,
+        null,
+        { autoCreatePersonal: !isOwnerBootstrapUser },
       );
       if (!active) return;
+
+      setUserOrgs(workspace.organizations);
 
       if (!workspace.schemaReady) {
         const msg =
@@ -232,11 +249,15 @@ export default function App() {
         await syncRemoteCrmState(authUser.id, resolvedOrg.id, scope);
       } else {
         setCrmLoading(false);
-        const msg =
-          workspace.error ||
-          'Não foi possível resolver a organização ativa no Supabase. Nenhuma alteração será gravada em memória.';
-        setCrmError(msg);
-        setToast(msg);
+        if (isOwnerBootstrapUser && workspace.schemaReady && !workspace.error) {
+          setCrmError(null);
+        } else {
+          const msg =
+            workspace.error ||
+            'Não foi possível resolver a organização ativa no Supabase. Nenhuma alteração será gravada em memória.';
+          setCrmError(msg);
+          setToast(msg);
+        }
       }
     };
 
@@ -1058,11 +1079,46 @@ export default function App() {
     setActiveOrg(null);
     setLeads([]);
     setSettings(DEFAULT_SETTINGS);
+    setUserOrgs([]);
+    setBootstrapResult(null);
+    setBootstrapDismissed(false);
     setCrmError(null);
     setCrmLoading(false);
     setSelectedLeadId(null);
     if (supabase && isSupabaseConfigured) {
       void supabase.auth.signOut();
+    }
+  };
+
+  const existingOlharOrg = useMemo(
+    () => findExistingOlharOrganization(userOrgs),
+    [userOrgs],
+  );
+
+  const showOlharBootstrapBanner = Boolean(
+    isSupabaseConfigured &&
+      authUser &&
+      isBootstrapOwner(authUser.id) &&
+      !bootstrapDismissed &&
+      (!existingOlharOrg || bootstrapResult),
+  );
+
+  const handleBootstrapResult = async (result: BootstrapExecutionResult) => {
+    setBootstrapResult(result);
+    if (result.organizations && result.organizations.length > 0) {
+      setUserOrgs(result.organizations);
+    }
+    if (result.organization && result.organizationId && authUser) {
+      setActiveOrg(result.organization);
+      setCrmError(null);
+      await syncRemoteCrmState(authUser.id, result.organizationId, 'olhar-crm');
+      setToast(
+        result.alreadyExists
+          ? 'Organização OLHAR CRM selecionada como organização ativa.'
+          : 'Organização OLHAR CRM criada e selecionada como organização ativa.',
+      );
+    } else if (result.error) {
+      setToast(result.error);
     }
   };
 
@@ -1188,6 +1244,19 @@ export default function App() {
         urgentCount={urgentCount}
         agendaCount={agendaCount}
       />
+
+      {showOlharBootstrapBanner && authUser && (
+        <OlharOrgBootstrapBanner
+          authenticatedEmail={authUser.identifier}
+          authenticatedUserId={authUser.id}
+          result={bootstrapResult}
+          hasExistingOrg={Boolean(existingOlharOrg)}
+          onResult={(res) => {
+            void handleBootstrapResult(res);
+          }}
+          onDismiss={() => setBootstrapDismissed(true)}
+        />
+      )}
 
       {(crmLoading || crmError) && (
         <div className="mx-auto max-w-[1440px] px-4 pt-3 sm:px-6">

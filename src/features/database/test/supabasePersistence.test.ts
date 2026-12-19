@@ -26,6 +26,11 @@ import {
   upsertSupabaseSettings,
 } from '../../../lib/supabase';
 import {
+  createAndValidateOlharOrganization,
+  OLHAR_BOOTSTRAP_OWNER_EMAIL,
+  OLHAR_BOOTSTRAP_OWNER_ID,
+} from '../../admin/olharBootstrap';
+import {
   handleGetConversations,
   handlePostChat,
 } from '../../../server/ai/httpRouter';
@@ -1298,4 +1303,120 @@ test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org erro
     () => failingRepo.syncSnapshotToDb(freshStore, orgId, 'olhar-crm'),
     /FK violation/i,
   );
+});
+
+test('Bootstrap OLHAR CRM: bloqueia não-proprietário, evita duplicados/concorrência e valida 13 verificações pós-RPC', async () => {
+  const db = createRelationalPostgresSim();
+  const otherId = '77777777-7777-4777-8777-777777777777';
+
+  registerAuthUserSim(db, {
+    id: OLHAR_BOOTSTRAP_OWNER_ID,
+    email: OLHAR_BOOTSTRAP_OWNER_EMAIL,
+    fullName: 'Proprietário OLHAR',
+  });
+  registerAuthUserSim(db, {
+    id: otherId,
+    email: 'outro@empresa.ao',
+    fullName: 'Outro Utilizador',
+  });
+
+  const makeAuthWrappedClient = (
+    uid: string,
+    hooks?: { onRpc?: (fnName: string, args: Record<string, unknown>) => void },
+  ) => {
+    const base = createRlsSupabaseClient(db, uid);
+    const nineSlugs = [
+      'olhar-orchestrator',
+      'olhar-sales',
+      'olhar-marketing',
+      'olhar-support',
+      'olhar-finance',
+      'olhar-intelligence',
+      'olhar-management',
+      'olhar-prospecting',
+      'olhar-automation',
+    ];
+    return {
+      auth: {
+        getSession: async () => ({
+          data: { session: { user: { id: uid } } },
+          error: null,
+        }),
+      },
+      from: (table: string) => base.from(table),
+      rpc: async (fnName: string, args: Record<string, unknown>) => {
+        hooks?.onRpc?.(fnName, args);
+        const res = await base.rpc(fnName, args);
+        if (fnName === 'create_organization_with_owner' && res.data && !res.error) {
+          const orgId = String(res.data);
+          // Simula created_by e trigger trg_org_seed_ai da BD real (9 agentes + política padrão)
+          const org = db.organizations.find((o) => o.id === orgId);
+          if (org) org.created_by = uid;
+          for (const slug of nineSlugs) {
+            db.ai_agents.push({
+              id: crypto.randomUUID(),
+              organization_id: orgId,
+              product_scope: String(args.p_product_scope || 'olhar-crm'),
+              slug,
+              name: slug,
+              created_at: new Date().toISOString(),
+            });
+          }
+        }
+        return res;
+      },
+    } as unknown as SupabaseClient;
+  };
+
+  // 1. autoCreatePersonal: false não cria organização pessoal automaticamente
+  const ownerClientNoAuto = makeAuthWrappedClient(OLHAR_BOOTSTRAP_OWNER_ID);
+  const wsNoAuto = await ensureUserWorkspaceOrganization(
+    OLHAR_BOOTSTRAP_OWNER_ID,
+    'Proprietário OLHAR',
+    OLHAR_BOOTSTRAP_OWNER_EMAIL,
+    ownerClientNoAuto,
+    { autoCreatePersonal: false },
+  );
+  assert.equal(wsNoAuto.schemaReady, true);
+  assert.equal(wsNoAuto.activeOrganization, null);
+  assert.equal(db.organizations.length, 0);
+
+  // 2. Outro utilizador é bloqueado
+  const otherClient = makeAuthWrappedClient(otherId);
+  const deniedRes = await createAndValidateOlharOrganization(otherClient);
+  assert.equal(deniedRes.ok, false);
+  assert.match(deniedRes.error || '', /acesso negado/i);
+  assert.equal(db.organizations.length, 0);
+
+  // 3. Proprietário cria OLHAR CRM com concorrência (2 cliques simultâneos -> 1 chamada RPC)
+  const rpcCalls: Array<{ fnName: string; args: Record<string, unknown> }> = [];
+  const ownerClient = makeAuthWrappedClient(OLHAR_BOOTSTRAP_OWNER_ID, {
+    onRpc: (fnName, args) => rpcCalls.push({ fnName, args }),
+  });
+
+  const [res1, res2] = await Promise.all([
+    createAndValidateOlharOrganization(ownerClient),
+    createAndValidateOlharOrganization(ownerClient),
+  ]);
+  assert.equal(rpcCalls.length, 1, 'Lock de concorrência deve executar a RPC apenas uma vez');
+  assert.equal(rpcCalls[0].fnName, 'create_organization_with_owner');
+  assert.deepEqual(rpcCalls[0].args, {
+    p_name: 'OLHAR CRM',
+    p_slug: 'olhar-crm',
+    p_product_scope: 'olhar-crm',
+    p_is_personal: false,
+  });
+
+  assert.equal(res1.ok, true);
+  assert.equal(res2.ok, true);
+  assert.equal(res1.organizationId, res2.organizationId);
+  assert.equal(res1.checks.length, 13);
+  assert.ok(res1.checks.every((c) => c.ok), `Todas as 13 verificações devem passar: ${JSON.stringify(res1.checks.filter((c) => !c.ok))}`);
+
+  // 4. Nova tentativa após criação deteta organização existente e não chama RPC novamente
+  const secondRun = await createAndValidateOlharOrganization(ownerClient);
+  assert.equal(secondRun.ok, true);
+  assert.equal(secondRun.alreadyExists, true);
+  assert.equal(secondRun.organizationId, res1.organizationId);
+  assert.equal(rpcCalls.length, 1, 'Não deve chamar RPC quando OLHAR CRM já existe');
 });
