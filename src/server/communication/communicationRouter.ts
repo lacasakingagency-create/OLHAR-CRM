@@ -1,25 +1,25 @@
 import { z } from 'zod';
-import { AgentId, IsolatedLeadRecord } from '../../features/ai/types/ai';
-import {
+import { AgentId, IsolatedLeadRecord } from '../../features/ai/types/ai.js';
+import type {
   CommChannelType,
   CommLanguage,
   ProductScope,
-} from '../../features/communication/types/communication';
-import { ApiResponseShape, RouterRuntimeOptions } from '../ai/httpRouter';
+} from '../../features/communication/types/communication.js';
+import type { ApiResponseShape, RouterRuntimeOptions } from '../ai/httpRouter.js';
 import {
   getSupabaseServerConfig,
   redactSensitiveText,
   RequestAuthContext,
   sharedHttpRateLimiter,
   verifyServerRequestAuth,
-} from '../auth/authMiddleware';
+} from '../auth/authMiddleware.js';
 import {
   AiCommunicationEngine,
   sharedCommunicationEngine,
-} from './communicationEngine';
-import { SupabaseCommunicationRepository } from './supabaseCommunicationRepo';
-import { getTwilioServerCredentials } from './twilioClient';
-import { normalizePhoneE164 } from './twilioSecurity';
+} from './communicationEngine.js';
+import { SupabaseCommunicationRepository } from './supabaseCommunicationRepo.js';
+import { getTwilioServerCredentials } from './twilioClient.js';
+import { normalizePhoneE164 } from './twilioSecurity.js';
 
 function resolveCommRepo(
   authContext: RequestAuthContext,

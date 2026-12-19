@@ -1,9 +1,9 @@
 import {
   runVercelEndpoint,
-  VercelRequestLike,
-  VercelResponseLike,
-} from '../../src/server/ai/vercelAdapter';
-import { handlePostCommunicationUnifiedAction } from '../../src/server/communication/communicationRouter';
+  type VercelRequestLike,
+  type VercelResponseLike,
+} from '../../src/server/ai/vercelAdapter.js';
+import { handlePostCommunicationUnifiedAction } from '../../src/server/communication/communicationRouter.js';
 
 export default async function handler(
   req: VercelRequestLike,

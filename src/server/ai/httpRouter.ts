@@ -3,7 +3,7 @@ import {
   AgentId,
   AgentWithRuntime,
   LivePlatformSnapshot,
-} from '../../features/ai/types/ai';
+} from '../../features/ai/types/ai.js';
 import {
   getSupabaseServerConfig,
   isSupabaseAuthRequired,
@@ -13,20 +13,20 @@ import {
   sharedHttpRateLimiter,
   SlidingWindowRateLimiter,
   verifyServerRequestAuth,
-} from '../auth/authMiddleware';
-import { executeOlharChat, OrchestrationError } from '../orchestration/orchestrator';
+} from '../auth/authMiddleware.js';
+import { executeOlharChat, OrchestrationError } from '../orchestration/orchestrator.js';
 import {
   AiModelProvider,
   getActiveServerProviderInfo,
   synthesizeSpeechServer,
   transcribeAudioServer,
-} from '../providers/aiProvider';
-import { OLHAR_AGENTS } from './agents/definitions';
-import { INNGEST_FUNCTION_SPECS } from './inngestContracts';
-import { sharedIsolatedTestRepo } from './isolatedTestStore';
-import { sharedLiveWorkspaceRepo } from './liveWorkspaceStore';
-import { AiPersistenceRepository } from './supabaseContracts';
-import { SupabasePersistenceError } from './supabaseRepository';
+} from '../providers/aiProvider.js';
+import { OLHAR_AGENTS } from './agents/definitions.js';
+import { INNGEST_FUNCTION_SPECS } from './inngestContracts.js';
+import { sharedIsolatedTestRepo } from './isolatedTestStore.js';
+import { sharedLiveWorkspaceRepo } from './liveWorkspaceStore.js';
+import type { AiPersistenceRepository } from './supabaseContracts.js';
+import { SupabasePersistenceError } from './supabaseRepository.js';
 
 const agentIdSchema = z.enum([
   'olhar-orchestrator',
@@ -85,7 +85,7 @@ export interface ApiResponseShape {
   rawBody?: string;
 }
 
-import type { SupabaseCommunicationRepository } from '../communication/supabaseCommunicationRepo';
+import type { SupabaseCommunicationRepository } from '../communication/supabaseCommunicationRepo.js';
 
 export interface RouterRuntimeOptions {
   headers?: Record<string, string | string[] | undefined>;

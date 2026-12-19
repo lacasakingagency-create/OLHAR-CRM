@@ -1,9 +1,9 @@
-import {
+import type {
   AgentDefinition,
   AiExecutionPolicy,
   ExecutionMode,
   IsolatedOrgContext,
-} from '../../features/ai/types/ai';
+} from '../../features/ai/types/ai.js';
 
 export interface PolicyEvaluationResult {
   allowed: boolean;

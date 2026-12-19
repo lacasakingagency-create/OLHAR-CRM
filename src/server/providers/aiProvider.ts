@@ -1,7 +1,7 @@
-import { GoogleGenAI } from '@google/genai';
-import OpenAI from 'openai';
-import { AgentId, AiLanguage, ProviderOrigin } from '../../features/ai/types/ai';
-import { redactSensitiveText } from '../auth/authMiddleware';
+import type { GoogleGenAI } from '@google/genai';
+import type OpenAI from 'openai';
+import { AgentId, AiLanguage, ProviderOrigin } from '../../features/ai/types/ai.js';
+import { redactSensitiveText } from '../auth/authMiddleware.js';
 
 export const ALLOWED_OPENAI_MODELS = [
   'gpt-4o-mini',
@@ -88,11 +88,12 @@ let cachedGeminiKey = '';
 let sharedGeminiClient: GoogleGenAI | null = null;
 let sharedAudioGeminiClient: GoogleGenAI | null = null;
 
-function getGeminiClients(apiKey: string): {
+async function getGeminiClients(apiKey: string): Promise<{
   ai: GoogleGenAI;
   audioAi: GoogleGenAI;
-} {
+}> {
   if (!sharedGeminiClient || !sharedAudioGeminiClient || cachedGeminiKey !== apiKey) {
+    const { GoogleGenAI } = await import('@google/genai');
     cachedGeminiKey = apiKey;
     sharedGeminiClient = new GoogleGenAI({
       apiKey,
@@ -120,7 +121,7 @@ export class GeminiServerProvider implements AiModelProvider {
       throw new Error('Execução cancelada pelo utilizador.');
     }
 
-    const { ai } = getGeminiClients(this.apiKey);
+    const { ai } = await getGeminiClients(this.apiKey);
 
     const historyBlock =
       input.conversationHistory.length > 0
@@ -240,10 +241,19 @@ export class GeminiServerProvider implements AiModelProvider {
 
 export class OpenAiServerProvider implements AiModelProvider {
   readonly origin = 'openai' as const;
-  private client: OpenAI;
+  private readonly apiKey: string;
+  private client: OpenAI | null = null;
 
   constructor(apiKey: string) {
-    this.client = new OpenAI({ apiKey });
+    this.apiKey = apiKey;
+  }
+
+  private async getClient(): Promise<OpenAI> {
+    if (!this.client) {
+      const { default: OpenAI } = await import('openai');
+      this.client = new OpenAI({ apiKey: this.apiKey });
+    }
+    return this.client;
   }
 
   async generate(input: ProviderGenerationInput): Promise<ProviderGenerationOutput> {
@@ -263,7 +273,8 @@ export class OpenAiServerProvider implements AiModelProvider {
     );
 
     try {
-      const response = await this.client.chat.completions.create(
+      const client = await this.getClient();
+      const response = await client.chat.completions.create(
         {
           model: safeModel,
           max_tokens: safeMaxTokens,
@@ -406,6 +417,7 @@ export async function transcribeAudioServer(params: {
           ? 'wav'
           : 'webm';
 
+    const { default: OpenAI } = await import('openai');
     const client = new OpenAI({ apiKey: openAiKey });
     const file = await OpenAI.toFile(params.audioBuffer, `voice.${ext}`, {
       type: params.mimeType,
@@ -427,7 +439,7 @@ export async function transcribeAudioServer(params: {
 
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   if (geminiKey && geminiKey !== 'MY_GEMINI_API_KEY') {
-    const { audioAi } = getGeminiClients(geminiKey);
+    const { audioAi } = await getGeminiClients(geminiKey);
     const cleanMime = params.mimeType.split(';')[0].trim() || 'audio/webm';
     const interaction = await audioAi.interactions.create({
       model: GEMINI_TRANSCRIBE_MODEL,
@@ -469,6 +481,7 @@ export async function synthesizeSpeechServer(params: {
 }> {
   const openAiKey = process.env.OPENAI_API_KEY?.trim();
   if (openAiKey && openAiKey !== 'MY_OPENAI_API_KEY') {
+    const { default: OpenAI } = await import('openai');
     const client = new OpenAI({ apiKey: openAiKey });
     const model = 'gpt-4o-mini-tts';
     const response = await client.audio.speech.create({
@@ -489,7 +502,7 @@ export async function synthesizeSpeechServer(params: {
 
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   if (geminiKey && geminiKey !== 'MY_GEMINI_API_KEY') {
-    const { audioAi } = getGeminiClients(geminiKey);
+    const { audioAi } = await getGeminiClients(geminiKey);
     const speechLang = params.language || 'pt-PT';
     const interaction = await audioAi.interactions.create({
       model: GEMINI_TTS_MODEL,

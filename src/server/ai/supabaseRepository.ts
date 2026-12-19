@@ -17,10 +17,10 @@ import {
   LivePlatformSnapshot,
   OrgRole,
   ProviderOrigin,
-} from '../../features/ai/types/ai';
-import { sharedLiveWorkspaceRepo } from './liveWorkspaceStore';
-import { getSupabaseAdminClient } from '../auth/supabaseAdmin';
-import {
+} from '../../features/ai/types/ai.js';
+import { sharedLiveWorkspaceRepo } from './liveWorkspaceStore.js';
+import { getSupabaseAdminClient } from '../auth/supabaseAdmin.js';
+import type {
   AiPersistenceRepository,
   ContractProductScope,
   SupabaseAiAgentRunRow,
@@ -28,7 +28,7 @@ import {
   SupabaseAiConversationRow,
   SupabaseAiExecutionPolicyRow,
   SupabaseAiMessageRow,
-} from './supabaseContracts';
+} from './supabaseContracts.js';
 
 export class SupabasePersistenceError extends Error {
   readonly code: string;

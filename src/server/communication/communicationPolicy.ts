@@ -1,11 +1,11 @@
-import {
+import type {
   AgentCommunicationConfig,
   CommOperationMode,
   CommunicationBudgetPolicy,
   CommunicationConsent,
   CommunicationTemplate,
-} from '../../features/communication/types/communication';
-import { isValidE164, normalizePhoneE164 } from './twilioSecurity';
+} from '../../features/communication/types/communication.js';
+import { isValidE164, normalizePhoneE164 } from './twilioSecurity.js';
 
 export interface CommunicationPolicyDecision {
   allowed: boolean;

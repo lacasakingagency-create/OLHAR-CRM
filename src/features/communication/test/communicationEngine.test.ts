@@ -544,3 +544,52 @@ test('10-12. Custos/teto diário, execução autónoma com pausa/paragem e isola
   assert.equal(body.conversations.length, 0);
   assert.equal(normalizePhoneE164('923111222'), '+244923111222');
 });
+
+test('13. GET /api/communication/state funciona sem credenciais externas (Twilio/OpenAI/Gemini)', async () => {
+  const keys = [
+    'TWILIO_ACCOUNT_SID',
+    'TWILIO_AUTH_TOKEN',
+    'TWILIO_WHATSAPP_NUMBER',
+    'TWILIO_VOICE_NUMBER',
+    'TWILIO_WEBHOOK_BASE_URL',
+    'OPENAI_API_KEY',
+    'GEMINI_API_KEY',
+  ] as const;
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  for (const k of keys) delete process.env[k];
+
+  try {
+    const { engine } = createTestHarness();
+    const res = await handleGetCommunicationState(
+      {
+        organizationId: 'org-test-alfa',
+        userId: 'user-test-owner-alfa',
+        productScope: 'olhar-crm',
+      },
+      { overrideAuthMode: 'isolated-test' },
+      engine,
+    );
+    assert.equal(res.status, 200);
+    const body = res.body as {
+      integrationStatus: {
+        twilioWhatsappConfigured: boolean;
+        twilioVoiceConfigured: boolean;
+        openaiRealtimeConfigured: boolean;
+        openaiApiConfigured: boolean;
+        geminiFallbackConfigured: boolean;
+      };
+      agentConfigs: unknown[];
+    };
+    assert.equal(body.integrationStatus.twilioWhatsappConfigured, false);
+    assert.equal(body.integrationStatus.twilioVoiceConfigured, false);
+    assert.equal(body.integrationStatus.openaiRealtimeConfigured, false);
+    assert.equal(body.integrationStatus.openaiApiConfigured, false);
+    assert.equal(body.integrationStatus.geminiFallbackConfigured, false);
+    assert.equal(body.agentConfigs.length, 9);
+  } finally {
+    for (const k of keys) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  }
+});

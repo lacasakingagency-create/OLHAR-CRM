@@ -8,24 +8,24 @@ import {
   ChatRequestPayload,
   ChatResponsePayload,
   CrmAiMutation,
-} from '../../features/ai/types/ai';
-import { getAgentById } from '../ai/agents/definitions';
+} from '../../features/ai/types/ai.js';
+import { getAgentById } from '../ai/agents/definitions.js';
 import {
   runSpecialistAgent,
   SpecialistExecutionContext,
-} from '../ai/agents/specialists';
-import { sharedIsolatedTestRepo } from '../ai/isolatedTestStore';
-import { AiPersistenceRepository } from '../ai/supabaseContracts';
-import { createAuditEntry } from '../audit/auditEngine';
-import { redactSensitiveText } from '../auth/authMiddleware';
-import { evaluateAgentExecutionPolicy } from '../policies/policyEngine';
+} from '../ai/agents/specialists.js';
+import { sharedIsolatedTestRepo } from '../ai/isolatedTestStore.js';
+import type { AiPersistenceRepository } from '../ai/supabaseContracts.js';
+import { createAuditEntry } from '../audit/auditEngine.js';
+import { redactSensitiveText } from '../auth/authMiddleware.js';
+import { evaluateAgentExecutionPolicy } from '../policies/policyEngine.js';
 import {
   AiModelProvider,
   AiProviderUnavailableError,
   GEMINI_TEXT_MODEL,
   OpenAiProviderUnavailableError,
   resolveServerAiProvider,
-} from '../providers/aiProvider';
+} from '../providers/aiProvider.js';
 
 const MAX_SPECIALISTS_PER_RUN = 5;
 

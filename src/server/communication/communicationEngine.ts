@@ -1,8 +1,8 @@
-import {
+import type {
   AgentId,
   IsolatedLeadRecord,
-} from '../../features/ai/types/ai';
-import {
+} from '../../features/ai/types/ai.js';
+import type {
   AgentCommunicationConfig,
   AutonomousMissionRun,
   AutonomousMissionStep,
@@ -18,26 +18,26 @@ import {
   CommunicationMessage,
   CommunicationTemplate,
   ProductScope,
-} from '../../features/communication/types/communication';
-import { getAgentById } from '../ai/agents/definitions';
-import { sharedLiveWorkspaceRepo } from '../ai/liveWorkspaceStore';
-import { AiPersistenceRepository } from '../ai/supabaseContracts';
-import { redactSensitiveText } from '../auth/authMiddleware';
+} from '../../features/communication/types/communication.js';
+import { getAgentById } from '../ai/agents/definitions.js';
+import { sharedLiveWorkspaceRepo } from '../ai/liveWorkspaceStore.js';
+import type { AiPersistenceRepository } from '../ai/supabaseContracts.js';
+import { redactSensitiveText } from '../auth/authMiddleware.js';
 import {
   AiModelProvider,
   AiProviderUnavailableError,
   resolveServerAiProvider,
-} from '../providers/aiProvider';
+} from '../providers/aiProvider.js';
 import {
   evaluateOutboundCallPolicy,
   evaluateOutboundWhatsappPolicy,
   isWithinServiceHours,
-} from './communicationPolicy';
+} from './communicationPolicy.js';
 import {
   CommunicationStore,
   sharedCommunicationStore,
   todayDateKey,
-} from './communicationStore';
+} from './communicationStore.js';
 import {
   buildConversationalGatherTwiml,
   buildRealtimeStreamTwiml,
@@ -47,7 +47,7 @@ import {
   getTwilioServerCredentials,
   sendTwilioWhatsAppMessage,
   TwilioSendResult,
-} from './twilioClient';
+} from './twilioClient.js';
 import {
   CommunicationLoopGuard,
   detectHumanHandoffTrigger,
@@ -55,7 +55,7 @@ import {
   isValidE164,
   normalizePhoneE164,
   verifyTwilioSignature,
-} from './twilioSecurity';
+} from './twilioSecurity.js';
 
 function uid(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;

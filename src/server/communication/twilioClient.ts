@@ -1,13 +1,19 @@
-import {
+import type {
   CommLanguage,
   CommunicationIntegrationStatus,
-} from '../../features/communication/types/communication';
-import { getSupabaseServerConfig } from '../auth/authMiddleware';
-import {
-  isGeminiConfiguredServer,
-  isOpenAiConfiguredServer,
-} from '../providers/aiProvider';
-import { normalizePhoneE164, toTwilioWhatsappAddress } from './twilioSecurity';
+} from '../../features/communication/types/communication.js';
+import { getSupabaseServerConfig } from '../auth/authMiddleware.js';
+import { normalizePhoneE164, toTwilioWhatsappAddress } from './twilioSecurity.js';
+
+function isOpenAiKeyPresent(): boolean {
+  const apiKey = process.env.OPENAI_API_KEY?.trim();
+  return Boolean(apiKey && apiKey !== 'MY_OPENAI_API_KEY');
+}
+
+function isGeminiKeyPresent(): boolean {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  return Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
+}
 
 export interface TwilioServerCredentials {
   accountSid: string;
@@ -41,8 +47,8 @@ export function getTwilioServerCredentials(): TwilioServerCredentials | null {
 
 export function getTwilioIntegrationStatus(): CommunicationIntegrationStatus {
   const creds = getTwilioServerCredentials();
-  const openaiConfigured = isOpenAiConfiguredServer();
-  const geminiConfigured = isGeminiConfiguredServer();
+  const openaiConfigured = isOpenAiKeyPresent();
+  const geminiConfigured = isGeminiKeyPresent();
   const supabaseConfigured = getSupabaseServerConfig() !== null;
 
   return {

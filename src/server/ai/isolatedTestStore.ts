@@ -1,4 +1,4 @@
-import {
+import type {
   AgentId,
   AgentMetrics,
   AiAgentRun,
@@ -10,8 +10,8 @@ import {
   IsolatedLeadRecord,
   IsolatedMarketingMetric,
   IsolatedOrgContext,
-} from '../../features/ai/types/ai';
-import { AiPersistenceRepository } from './supabaseContracts';
+} from '../../features/ai/types/ai.js';
+import type { AiPersistenceRepository } from './supabaseContracts.js';
 
 /**
  * Ambiente de testes completamente isolado.

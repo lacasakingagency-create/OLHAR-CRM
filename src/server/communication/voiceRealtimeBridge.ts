@@ -1,7 +1,7 @@
 import type { Server as HttpServer } from 'http';
 import WebSocket, { WebSocketServer } from 'ws';
-import { CommLanguage, ProductScope } from '../../features/communication/types/communication';
-import { AiCommunicationEngine, sharedCommunicationEngine } from './communicationEngine';
+import { CommLanguage, ProductScope } from '../../features/communication/types/communication.js';
+import { AiCommunicationEngine, sharedCommunicationEngine } from './communicationEngine.js';
 
 interface TwilioMediaStartParams {
   streamSid: string;

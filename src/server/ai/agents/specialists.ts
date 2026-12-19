@@ -1,4 +1,4 @@
-import {
+import type {
   AgentDefinition,
   AgentId,
   AgentInternalResponse,
@@ -9,8 +9,8 @@ import {
   IsolatedMarketingMetric,
   IsolatedOrgContext,
   LivePlatformSnapshot,
-} from '../../../features/ai/types/ai';
-import { AiModelProvider } from '../../providers/aiProvider';
+} from '../../../features/ai/types/ai.js';
+import { AiModelProvider } from '../../providers/aiProvider.js';
 
 export interface SpecialistExecutionContext {
   orgContext: IsolatedOrgContext;

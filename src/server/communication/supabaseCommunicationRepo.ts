@@ -1,6 +1,6 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { AgentId } from '../../features/ai/types/ai';
-import {
+import { AgentId } from '../../features/ai/types/ai.js';
+import type {
   AgentCommunicationConfig,
   AutonomousMissionRun,
   AutonomousMissionStep,
@@ -17,9 +17,9 @@ import {
   CommunicationTemplate,
   CommunicationUsageRecord,
   ProductScope,
-} from '../../features/communication/types/communication';
-import type { CommunicationStore } from './communicationStore';
-import { getSupabaseAdminClient } from '../auth/supabaseAdmin';
+} from '../../features/communication/types/communication.js';
+import type { CommunicationStore } from './communicationStore.js';
+import { getSupabaseAdminClient } from '../auth/supabaseAdmin.js';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

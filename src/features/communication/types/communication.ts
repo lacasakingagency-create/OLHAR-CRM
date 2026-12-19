@@ -1,4 +1,4 @@
-import { AgentId } from '../../ai/types/ai';
+import type { AgentId } from '../../ai/types/ai.js';
 
 export type ProductScope = 'olhar-crm' | 'redeaula-crm';
 

@@ -1,4 +1,4 @@
-import {
+import type {
   AgentExecutionStatus,
   AgentId,
   AgentMetrics,
@@ -14,7 +14,7 @@ import {
   IsolatedOrgContext,
   LivePlatformSnapshot,
   OrgRole,
-} from '../../features/ai/types/ai';
+} from '../../features/ai/types/ai.js';
 
 /**
  * Contratos relacionais para persistência do OLHAR CRM + OLHAR AI.

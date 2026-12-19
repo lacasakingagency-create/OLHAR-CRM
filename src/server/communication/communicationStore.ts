@@ -1,4 +1,4 @@
-import {
+import type {
   AgentCommunicationConfig,
   AutonomousMissionRun,
   CommChannelType,
@@ -15,11 +15,11 @@ import {
   CommunicationTemplate,
   CommunicationUsageRecord,
   ProductScope,
-} from '../../features/communication/types/communication';
-import { AgentId } from '../../features/ai/types/ai';
-import { OLHAR_AGENTS } from '../ai/agents/definitions';
-import { getTwilioIntegrationStatus } from './twilioClient';
-import { normalizePhoneE164 } from './twilioSecurity';
+} from '../../features/communication/types/communication.js';
+import type { AgentId } from '../../features/ai/types/ai.js';
+import { OLHAR_AGENTS } from '../ai/agents/definitions.js';
+import { getTwilioIntegrationStatus } from './twilioClient.js';
+import { normalizePhoneE164 } from './twilioSecurity.js';
 
 function scopeKey(organizationId: string, productScope: ProductScope): string {
   return `${organizationId}::${productScope}`;

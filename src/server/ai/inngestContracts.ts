@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentId } from '../../features/ai/types/ai';
+import { AgentId } from '../../features/ai/types/ai.js';
 
 /**
  * Contratos preparados para orquestração assíncrona futura com Inngest.

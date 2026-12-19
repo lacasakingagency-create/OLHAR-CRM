@@ -1,9 +1,9 @@
-import { handleGetAuditLogs } from '../../src/server/ai/httpRouter';
+import { handleGetAuditLogs } from '../../src/server/ai/httpRouter.js';
 import {
   runVercelEndpoint,
-  VercelRequestLike,
-  VercelResponseLike,
-} from '../../src/server/ai/vercelAdapter';
+  type VercelRequestLike,
+  type VercelResponseLike,
+} from '../../src/server/ai/vercelAdapter.js';
 
 export default async function handler(
   req: VercelRequestLike,

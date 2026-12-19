@@ -1,4 +1,4 @@
-import {
+import type {
   AgentExecutionStatus,
   AgentId,
   AgentMetrics,
@@ -12,8 +12,8 @@ import {
   IsolatedMarketingMetric,
   IsolatedOrgContext,
   LivePlatformSnapshot,
-} from '../../features/ai/types/ai';
-import { AiPersistenceRepository } from './supabaseContracts';
+} from '../../features/ai/types/ai.js';
+import type { AiPersistenceRepository } from './supabaseContracts.js';
 
 const HOUR_MS = 3600 * 1000;
 

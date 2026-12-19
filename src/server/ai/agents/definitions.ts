@@ -1,4 +1,4 @@
-import { AgentDefinition, AgentId } from '../../../features/ai/types/ai';
+import type { AgentDefinition, AgentId } from '../../../features/ai/types/ai.js';
 
 export const OLHAR_AGENTS: ReadonlyArray<AgentDefinition> = [
   {

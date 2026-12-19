@@ -1,9 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
-import { IsolatedOrgContext } from '../../features/ai/types/ai';
-import { sharedIsolatedTestRepo } from '../ai/isolatedTestStore';
-import { sharedLiveWorkspaceRepo } from '../ai/liveWorkspaceStore';
-import { AiPersistenceRepository } from '../ai/supabaseContracts';
-import { SupabaseAiRepository } from '../ai/supabaseRepository';
+import { IsolatedOrgContext } from '../../features/ai/types/ai.js';
+import { sharedIsolatedTestRepo } from '../ai/isolatedTestStore.js';
+import { sharedLiveWorkspaceRepo } from '../ai/liveWorkspaceStore.js';
+import type { AiPersistenceRepository } from '../ai/supabaseContracts.js';
+import { SupabaseAiRepository } from '../ai/supabaseRepository.js';
 
 export type RuntimeEnvironmentMode =
   | 'live-workspace'

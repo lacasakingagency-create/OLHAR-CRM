@@ -13,11 +13,11 @@ import {
   handlePostSpeak,
   handlePostSyncContext,
   handlePostTranscribe,
-} from './src/server/ai/httpRouter';
+} from './src/server/ai/httpRouter.js';
 import {
   buildAuthenticatedCorsHeaders,
   isAllowedOrigin,
-} from './src/server/auth/authMiddleware';
+} from './src/server/auth/authMiddleware.js';
 import {
   handleGetCommunicationState,
   handlePostCommunicationAutonomous,
@@ -29,8 +29,8 @@ import {
   handleTwilioVoiceTurnWebhookHttp,
   handleTwilioVoiceWebhookHttp,
   handleTwilioWhatsappWebhookHttp,
-} from './src/server/communication/communicationRouter';
-import { attachVoiceMediaStreamServer } from './src/server/communication/voiceRealtimeBridge';
+} from './src/server/communication/communicationRouter.js';
+import { attachVoiceMediaStreamServer } from './src/server/communication/voiceRealtimeBridge.js';
 
 function sendApiResponse(res: express.Response, out: ApiResponseShape): void {
   if (out.headers) {

@@ -3,8 +3,8 @@ import {
   buildAuthenticatedCorsHeaders,
   isAllowedOrigin,
   redactSensitiveText,
-} from '../auth/authMiddleware';
-import { ApiResponseShape } from './httpRouter';
+} from '../auth/authMiddleware.js';
+import type { ApiResponseShape } from './httpRouter.js';
 
 export type VercelRequestLike = IncomingMessage & {
   method?: string;

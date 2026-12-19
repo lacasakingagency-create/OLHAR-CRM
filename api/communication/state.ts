@@ -1,9 +1,9 @@
 import {
   runVercelEndpoint,
-  VercelRequestLike,
-  VercelResponseLike,
-} from '../../src/server/ai/vercelAdapter';
-import { handleGetCommunicationState } from '../../src/server/communication/communicationRouter';
+  type VercelRequestLike,
+  type VercelResponseLike,
+} from '../../src/server/ai/vercelAdapter.js';
+import { handleGetCommunicationState } from '../../src/server/communication/communicationRouter.js';
 
 function pickParam(val: string | string[] | undefined): string | undefined {
   return Array.isArray(val) ? val[0] : val;

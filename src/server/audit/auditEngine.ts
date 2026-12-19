@@ -1,4 +1,4 @@
-import { AgentId, AiAuditLog, OrgRole } from '../../features/ai/types/ai';
+import type { AgentId, AiAuditLog, OrgRole } from '../../features/ai/types/ai.js';
 
 export function createAuditEntry(params: {
   organizationId: string;
