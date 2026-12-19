@@ -28,20 +28,61 @@ async function buildAuthHeaders(
   return headers;
 }
 
+async function readJsonResponse<T>(
+  res: Response,
+  fallbackMessage: string,
+): Promise<T> {
+  const rawText = await res.text().catch(() => '');
+  let parsed: Record<string, unknown> | null = null;
+  if (rawText.trim()) {
+    try {
+      const candidate = JSON.parse(rawText);
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+        parsed = candidate as Record<string, unknown>;
+      }
+    } catch {
+      parsed = null;
+    }
+  }
+
+  if (!res.ok) {
+    const apiError =
+      parsed && typeof parsed.error === 'string' && parsed.error.trim()
+        ? parsed.error.trim()
+        : '';
+    if (apiError) {
+      throw new Error(apiError);
+    }
+    const snippet = rawText
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 140);
+    throw new Error(
+      snippet
+        ? `${fallbackMessage} (HTTP ${res.status}: ${snippet})`
+        : `${fallbackMessage} (HTTP ${res.status})`,
+    );
+  }
+
+  if (!parsed) {
+    throw new Error(
+      `Resposta inválida do servidor na Central de Comunicação (HTTP ${res.status}). Verifique se as rotas /api/communication/* estão ativas.`,
+    );
+  }
+  return parsed as T;
+}
+
 async function postAction<T>(payload: Record<string, unknown>): Promise<T> {
   const res = await fetch('/api/communication/action', {
     method: 'POST',
     headers: await buildAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(
-      (data as { error?: string })?.error ||
-        `Erro HTTP ${res.status} na Central de Comunicação.`,
-    );
-  }
-  return data as T;
+  return readJsonResponse<T>(
+    res,
+    'Erro na ação da Central de Comunicação',
+  );
 }
 
 export async function fetchCommunicationState(params: {
@@ -64,14 +105,10 @@ export async function fetchCommunicationState(params: {
   const res = await fetch(`/api/communication/state?${qs.toString()}`, {
     headers: await buildAuthHeaders(),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(
-      (data as { error?: string })?.error ||
-        'Erro ao carregar dados da Central de Comunicação.',
-    );
-  }
-  return data as CommunicationStateSnapshot;
+  return readJsonResponse<CommunicationStateSnapshot>(
+    res,
+    'Erro ao carregar dados da Central de Comunicação',
+  );
 }
 
 export async function syncScopedLeadsToCommEngine(params: {

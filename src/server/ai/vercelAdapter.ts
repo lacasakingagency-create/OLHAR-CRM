@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import {
   buildAuthenticatedCorsHeaders,
   isAllowedOrigin,
+  redactSensitiveText,
 } from '../auth/authMiddleware';
 import { ApiResponseShape } from './httpRouter';
 
@@ -67,10 +68,26 @@ export async function runVercelEndpoint(
     });
   }
 
-  const result = await handler({
-    headers: req.headers,
-    signal: controller.signal,
-  });
+  let result: ApiResponseShape;
+  try {
+    result = await handler({
+      headers: req.headers,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    const rawMsg =
+      err instanceof Error ? err.message : 'Erro interno inesperado no servidor.';
+    const safeMsg = redactSensitiveText(rawMsg);
+    console.error('[vercelAdapter] Erro não tratado no endpoint:', safeMsg);
+    if (!res.headersSent && !res.writableEnded) {
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.status(500).json({
+        error: `Erro interno do servidor: ${safeMsg}`,
+        code: 'INTERNAL_SERVER_ERROR',
+      });
+    }
+    return;
+  }
 
   if (result.headers) {
     for (const [k, v] of Object.entries(result.headers)) {

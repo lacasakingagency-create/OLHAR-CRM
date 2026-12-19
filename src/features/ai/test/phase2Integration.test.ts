@@ -773,3 +773,53 @@ test('P2-8. Suporte a Inglês Americano (en-US) e Inglês Britânico (en-GB) no 
   assert.equal(ukBody.assistantMessage.status, 'completed');
   assert.match(ukBody.assistantMessage.content, /Analysed base:/);
 });
+
+test('P2-9. runVercelEndpoint devolve JSON 500 sanitizado quando o handler lança exceção não tratada', async () => {
+  const req = Object.assign(new EventEmitter(), {
+    method: 'GET',
+    headers: { host: 'localhost:3000' },
+  }) as unknown as VercelRequestLike;
+  const headers: Record<string, string> = {};
+  let statusCode = 200;
+  let payload: unknown = null;
+  const res = Object.assign(new EventEmitter(), {
+    headersSent: false,
+    writableEnded: false,
+    setHeader(k: string, v: string) {
+      headers[k] = v;
+    },
+    status(code: number) {
+      statusCode = code;
+      return {
+        json(data: unknown) {
+          payload = data;
+          res.writableEnded = true;
+        },
+        end() {
+          res.writableEnded = true;
+        },
+      };
+    },
+    end() {
+      res.writableEnded = true;
+    },
+    getResult: () => ({ statusCode, headers, payload }),
+  });
+
+  await runVercelEndpoint(
+    req,
+    res as unknown as VercelResponseLike,
+    'GET',
+    async () => {
+      throw new Error('Falha inesperada com chave sk-testsecret1234567890');
+    },
+  );
+
+  const out = res.getResult();
+  assert.equal(out.statusCode, 500);
+  const body = out.payload as { error: string; code: string };
+  assert.equal(body.code, 'INTERNAL_SERVER_ERROR');
+  assert.match(body.error, /Erro interno do servidor/i);
+  assert.ok(!body.error.includes('sk-testsecret1234567890'));
+  assert.match(body.error, /\[REDACTED_OPENAI_KEY\]/);
+});
