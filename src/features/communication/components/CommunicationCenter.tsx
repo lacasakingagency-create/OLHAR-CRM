@@ -102,10 +102,8 @@ export function CommunicationCenter({
     (isSupabaseConfigured ? '' : `user-${authUser.id}`);
   const userId = authUser.id;
 
-  const [productScope, setProductScope] = useState<ProductScope>(propProductScope);
-  useEffect(() => {
-    setProductScope(propProductScope);
-  }, [propProductScope]);
+  const productScope: ProductScope = 'olhar-crm';
+  void propProductScope;
   const [tab, setTab] = useState<CommTab>('whatsapp');
   const [agentFilter, setAgentFilter] = useState<string>('all');
   const [channelFilter, setChannelFilter] = useState<CommChannelType | 'all'>('all');
@@ -475,35 +473,8 @@ export function CommunicationCenter({
             </p>
           </div>
 
-          {/* Seletor isolado de CRM + Atualizar */}
+          {/* Atualizar */}
           <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="group"
-              aria-label="Isolamento por produto CRM"
-              className="flex items-center gap-1 rounded-lg bg-[#f4f49e] p-1 dark:bg-[#1a0e08]"
-            >
-              {(
-                [
-                  { id: 'olhar-crm', label: 'OLHAR CRM' },
-                  { id: 'redeaula-crm', label: 'RedeAula CRM' },
-                ] as { id: ProductScope; label: string }[]
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={productScope === item.id}
-                  onClick={() => setProductScope(item.id)}
-                  className={`min-h-[34px] cursor-pointer whitespace-nowrap rounded-md px-3 text-xs font-semibold transition-colors ${
-                    productScope === item.id
-                      ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
-                      : 'text-[#6a381f]/75 hover:text-[#6a381f] dark:text-[#ffffb3]/75 dark:hover:text-[#ffffb3]'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-
             <button
               type="button"
               onClick={() => void refreshState()}
@@ -683,7 +654,7 @@ export function CommunicationCenter({
               </h2>
               {filteredConversations.length === 0 ? (
                 <p className="mt-2 text-xs text-[#6a381f]/70 dark:text-[#ffffb3]/70">
-                  Nenhuma conversa WhatsApp registada para {productScope === 'olhar-crm' ? 'OLHAR CRM' : 'RedeAula CRM'}.
+                  Nenhuma conversa WhatsApp registada para OLHAR CRM.
                 </p>
               ) : (
                 <ul className="mt-3 space-y-2">

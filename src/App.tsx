@@ -96,8 +96,7 @@ export default function App() {
   );
   const [refreshingRates, setRefreshingRates] = useState(false);
 
-  const activeProductScope: ProductScope =
-    activeOrg?.productScope === 'redeaula-crm' ? 'redeaula-crm' : 'olhar-crm';
+  const activeProductScope: ProductScope = 'olhar-crm';
 
   const [filters, setFilters] = useState<CrmFilters>({
     search: '',
@@ -244,9 +243,7 @@ export default function App() {
       const resolvedOrg = workspace.activeOrganization;
       setActiveOrg(resolvedOrg);
       if (resolvedOrg) {
-        const scope: ProductScope =
-          resolvedOrg.productScope === 'redeaula-crm' ? 'redeaula-crm' : 'olhar-crm';
-        await syncRemoteCrmState(authUser.id, resolvedOrg.id, scope);
+        await syncRemoteCrmState(authUser.id, resolvedOrg.id, 'olhar-crm');
       } else {
         setCrmLoading(false);
         if (isOwnerBootstrapUser && workspace.schemaReady && !workspace.error) {
