@@ -1,6 +1,6 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
-import { isBootstrapOwner } from '../../features/admin/olharBootstrap.js';
+import { isBootstrapOwner } from '../../features/admin/bootstrapOwner.js';
 import type { ApiResponseShape, RouterRuntimeOptions } from '../ai/httpRouter.js';
 import { OLHAR_AGENTS } from '../ai/agents/definitions.js';
 import {

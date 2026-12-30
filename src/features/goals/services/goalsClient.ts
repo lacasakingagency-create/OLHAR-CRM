@@ -28,6 +28,26 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   return headers;
 }
 
+async function readJsonSafely<T>(
+  res: Response,
+): Promise<{ data: T | null; rawText: string }> {
+  const rawText = await res.text();
+  if (!rawText.trim()) return { data: null, rawText: '' };
+  try {
+    return { data: JSON.parse(rawText) as T, rawText };
+  } catch {
+    return { data: null, rawText };
+  }
+}
+
+function buildNonJsonError(res: Response, rawText: string, fallback: string): string {
+  const snippet = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+  if (snippet) {
+    return `Erro HTTP ${res.status} no servidor: ${snippet}`;
+  }
+  return `${fallback} (HTTP ${res.status}).`;
+}
+
 export interface GoalsStateResponse {
   schemaReady: boolean;
   organizationId: string;
@@ -73,7 +93,15 @@ export async function fetchGoalsState(params: {
       method: 'GET',
       headers: await getAuthHeaders(),
     });
-    const json = (await res.json()) as GoalsStateResponse & { error?: string };
+    const { data: json, rawText } = await readJsonSafely<
+      GoalsStateResponse & { error?: string }
+    >(res);
+    if (!json) {
+      return {
+        ok: false,
+        error: buildNonJsonError(res, rawText, 'Resposta inválida do servidor ao carregar Metas'),
+      };
+    }
     if (!res.ok) {
       return { ok: false, error: json.error || `Erro HTTP ${res.status}` };
     }
@@ -95,7 +123,13 @@ export async function postGoalsAction<T = Record<string, unknown>>(
       headers: await getAuthHeaders(),
       body: JSON.stringify(payload),
     });
-    const json = (await res.json()) as T & { error?: string };
+    const { data: json, rawText } = await readJsonSafely<T & { error?: string }>(res);
+    if (!json) {
+      return {
+        ok: false,
+        error: buildNonJsonError(res, rawText, 'Resposta inválida do servidor ao executar ação'),
+      };
+    }
     if (!res.ok) {
       return { ok: false, error: json.error || `Erro HTTP ${res.status}` };
     }
@@ -176,11 +210,17 @@ export async function requestAiGoalsForecastAnalysis(params: {
         message: params.prompt,
       }),
     });
-    const json = (await res.json()) as {
+    const { data: json, rawText } = await readJsonSafely<{
       reply?: string;
       message?: string;
       error?: string;
-    };
+    }>(res);
+    if (!json) {
+      return {
+        ok: false,
+        error: buildNonJsonError(res, rawText, 'Resposta inválida do motor de IA'),
+      };
+    }
     if (!res.ok) {
       return {
         ok: false,
@@ -208,7 +248,16 @@ export async function fetchPortalOverview(
       method: 'GET',
       headers: await getAuthHeaders(),
     });
-    const json = (await res.json()) as PlatformOverviewPayload & { error?: string };
+    const { data: json, rawText } = await readJsonSafely<
+      PlatformOverviewPayload & { error?: string }
+    >(res);
+    if (!json) {
+      return {
+        ok: false,
+        status: res.status || 500,
+        error: buildNonJsonError(res, rawText, 'Resposta inválida do servidor ao carregar PORTAL'),
+      };
+    }
     if (!res.ok) {
       return {
         ok: false,
@@ -236,7 +285,13 @@ export async function postPortalToggleModule(
       headers: await getAuthHeaders(),
       body: JSON.stringify({ action: 'toggle_module', moduleKey, isEnabled }),
     });
-    const json = (await res.json()) as { error?: string };
+    const { data: json, rawText } = await readJsonSafely<{ error?: string }>(res);
+    if (!json) {
+      return {
+        ok: false,
+        error: buildNonJsonError(res, rawText, 'Resposta inválida do servidor ao atualizar módulo'),
+      };
+    }
     if (!res.ok) {
       return { ok: false, error: json.error || `Erro HTTP ${res.status}` };
     }

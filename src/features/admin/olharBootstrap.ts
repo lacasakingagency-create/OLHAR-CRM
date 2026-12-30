@@ -5,9 +5,17 @@ import {
   supabase as sharedSupabase,
 } from '../../lib/supabase';
 import type { OrganizationSummary } from '../../types/crm';
+import {
+  OLHAR_BOOTSTRAP_OWNER_EMAIL,
+  OLHAR_BOOTSTRAP_OWNER_ID,
+  isBootstrapOwner,
+} from './bootstrapOwner.js';
 
-export const OLHAR_BOOTSTRAP_OWNER_EMAIL = 'kaluvih@gmail.com';
-export const OLHAR_BOOTSTRAP_OWNER_ID = '14577edd-81f4-4851-9ee4-867a5ff67a3f';
+export {
+  OLHAR_BOOTSTRAP_OWNER_EMAIL,
+  OLHAR_BOOTSTRAP_OWNER_ID,
+  isBootstrapOwner,
+};
 
 export const OLHAR_BOOTSTRAP_ORG_CONFIG = {
   name: 'OLHAR CRM',
@@ -34,10 +42,6 @@ export interface BootstrapExecutionResult {
 }
 
 let inFlightBootstrap: Promise<BootstrapExecutionResult> | null = null;
-
-export function isBootstrapOwner(userId?: string | null): boolean {
-  return Boolean(userId && userId === OLHAR_BOOTSTRAP_OWNER_ID);
-}
 
 export function findExistingOlharOrganization(
   organizations: OrganizationSummary[],
