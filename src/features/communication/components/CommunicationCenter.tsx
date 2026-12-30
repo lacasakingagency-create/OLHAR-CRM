@@ -434,7 +434,7 @@ export function CommunicationCenter({
                 CENTRAL DE COMUNICAÇÃO
               </h1>
               <span className="text-xs font-medium text-[#6a381f]/75 dark:text-[#ffffb3]/75">
-                · AI Communication Engine · Twilio WhatsApp & Voice + OpenAI Realtime
+                · AI Communication Engine · Twilio WhatsApp & Voice + OpenAI Realtime + Claude
               </span>
             </div>
             <p className="mt-1 text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
@@ -456,6 +456,11 @@ export function CommunicationCenter({
               <strong>
                 OpenAI Realtime:{' '}
                 {integration?.openaiRealtimeConfigured ? 'Ativo' : 'OPENAI_API_KEY pendente'}
+              </strong>{' '}
+              ·{' '}
+              <strong>
+                Claude:{' '}
+                {integration?.claudeApiConfigured ? 'Ativo' : 'ANTHROPIC_API_KEY pendente'}
               </strong>
             </p>
           </div>

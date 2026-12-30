@@ -20,7 +20,7 @@ export type AgentExecutionStatus =
 
 export type OrgRole = 'owner' | 'admin' | 'manager' | 'agent' | 'viewer';
 
-export type ProviderOrigin = 'openai' | 'gemini' | 'test-deterministic';
+export type ProviderOrigin = 'openai' | 'gemini' | 'claude' | 'test-deterministic';
 
 export type InputChannel = 'text' | 'voice';
 

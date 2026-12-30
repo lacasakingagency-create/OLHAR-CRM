@@ -851,9 +851,11 @@ export async function handleGetPortalOverview(
       detail: supaCfg ? 'URL e chave anon configuradas no servidor.' : 'SUPABASE_URL / SUPABASE_ANON_KEY pendentes.',
     },
     {
-      service: 'Motor de IA (Gemini / OpenAI)',
+      service: 'Motor de IA (Gemini / OpenAI / Claude)',
       status: providerInfo.configured ? 'configured' : 'pending',
-      detail: providerInfo.configured ? `Provedor ativo: ${providerInfo.origin}` : 'Defina GEMINI_API_KEY ou OPENAI_API_KEY.',
+      detail: providerInfo.configured
+        ? `Provedor ativo: ${providerInfo.origin}`
+        : 'Defina GEMINI_API_KEY, OPENAI_API_KEY ou ANTHROPIC_API_KEY.',
     },
     {
       service: 'Twilio WhatsApp / Voz',

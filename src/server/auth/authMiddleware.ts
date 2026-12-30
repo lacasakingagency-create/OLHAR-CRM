@@ -41,6 +41,7 @@ export interface JwtVerifier {
 
 export function redactSensitiveText(input: string): string {
   return input
+    .replace(/sk-ant-[a-zA-Z0-9_-]{12,}/g, '[REDACTED_ANTHROPIC_KEY]')
     .replace(/sk-[a-zA-Z0-9_-]{12,}/g, '[REDACTED_OPENAI_KEY]')
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_GEMINI_KEY]')
     .replace(/Bearer\s+[A-Za-z0-9\-_.]+/gi, 'Bearer [REDACTED_TOKEN]')

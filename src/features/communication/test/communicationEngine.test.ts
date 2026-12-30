@@ -525,6 +525,7 @@ test('13. GET /api/communication/state funciona sem credenciais externas (Twilio
     'TWILIO_WEBHOOK_BASE_URL',
     'OPENAI_API_KEY',
     'GEMINI_API_KEY',
+    'ANTHROPIC_API_KEY',
   ] as const;
   const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
   for (const k of keys) delete process.env[k];
@@ -547,6 +548,7 @@ test('13. GET /api/communication/state funciona sem credenciais externas (Twilio
         openaiRealtimeConfigured: boolean;
         openaiApiConfigured: boolean;
         geminiFallbackConfigured: boolean;
+        claudeApiConfigured?: boolean;
       };
       agentConfigs: unknown[];
     };
@@ -555,6 +557,7 @@ test('13. GET /api/communication/state funciona sem credenciais externas (Twilio
     assert.equal(body.integrationStatus.openaiRealtimeConfigured, false);
     assert.equal(body.integrationStatus.openaiApiConfigured, false);
     assert.equal(body.integrationStatus.geminiFallbackConfigured, false);
+    assert.equal(body.integrationStatus.claudeApiConfigured, false);
     assert.equal(body.agentConfigs.length, 9);
   } finally {
     for (const k of keys) {

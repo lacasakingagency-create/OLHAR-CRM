@@ -25,6 +25,10 @@ import { EnterpriseCenter } from './features/enterprise/components/EnterpriseCen
 import { fetchEnterpriseStructure } from './features/enterprise/services/enterpriseClient';
 import { GoalsAndBillingCenter } from './features/goals/components/GoalsAndBillingCenter';
 import { ReportsCenter } from './features/goals/components/ReportsCenter';
+import {
+  fetchGoalsState,
+  type GoalsStateResponse,
+} from './features/goals/services/goalsClient';
 import { PortalAdminCenter } from './features/portal/components/PortalAdminCenter';
 import type { EnterpriseStructureSnapshot } from './types/enterprise';
 import {
@@ -112,6 +116,8 @@ export default function App() {
     schemaReady: true,
     error: null,
   });
+  const [goalsState, setGoalsState] = useState<GoalsStateResponse | null>(null);
+  const [goalsLoading, setGoalsLoading] = useState(false);
 
 
   const [filters, setFilters] = useState<CrmFilters>({
@@ -311,6 +317,31 @@ export default function App() {
       mounted = false;
     };
   }, [authUser?.id, activeOrg?.id]);
+
+  const refreshDashboardGoals = useCallback(async () => {
+    if (!authUser || !activeOrg?.id || !isRealOrganizationUuid(activeOrg.id)) {
+      setGoalsState(null);
+      return;
+    }
+    setGoalsLoading(true);
+    try {
+      const res = await fetchGoalsState({
+        organizationId: activeOrg.id,
+        userId: authUser.id,
+      });
+      if (res.ok && res.data) {
+        setGoalsState(res.data);
+      }
+    } finally {
+      setGoalsLoading(false);
+    }
+  }, [authUser?.id, activeOrg?.id]);
+
+  useEffect(() => {
+    if (view === 'dashboard') {
+      void refreshDashboardGoals();
+    }
+  }, [view, refreshDashboardGoals]);
 
   useRealtimeLeads({
     organizationId: activeOrg?.id,
@@ -1358,6 +1389,30 @@ export default function App() {
           agendaCount={agendaCount}
           companiesCount={enterpriseStructure.companies.length}
           branchesCount={enterpriseStructure.branches.length}
+          goalsMetrics={goalsState?.metrics ?? null}
+          goalsLoading={goalsLoading}
+          goalsSchemaReady={goalsState?.schemaReady ?? true}
+          goalsWarning={goalsState?.warning}
+          goalsCount={
+            (goalsState?.goals || []).filter(
+              (g) => g.goalKind === 'financial' && !g.archivedAt,
+            ).length
+          }
+          paidRevenuesCount={
+            (goalsState?.revenues || []).filter(
+              (r) => r.paymentStatus === 'paid' || r.receivedAmount > 0,
+            ).length
+          }
+          upcomingRevenuesCount={
+            (goalsState?.revenues || []).filter((r) =>
+              ['pending', 'partial', 'invoiced', 'closed', 'overdue'].includes(
+                r.paymentStatus,
+              ),
+            ).length
+          }
+          onRefreshGoals={() => {
+            void refreshDashboardGoals();
+          }}
           onNavigate={setView}
         />
       )}

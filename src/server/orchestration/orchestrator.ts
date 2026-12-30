@@ -22,6 +22,7 @@ import { evaluateAgentExecutionPolicy } from '../policies/policyEngine.js';
 import {
   AiModelProvider,
   AiProviderUnavailableError,
+  CLAUDE_DEFAULT_MODEL,
   GEMINI_TEXT_MODEL,
   OpenAiProviderUnavailableError,
   resolveServerAiProvider,
@@ -833,7 +834,9 @@ async function executeOlharChatInternal(
     const errorModel =
       provider.origin === 'gemini'
         ? GEMINI_TEXT_MODEL
-        : requestedAgent.defaultModel;
+        : provider.origin === 'claude'
+          ? CLAUDE_DEFAULT_MODEL
+          : requestedAgent.defaultModel;
 
     const errorMessageObj: AiMessage = {
       id: assistantId,

@@ -5,6 +5,7 @@ import {
   CalendarClock,
   CheckCircle2,
   FileBarChart2,
+  RefreshCw,
   Target,
   TrendingUp,
   Users,
@@ -31,6 +32,13 @@ interface DashboardViewProps {
   companiesCount: number;
   branchesCount: number;
   goalsMetrics?: GoalsDashboardMetrics | null;
+  goalsLoading?: boolean;
+  goalsSchemaReady?: boolean;
+  goalsWarning?: string;
+  goalsCount?: number;
+  paidRevenuesCount?: number;
+  upcomingRevenuesCount?: number;
+  onRefreshGoals?: () => void;
   onNavigate: (view: ViewMode) => void;
 }
 
@@ -42,6 +50,13 @@ export function DashboardView({
   companiesCount,
   branchesCount,
   goalsMetrics,
+  goalsLoading = false,
+  goalsSchemaReady = true,
+  goalsWarning,
+  goalsCount = 0,
+  paidRevenuesCount = 0,
+  upcomingRevenuesCount = 0,
+  onRefreshGoals,
   onNavigate,
 }: DashboardViewProps) {
   const stats = useMemo(() => {
@@ -73,6 +88,36 @@ export function DashboardView({
     };
   }, [leads]);
 
+  const goalProgress = useMemo(() => {
+    const target = goalsMetrics?.totalGoalAmount ?? 0;
+    const received = goalsMetrics?.receivedRevenue ?? 0;
+    const realized = goalsMetrics?.realizedRevenue ?? 0;
+    const pending = goalsMetrics?.pendingRevenue ?? 0;
+    const overdue = goalsMetrics?.overdueRevenue ?? 0;
+    const remaining = Math.max(0, target - received);
+    const awaitingFromClosed = Math.max(0, realized - received);
+    const receivedPct = target > 0 ? (received / target) * 100 : 0;
+    const closedTotalPct = target > 0 ? (realized / target) * 100 : 0;
+    const barReceivedWidth = target > 0 ? Math.min(100, (received / target) * 100) : 0;
+    const barPendingWidth =
+      target > 0
+        ? Math.min(100 - barReceivedWidth, (awaitingFromClosed / target) * 100)
+        : 0;
+    return {
+      target,
+      received,
+      realized,
+      pending,
+      overdue,
+      remaining,
+      awaitingFromClosed,
+      receivedPct,
+      closedTotalPct,
+      barReceivedWidth,
+      barPendingWidth,
+    };
+  }, [goalsMetrics]);
+
   return (
     <main className="mx-auto max-w-[1440px] space-y-6 px-4 py-6 pb-24 sm:px-6 md:pb-8">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -93,6 +138,163 @@ export function DashboardView({
           <span>Abrir Metas e Faturamento</span>
         </button>
       </div>
+
+      {/* Barra de Progresso de Meta de Faturamento (dados reais da base de dados) */}
+      <section
+        aria-label="Progresso da Meta de Faturamento"
+        className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-5 dark:border-[#ffffb3]/20 dark:bg-[#24140b]"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="font-display flex items-center gap-2 text-base font-bold text-[#6a381f] dark:text-[#ffffb3]">
+              <Target className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Progresso da Meta de Faturamento</span>
+            </h2>
+            <p className="mt-0.5 text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
+              {goalsLoading && !goalsMetrics
+                ? 'A consultar metas e receitas reais na base de dados…'
+                : `${goalsCount} meta(s) financeira(s) · ${paidRevenuesCount} registo(s) pago(s) · ${upcomingRevenuesCount} a receber`}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <span className="font-mono-num text-xl font-extrabold text-[#6a381f] dark:text-[#ffffb3]">
+              {goalProgress.target > 0
+                ? `${goalProgress.receivedPct.toFixed(1)}%`
+                : '—'}
+            </span>
+            {onRefreshGoals && (
+              <button
+                type="button"
+                onClick={onRefreshGoals}
+                disabled={goalsLoading}
+                aria-label="Atualizar meta de faturamento"
+                className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-2.5 text-xs font-semibold text-[#6a381f] hover:bg-[#e9e989] disabled:opacity-50 dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${goalsLoading ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span className="hidden sm:inline">Atualizar</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Barra de progresso dupla: Pago/Recebido + Fechado/A Receber */}
+        <div className="mt-4">
+          <div
+            role="progressbar"
+            aria-label="Percentual pago da meta de faturamento"
+            aria-valuenow={Math.round(Math.min(100, goalProgress.receivedPct))}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="flex h-4 w-full overflow-hidden rounded-full bg-[#6a381f]/12 dark:bg-[#ffffb3]/15"
+          >
+            {goalsLoading && !goalsMetrics ? (
+              <div className="h-full w-1/3 animate-pulse rounded-full bg-[#6a381f]/25 dark:bg-[#ffffb3]/25" />
+            ) : (
+              <>
+                {goalProgress.barReceivedWidth > 0 && (
+                  <div
+                    className="h-full bg-[#15803D] transition-all duration-300 dark:bg-[#4CC38A]"
+                    style={{ width: `${goalProgress.barReceivedWidth}%` }}
+                    title={`Já pago / recebido: ${formatCurrency(goalProgress.received, settings.currencySymbol)}`}
+                  />
+                )}
+                {goalProgress.barPendingWidth > 0 && (
+                  <div
+                    className="h-full bg-[#B45309] transition-all duration-300 dark:bg-[#F59E0B]"
+                    style={{ width: `${goalProgress.barPendingWidth}%` }}
+                    title={`Fechado / a receber: ${formatCurrency(goalProgress.awaitingFromClosed, settings.currencySymbol)}`}
+                  />
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6a381f]/75 dark:text-[#ffffb3]/75">
+            <div className="flex flex-wrap items-center gap-4">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-sm bg-[#15803D] dark:bg-[#4CC38A]" aria-hidden="true" />
+                <span>Já pago / recebido</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-sm bg-[#B45309] dark:bg-[#F59E0B]" aria-hidden="true" />
+                <span>Fechado / a receber</span>
+              </span>
+            </div>
+            {goalProgress.target > 0 && (
+              <span className="font-mono-num">
+                Fechado acumulado: {goalProgress.closedTotalPct.toFixed(1)}% da meta
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Quebra numérica real da base de dados */}
+        <div className="mt-4 grid gap-3 border-t border-[#6a381f]/15 pt-4 sm:grid-cols-2 lg:grid-cols-4 dark:border-[#ffffb3]/15">
+          <div>
+            <p className="text-[11px] font-semibold uppercase opacity-70">Meta Total</p>
+            <p className="mt-1 font-mono-num text-lg font-extrabold text-[#6a381f] dark:text-[#ffffb3]">
+              {formatCurrency(goalProgress.target, settings.currencySymbol)}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase opacity-70">Já Pago / Recebido</p>
+            <p className="mt-1 font-mono-num text-lg font-extrabold text-[#15803D] dark:text-[#4CC38A]">
+              {formatCurrency(goalProgress.received, settings.currencySymbol)}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase opacity-70">A Receber / Pendente</p>
+            <p className="mt-1 font-mono-num text-lg font-extrabold text-[#B45309] dark:text-[#FBBF24]">
+              {formatCurrency(goalProgress.pending, settings.currencySymbol)}
+            </p>
+            {goalProgress.overdue > 0 && (
+              <p className="mt-0.5 text-[11px] font-semibold text-[#9A3412] dark:text-[#FB923C]">
+                Vencido: {formatCurrency(goalProgress.overdue, settings.currencySymbol)}
+              </p>
+            )}
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase opacity-70">Falta para a Meta</p>
+            <p className="mt-1 font-mono-num text-lg font-extrabold text-[#6a381f] dark:text-[#ffffb3]">
+              {goalProgress.target > 0 && goalProgress.remaining === 0
+                ? 'Meta atingida'
+                : formatCurrency(goalProgress.remaining, settings.currencySymbol)}
+            </p>
+          </div>
+        </div>
+
+        {/* Estados honestos de configuração ou ausência de meta cadastrada */}
+        {!goalsSchemaReady && goalsWarning && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#C2410C]/25 pt-3 text-xs font-semibold text-[#9A3412] dark:text-[#FED7AA]">
+            <span>{goalsWarning}</span>
+            <button
+              type="button"
+              onClick={() => onNavigate('metas')}
+              className="cursor-pointer underline hover:opacity-80"
+            >
+              Abrir Metas e Faturamento
+            </button>
+          </div>
+        )}
+        {goalsSchemaReady && !goalsLoading && goalProgress.target === 0 && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#6a381f]/15 pt-3 text-xs text-[#6a381f]/80 dark:border-[#ffffb3]/15 dark:text-[#ffffb3]/80">
+            <span>
+              Ainda não existe nenhuma meta financeira cadastrada na base de dados para esta organização.
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('metas')}
+              className="cursor-pointer font-semibold text-[#6a381f] underline hover:opacity-80 dark:text-[#ffffb3]"
+            >
+              Cadastrar meta agora
+            </button>
+          </div>
+        )}
+      </section>
 
       {/* Primary KPIs */}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

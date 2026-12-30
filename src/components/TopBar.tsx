@@ -90,6 +90,18 @@ export function TopBar({
 
   const visibleNavItems = navItems.filter((item) => item.show !== false);
 
+  // Botões centrais do header principal na ordem exata solicitada:
+  // PORTAL | Metas e Faturamento | Filial
+  const headerCenterIds: (ViewMode | 'settings')[] = ['portal', 'metas', 'empresas'];
+  const headerCenterItems = headerCenterIds
+    .map((id) => visibleNavItems.find((item) => item.id === id))
+    .filter((item): item is (typeof visibleNavItems)[number] => Boolean(item))
+    .map((item) => (item.id === 'empresas' ? { ...item, label: 'Filial' } : item));
+
+  const subheaderItems = visibleNavItems.filter(
+    (item) => !headerCenterIds.includes(item.id),
+  );
+
   const handleNavClick = (id: ViewMode | 'settings') => {
     setMobileMoreOpen(false);
     if (id === 'settings') {
@@ -103,23 +115,53 @@ export function TopBar({
     <>
       <div className="sticky top-0 z-30">
         <header className="border-b border-[#6a381f]/20 bg-[#ffffb3]/95 backdrop-blur-md dark:border-[#ffffb3]/20 dark:bg-[#24140b]/95">
-          <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-6">
+          <div className="mx-auto flex h-16 max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-6 md:grid md:grid-cols-[1fr_auto_1fr]">
             {/* Brand Logo */}
-            <button
-              type="button"
-              onClick={() => onChangeView('dashboard')}
-              aria-label="The One — Ir para o Dashboard"
-              className="inline-flex shrink-0 cursor-pointer items-center rounded-lg border border-[#6a381f]/25 bg-[#a88154] px-2 py-0.5 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#a88154]"
+            <div className="flex items-center justify-start">
+              <button
+                type="button"
+                onClick={() => onChangeView('dashboard')}
+                aria-label="The One — Ir para o Dashboard"
+                className="inline-flex shrink-0 cursor-pointer items-center rounded-lg border border-[#6a381f]/25 bg-[#a88154] px-2 py-0.5 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#a88154]"
+              >
+                <img
+                  src="/assets/aistudio/Logo_THEONE_com_seta_ascendente_162b4670.png"
+                  alt="The One"
+                  className="h-8 w-auto object-contain sm:h-9"
+                />
+              </button>
+            </div>
+
+            {/* Center Header Buttons: PORTAL | Metas e Faturamento | Filial */}
+            <nav
+              aria-label="Acesso principal"
+              className="hidden items-center justify-center gap-2 md:flex"
             >
-              <img
-                src="/assets/aistudio/Logo_THEONE_com_seta_ascendente_162b4670.png"
-                alt="The One"
-                className="h-8 w-auto object-contain sm:h-9"
-              />
-            </button>
+              {headerCenterItems.map((item) => {
+                const Icon = item.icon;
+                const active = view === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNavClick(item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    aria-label={item.id === 'empresas' ? 'Empresas e Filiais' : item.label}
+                    className={`inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] ${
+                      active
+                        ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                        : 'text-[#6a381f]/90 hover:bg-[#efef94] hover:text-[#6a381f] dark:text-[#ffffb3]/90 dark:hover:bg-[#2f1b0f] dark:hover:text-[#ffffb3]'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
 
             {/* Primary CTA + Profile Button */}
-            <div className="flex shrink-0 items-center gap-2.5">
+            <div className="flex shrink-0 items-center justify-end gap-2.5">
               <button
                 type="button"
                 onClick={onOpenNewLead}
@@ -194,13 +236,13 @@ export function TopBar({
           </div>
         </header>
 
-        {/* Subheader de navegação principal (centralizado e ampliado) */}
+        {/* Subheader de navegação secundária (centralizado e ampliado) */}
         <div className="hidden border-b border-[#6a381f]/20 bg-[#f9f8a4]/95 backdrop-blur-md dark:border-[#ffffb3]/20 dark:bg-[#1e1008]/95 md:block">
           <nav
             aria-label="Navegação principal"
             className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-center gap-2 px-4 py-2.5 sm:px-6"
           >
-            {visibleNavItems.map((item) => {
+            {subheaderItems.map((item) => {
               const Icon = item.icon;
               const active = item.id !== 'settings' && view === item.id;
               return (
@@ -209,7 +251,7 @@ export function TopBar({
                   type="button"
                   onClick={() => handleNavClick(item.id)}
                   aria-current={active ? 'page' : undefined}
-                  className={`inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] ${
+                  className={`inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] ${
                     active
                       ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
                       : 'text-[#6a381f]/85 hover:bg-[#efef94] hover:text-[#6a381f] dark:text-[#ffffb3]/85 dark:hover:bg-[#2f1b0f] dark:hover:text-[#ffffb3]'

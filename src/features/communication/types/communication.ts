@@ -269,6 +269,7 @@ export interface CommunicationIntegrationStatus {
   openaiRealtimeConfigured: boolean;
   openaiApiConfigured: boolean;
   geminiFallbackConfigured: boolean;
+  claudeApiConfigured?: boolean;
   supabasePersistenceConfigured: boolean;
   configuredWhatsappNumber?: string;
   configuredVoiceNumber?: string;

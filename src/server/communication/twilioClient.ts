@@ -15,6 +15,11 @@ function isGeminiKeyPresent(): boolean {
   return Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
 }
 
+function isClaudeKeyPresent(): boolean {
+  const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
+  return Boolean(apiKey && apiKey !== 'MY_ANTHROPIC_API_KEY');
+}
+
 export interface TwilioServerCredentials {
   accountSid: string;
   authToken: string;
@@ -49,6 +54,7 @@ export function getTwilioIntegrationStatus(): CommunicationIntegrationStatus {
   const creds = getTwilioServerCredentials();
   const openaiConfigured = isOpenAiKeyPresent();
   const geminiConfigured = isGeminiKeyPresent();
+  const claudeConfigured = isClaudeKeyPresent();
   const supabaseConfigured = getSupabaseServerConfig() !== null;
 
   return {
@@ -57,6 +63,7 @@ export function getTwilioIntegrationStatus(): CommunicationIntegrationStatus {
     openaiRealtimeConfigured: openaiConfigured,
     openaiApiConfigured: openaiConfigured,
     geminiFallbackConfigured: geminiConfigured,
+    claudeApiConfigured: claudeConfigured,
     supabasePersistenceConfigured: supabaseConfigured,
     configuredWhatsappNumber: creds?.whatsappNumber
       ? normalizePhoneE164(creds.whatsappNumber)
