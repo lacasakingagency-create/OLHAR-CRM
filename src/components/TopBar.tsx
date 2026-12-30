@@ -101,26 +101,104 @@ export function TopBar({
 
   return (
     <>
-      <header className="sticky top-0 z-30 border-b border-[#6a381f]/20 bg-[#ffffb3]/95 backdrop-blur-md dark:border-[#ffffb3]/20 dark:bg-[#24140b]/95">
-        <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-3 px-4 sm:px-5">
-          {/* Brand Logo */}
-          <button
-            type="button"
-            onClick={() => onChangeView('dashboard')}
-            aria-label="The One — Ir para o Dashboard"
-            className="inline-flex shrink-0 cursor-pointer items-center rounded-lg border border-[#6a381f]/25 bg-[#a88154] px-2 py-0.5 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#a88154]"
-          >
-            <img
-              src="/assets/aistudio/Logo_THEONE_com_seta_ascendente_162b4670.png"
-              alt="The One"
-              className="h-8 w-auto object-contain sm:h-9"
-            />
-          </button>
+      <div className="sticky top-0 z-30">
+        <header className="border-b border-[#6a381f]/20 bg-[#ffffb3]/95 backdrop-blur-md dark:border-[#ffffb3]/20 dark:bg-[#24140b]/95">
+          <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-6">
+            {/* Brand Logo */}
+            <button
+              type="button"
+              onClick={() => onChangeView('dashboard')}
+              aria-label="The One — Ir para o Dashboard"
+              className="inline-flex shrink-0 cursor-pointer items-center rounded-lg border border-[#6a381f]/25 bg-[#a88154] px-2 py-0.5 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#a88154]"
+            >
+              <img
+                src="/assets/aistudio/Logo_THEONE_com_seta_ascendente_162b4670.png"
+                alt="The One"
+                className="h-8 w-auto object-contain sm:h-9"
+              />
+            </button>
 
-          {/* Desktop single-line scrollable navigation */}
+            {/* Primary CTA + Profile Button */}
+            <div className="flex shrink-0 items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onOpenNewLead}
+                className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#6a381f] px-3.5 py-2 text-xs font-semibold text-[#ffffb3] transition-colors duration-150 hover:bg-[#532a16] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:bg-[#ffffb3] dark:text-[#6a381f] dark:hover:bg-[#f4f49e]"
+              >
+                <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">Novo lead</span>
+              </button>
+
+              <div ref={profileRef} className="relative">
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={profileOpen}
+                  aria-label="Perfil do utilizador"
+                  onClick={() => setProfileOpen(!profileOpen)}
+                  className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-3 py-2 text-xs font-semibold text-[#6a381f] transition-colors duration-150 hover:bg-[#eae88e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
+                >
+                  <User className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="hidden max-w-[120px] truncate lg:inline">
+                    {authUser.name}
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </button>
+
+                {profileOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Menu de perfil"
+                    className="absolute right-0 mt-2 w-60 rounded-xl border border-[#6a381f]/25 bg-[#ffffb3] p-2 shadow-xl dark:border-[#ffffb3]/25 dark:bg-[#24140b]"
+                  >
+                    <div className="border-b border-[#6a381f]/15 px-3 py-2 dark:border-[#ffffb3]/15">
+                      <p className="truncate text-sm font-bold text-[#6a381f] dark:text-[#ffffb3]">
+                        {authUser.name}
+                      </p>
+                      <p className="truncate text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
+                        {authUser.identifier}
+                      </p>
+                    </div>
+
+                    <div className="mt-1 space-y-1">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProfileOpen(false);
+                          onOpenSettings();
+                        }}
+                        className="flex min-h-[38px] w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+                      >
+                        <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Definições e backup</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProfileOpen(false);
+                          onLogout();
+                        }}
+                        className="flex min-h-[38px] w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-[#9A3412] hover:bg-[#FDEADF] dark:text-[#FB923C] dark:hover:bg-[#3A2316]"
+                      >
+                        <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Terminar sessão (Logout)</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </header>
+
+        {/* Subheader de navegação principal (centralizado e ampliado) */}
+        <div className="hidden border-b border-[#6a381f]/20 bg-[#f9f8a4]/95 backdrop-blur-md dark:border-[#ffffb3]/20 dark:bg-[#1e1008]/95 md:block">
           <nav
             aria-label="Navegação principal"
-            className="hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2 md:flex"
+            className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-center gap-2 px-4 py-2.5 sm:px-6"
           >
             {visibleNavItems.map((item) => {
               const Icon = item.icon;
@@ -130,94 +208,21 @@ export function TopBar({
                   key={item.id}
                   type="button"
                   onClick={() => handleNavClick(item.id)}
-                  className={`relative inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] ${
+                  aria-current={active ? 'page' : undefined}
+                  className={`inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] ${
                     active
                       ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
-                      : 'text-[#6a381f]/80 hover:bg-[#f4f49e] hover:text-[#6a381f] dark:text-[#ffffb3]/80 dark:hover:bg-[#2f1b0f] dark:hover:text-[#ffffb3]'
+                      : 'text-[#6a381f]/85 hover:bg-[#efef94] hover:text-[#6a381f] dark:text-[#ffffb3]/85 dark:hover:bg-[#2f1b0f] dark:hover:text-[#ffffb3]'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span className="tabular-nums">{item.label}</span>
                 </button>
               );
             })}
           </nav>
-
-          {/* Primary CTA + Profile Button */}
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenNewLead}
-              className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#6a381f] px-3 py-1.5 text-xs font-semibold text-[#ffffb3] transition-colors hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f] dark:hover:bg-[#f4f49e]"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Novo lead</span>
-            </button>
-
-            <div ref={profileRef} className="relative">
-              <button
-                type="button"
-                aria-haspopup="menu"
-                aria-expanded={profileOpen}
-                aria-label="Perfil do utilizador"
-                onClick={() => setProfileOpen(!profileOpen)}
-                className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-2.5 py-1.5 text-xs font-semibold text-[#6a381f] hover:bg-[#eae88e] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
-              >
-                <User className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="hidden max-w-[100px] truncate lg:inline">
-                  {authUser.name}
-                </span>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              </button>
-
-              {profileOpen && (
-                <div
-                  role="menu"
-                  aria-label="Menu de perfil"
-                  className="absolute right-0 mt-2 w-60 rounded-xl border border-[#6a381f]/25 bg-[#ffffb3] p-2 shadow-xl dark:border-[#ffffb3]/25 dark:bg-[#24140b]"
-                >
-                  <div className="border-b border-[#6a381f]/15 px-3 py-2 dark:border-[#ffffb3]/15">
-                    <p className="truncate text-sm font-bold text-[#6a381f] dark:text-[#ffffb3]">
-                      {authUser.name}
-                    </p>
-                    <p className="truncate text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
-                      {authUser.identifier}
-                    </p>
-                  </div>
-
-                  <div className="mt-1 space-y-1">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setProfileOpen(false);
-                        onOpenSettings();
-                      }}
-                      className="flex min-h-[38px] w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
-                    >
-                      <Settings className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Definições e backup</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setProfileOpen(false);
-                        onLogout();
-                      }}
-                      className="flex min-h-[38px] w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-[#9A3412] hover:bg-[#FDEADF] dark:text-[#FB923C] dark:hover:bg-[#3A2316]"
-                    >
-                      <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Terminar sessão (Logout)</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
         </div>
-      </header>
+      </div>
 
       {/* Mobile Bottom Navigation Bar */}
       <nav
