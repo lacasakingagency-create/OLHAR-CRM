@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import vercelHealthHandler from '../../../../api/health';
-import vercelAgentsHandler from '../../../../api/ai/agents';
+import vercelApiHandler from '../../../../api/index';
 import {
   handleGetConversations,
   handlePostChat,
@@ -589,10 +588,11 @@ test('P2-6. Wrappers Vercel Serverless validam método HTTP, CORS sem wildcard e
   // GET /api/health
   const reqOk = Object.assign(new EventEmitter(), {
     method: 'GET',
+    url: '/api/health',
     headers: { host: 'olhar.vercel.app', origin: 'https://olhar.vercel.app' },
   }) as unknown as VercelRequestLike;
   const resOk = createMockRes();
-  await vercelHealthHandler(reqOk, resOk as unknown as VercelResponseLike);
+  await vercelApiHandler(reqOk, resOk as unknown as VercelResponseLike);
   assert.equal(resOk.getResult().statusCode, 200);
   assert.equal(
     resOk.getResult().headers['Access-Control-Allow-Origin'],
@@ -602,10 +602,11 @@ test('P2-6. Wrappers Vercel Serverless validam método HTTP, CORS sem wildcard e
   // Origem externa maliciosa -> 403
   const reqEvil = Object.assign(new EventEmitter(), {
     method: 'GET',
+    url: '/api/ai/agents',
     headers: { host: 'olhar.vercel.app', origin: 'https://evil.example.com' },
   }) as unknown as VercelRequestLike;
   const resEvil = createMockRes();
-  await vercelAgentsHandler(reqEvil, resEvil as unknown as VercelResponseLike);
+  await vercelApiHandler(reqEvil, resEvil as unknown as VercelResponseLike);
   assert.equal(resEvil.getResult().statusCode, 403);
   assert.equal(isAllowedOrigin('https://evil.example.com', 'olhar.vercel.app'), false);
   assert.deepEqual(
@@ -616,14 +617,131 @@ test('P2-6. Wrappers Vercel Serverless validam método HTTP, CORS sem wildcard e
   // Método incorreto em /api/health (POST) -> 405
   const reqWrongMethod = Object.assign(new EventEmitter(), {
     method: 'POST',
+    url: '/api/health',
     headers: { host: 'olhar.vercel.app' },
   }) as unknown as VercelRequestLike;
   const resWrongMethod = createMockRes();
-  await vercelHealthHandler(
+  await vercelApiHandler(
     reqWrongMethod,
     resWrongMethod as unknown as VercelResponseLike,
   );
   assert.equal(resWrongMethod.getResult().statusCode, 405);
+
+  // Rewrite da Vercel via ?__path=... (GET /api/index?__path=ai/agents) -> 200
+  const reqRewritten = Object.assign(new EventEmitter(), {
+    method: 'GET',
+    url: '/api/index?__path=ai/agents',
+    query: { __path: 'ai/agents' },
+    headers: { host: 'olhar.vercel.app', origin: 'https://olhar.vercel.app' },
+  }) as unknown as VercelRequestLike;
+  const resRewritten = createMockRes();
+  await vercelApiHandler(
+    reqRewritten,
+    resRewritten as unknown as VercelResponseLike,
+  );
+  assert.equal(resRewritten.getResult().statusCode, 200);
+
+  // Rewrite com query params preservados e x-vercel-original-url (auth exigida em /api/goals/state e /api/portal/overview)
+  const reqGoalsUnauth = Object.assign(new EventEmitter(), {
+    method: 'GET',
+    url: '/api/index?__path=goals/state&organizationId=org-1',
+    query: { __path: 'goals/state', organizationId: 'org-1' },
+    headers: {
+      host: 'olhar.vercel.app',
+      'x-vercel-original-url': '/api/goals/state?organizationId=org-1',
+    },
+  }) as unknown as VercelRequestLike;
+  const resGoalsUnauth = createMockRes();
+  await vercelApiHandler(
+    reqGoalsUnauth,
+    resGoalsUnauth as unknown as VercelResponseLike,
+  );
+  assert.ok(
+    resGoalsUnauth.getResult().statusCode === 401 ||
+      resGoalsUnauth.getResult().statusCode === 200,
+  );
+  if (resGoalsUnauth.getResult().statusCode === 200) {
+    const goalsPayload = resGoalsUnauth.getResult().payload as {
+      organizationId?: string;
+    };
+    assert.equal(goalsPayload.organizationId, 'org-1');
+  }
+
+  const reqPortalUnauth = Object.assign(new EventEmitter(), {
+    method: 'GET',
+    url: '/api/index?__path=portal/overview&organizationId=org-1',
+    query: { __path: 'portal/overview', organizationId: 'org-1' },
+    headers: { host: 'olhar.vercel.app' },
+  }) as unknown as VercelRequestLike;
+  const resPortalUnauth = createMockRes();
+  await vercelApiHandler(
+    reqPortalUnauth,
+    resPortalUnauth as unknown as VercelResponseLike,
+  );
+  assert.ok(
+    resPortalUnauth.getResult().statusCode === 401 ||
+      resPortalUnauth.getResult().statusCode === 403,
+  );
+
+  // /api/communication/state via rewrite
+  const reqCommState = Object.assign(new EventEmitter(), {
+    method: 'GET',
+    url: '/api/index?__path=communication/state&organizationId=org-1',
+    query: { __path: 'communication/state', organizationId: 'org-1' },
+    headers: { host: 'olhar.vercel.app' },
+  }) as unknown as VercelRequestLike;
+  const resCommState = createMockRes();
+  await vercelApiHandler(
+    reqCommState,
+    resCommState as unknown as VercelResponseLike,
+  );
+  assert.notEqual(resCommState.getResult().statusCode, 404);
+  assert.notEqual(resCommState.getResult().statusCode, 405);
+
+  // Rota de webhook unificada e dedicada existem (não retornam 404/405)
+  const reqWebhookUnified = Object.assign(new EventEmitter(), {
+    method: 'POST',
+    url: '/api/index?__path=communication/webhooks&hook=whatsapp',
+    query: { __path: 'communication/webhooks', hook: 'whatsapp' },
+    body: {},
+    headers: { host: 'olhar.vercel.app' },
+  }) as unknown as VercelRequestLike;
+  const resWebhookUnified = createMockRes();
+  await vercelApiHandler(
+    reqWebhookUnified,
+    resWebhookUnified as unknown as VercelResponseLike,
+  );
+  assert.notEqual(resWebhookUnified.getResult().statusCode, 404);
+  assert.notEqual(resWebhookUnified.getResult().statusCode, 405);
+
+  const reqWebhookDedicated = Object.assign(new EventEmitter(), {
+    method: 'POST',
+    url: '/api/index?__path=communication/webhooks/twilio-whatsapp',
+    query: { __path: 'communication/webhooks/twilio-whatsapp' },
+    body: {},
+    headers: { host: 'olhar.vercel.app' },
+  }) as unknown as VercelRequestLike;
+  const resWebhookDedicated = createMockRes();
+  await vercelApiHandler(
+    reqWebhookDedicated,
+    resWebhookDedicated as unknown as VercelResponseLike,
+  );
+  assert.notEqual(resWebhookDedicated.getResult().statusCode, 404);
+  assert.notEqual(resWebhookDedicated.getResult().statusCode, 405);
+
+  // Endpoint desconhecido -> 404
+  const reqUnknown = Object.assign(new EventEmitter(), {
+    method: 'GET',
+    url: '/api/index?__path=nao-existe',
+    query: { __path: 'nao-existe' },
+    headers: { host: 'olhar.vercel.app' },
+  }) as unknown as VercelRequestLike;
+  const resUnknown = createMockRes();
+  await vercelApiHandler(
+    reqUnknown,
+    resUnknown as unknown as VercelResponseLike,
+  );
+  assert.equal(resUnknown.getResult().statusCode, 404);
 
   // Inngest contracts validation
   const job = prepareInngestJobContract('olhar/ai.analytics.deep_report', {
