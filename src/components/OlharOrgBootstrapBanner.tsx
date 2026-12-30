@@ -46,7 +46,7 @@ export function OlharOrgBootstrapBanner({
 
   return (
     <section
-      aria-label="Inicialização administrativa OLHAR CRM"
+      aria-label="Inicialização administrativa The One"
       className="mx-auto max-w-[1440px] px-4 pt-3 sm:px-6"
     >
       <div className="rounded-2xl border border-[#6a381f]/30 bg-[#ffffb3] p-4 text-[#6a381f] shadow-sm dark:border-[#ffffb3]/25 dark:bg-[#2a170d] dark:text-[#ffffb3] sm:p-5">
@@ -55,7 +55,7 @@ export function OlharOrgBootstrapBanner({
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 shrink-0" />
               <h2 className="text-sm font-extrabold tracking-tight">
-                Inicialização Administrativa Temporária — OLHAR CRM
+                Inicialização Administrativa Temporária — The One
               </h2>
             </div>
             <p className="text-xs opacity-85">
@@ -77,7 +77,7 @@ export function OlharOrgBootstrapBanner({
           )}
         </div>
 
-        <div className="mt-3 grid gap-2 rounded-xl border border-[#6a381f]/15 bg-[#f4f49e]/60 p-3 text-xs dark:border-[#ffffb3]/15 dark:bg-[#1a0e08]/50 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-3 grid gap-2 rounded-xl border border-[#6a381f]/15 bg-[#f4f49e]/60 p-3 text-xs dark:border-[#ffffb3]/15 dark:bg-[#1a0e08]/50 sm:grid-cols-3">
           <div>
             <span className="block text-[10px] font-bold uppercase opacity-65">Organização</span>
             <span className="font-semibold">{OLHAR_BOOTSTRAP_ORG_CONFIG.name}</span>
@@ -85,10 +85,6 @@ export function OlharOrgBootstrapBanner({
           <div>
             <span className="block text-[10px] font-bold uppercase opacity-65">Slug solicitado</span>
             <span className="font-mono font-semibold">{OLHAR_BOOTSTRAP_ORG_CONFIG.slug}</span>
-          </div>
-          <div>
-            <span className="block text-[10px] font-bold uppercase opacity-65">product_scope</span>
-            <span className="font-mono font-semibold">{OLHAR_BOOTSTRAP_ORG_CONFIG.productScope}</span>
           </div>
           <div>
             <span className="block text-[10px] font-bold uppercase opacity-65">Tipo / Papel</span>
@@ -114,7 +110,7 @@ export function OlharOrgBootstrapBanner({
               ) : (
                 <>
                   <Building2 className="h-4 w-4" />
-                  Criar organização OLHAR CRM
+                  Criar organização The One
                 </>
               )}
             </button>
@@ -144,9 +140,9 @@ export function OlharOrgBootstrapBanner({
                   <p className="font-bold">
                     {result.ok
                       ? result.alreadyExists
-                        ? 'Organização OLHAR CRM já existe e foi confirmada no Supabase.'
-                        : 'Organização OLHAR CRM criada e validada com sucesso no Supabase.'
-                      : result.error || 'Falha ao inicializar a organização OLHAR CRM.'}
+                        ? 'Organização The One já existe e foi confirmada no Supabase.'
+                        : 'Organização The One criada e validada com sucesso no Supabase.'
+                      : result.error || 'Falha ao inicializar a organização The One.'}
                   </p>
                   {result.organizationId && (
                     <p className="font-mono text-[11px]">

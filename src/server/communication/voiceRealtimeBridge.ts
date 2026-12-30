@@ -1,6 +1,6 @@
 import type { Server as HttpServer } from 'http';
 import WebSocket, { WebSocketServer } from 'ws';
-import { CommLanguage, ProductScope } from '../../features/communication/types/communication.js';
+import type { CommLanguage } from '../../features/communication/types/communication.js';
 import { AiCommunicationEngine, sharedCommunicationEngine } from './communicationEngine.js';
 
 interface TwilioMediaStartParams {
@@ -9,7 +9,6 @@ interface TwilioMediaStartParams {
   customParameters?: {
     callId?: string;
     organizationId?: string;
-    productScope?: ProductScope;
     agentId?: string;
     language?: CommLanguage;
   };
@@ -75,7 +74,6 @@ export function attachVoiceMediaStreamServer(
 
         const custom = msg.start.customParameters || {};
         const orgId = custom.organizationId || 'user-local-owner';
-        const productScope: ProductScope = custom.productScope || 'olhar-crm';
         const language: CommLanguage = custom.language || 'pt-AO';
 
         openaiWs = new WebSocket(
@@ -107,7 +105,7 @@ export function attachVoiceMediaStreamServer(
                 output_audio_format: 'g711_ulaw',
                 voice: 'alloy',
                 modalities: ['text', 'audio'],
-                instructions: `És um agente de atendimento da plataforma ${productScope}. Comunica em ${langText} com clareza, simpatia e frases curtas. Usa a ferramenta lookup_crm_client para consultar dados do cliente no CRM sempre que necessário, e transfer_to_human caso o cliente peça atendimento humano ou haja reclamação grave.`,
+                instructions: `És um agente de atendimento da plataforma The One. Comunica em ${langText} com clareza, simpatia e frases curtas. Usa a ferramenta lookup_crm_client para consultar dados do cliente no CRM sempre que necessário, e transfer_to_human caso o cliente peça atendimento humano ou haja reclamação grave.`,
                 tools: [
                   {
                     type: 'function',
@@ -196,13 +194,11 @@ export function attachVoiceMediaStreamServer(
               if (aiEvent.name === 'lookup_crm_client') {
                 output = await engine.lookupCrmContextForPhone({
                   organizationId: orgId,
-                  productScope,
                   phoneRaw: args.phone || '',
                 });
               } else if (aiEvent.name === 'transfer_to_human' && custom.callId) {
                 output = await engine.transferCallToHuman({
                   organizationId: orgId,
-                  productScope,
                   callId: custom.callId,
                   reason: args.reason || 'Pedido em chamada Realtime',
                 });

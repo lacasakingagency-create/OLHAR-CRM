@@ -20,12 +20,9 @@ import type {
  * Contratos relacionais para persistência do OLHAR CRM + OLHAR AI.
  */
 
-export type ContractProductScope = 'olhar-crm' | 'redeaula-crm';
-
 export interface SupabaseAiAgentRow {
   id: string;
   organization_id: string;
-  product_scope?: ContractProductScope;
   slug: AgentId;
   name: string;
   description: string;
@@ -40,7 +37,6 @@ export interface SupabaseAiAgentRow {
 export interface SupabaseAiAgentAssignmentRow {
   id: string;
   organization_id: string;
-  product_scope?: ContractProductScope;
   agent_id: string;
   agent_uuid?: string | null;
   user_id: string;
@@ -52,7 +48,6 @@ export interface SupabaseAiAgentAssignmentRow {
 export interface SupabaseAiConversationRow {
   id: string;
   organization_id: string;
-  product_scope?: ContractProductScope;
   user_id: string;
   agent_id: string | null;
   agent_uuid?: string | null;
@@ -68,7 +63,6 @@ export interface SupabaseAiConversationRow {
 export interface SupabaseAiMessageRow {
   id: string;
   organization_id: string;
-  product_scope?: ContractProductScope;
   conversation_id: string;
   user_id: string | null;
   role: 'system' | 'user' | 'assistant';
@@ -83,7 +77,6 @@ export interface SupabaseAiMessageRow {
 export interface SupabaseAiAgentRunRow {
   id: string;
   organization_id: string;
-  product_scope?: ContractProductScope;
   conversation_id: string | null;
   message_id: string | null;
   agent_id: string | null;
@@ -103,7 +96,6 @@ export interface SupabaseAiAgentRunRow {
 export interface SupabaseAiExecutionPolicyRow {
   id: string;
   organization_id: string;
-  product_scope?: ContractProductScope;
   name: string;
   allow_chat: boolean;
   allow_assisted: boolean;
@@ -118,7 +110,6 @@ export interface SupabaseAiExecutionPolicyRow {
 export interface SupabaseAiAuditLogRow {
   id: string;
   organization_id: string;
-  product_scope?: ContractProductScope;
   actor_user_id: string | null;
   actor_role: OrgRole | null;
   agent_id: string | null;

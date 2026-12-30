@@ -1,24 +1,25 @@
-# Guia de Preparação e Configuração do Supabase para Produção — OLHAR CRM / RedeAula CRM
+# Guia de Preparação e Configuração do Supabase para Produção — OLHAR CRM
 
-> **Nota de estado:** Todas as migrations `0001` a `0009` foram revistas e validadas localmente. Nenhuma query SQL foi executada automaticamente contra projetos Supabase remotos. As etapas abaixo devem ser executadas e validadas manualmente no ambiente Supabase de **Staging** antes de **Produção**.
+> **Nota de estado:** Todas as migrations `0001` a `0010` foram revistas e validadas localmente. Nenhuma query SQL foi executada automaticamente contra projetos Supabase remotos. As etapas abaixo devem ser executadas e validadas manualmente no **novo projeto Supabase exclusivo do OLHAR CRM** (Staging antes de Produção).
 
 ---
 
-## 1. Ordem Obrigatória das Migrations SQL (`0001` a `0009`)
+## 1. Ordem Obrigatória das Migrations SQL (`0001` a `0010`)
 
 Execute as migrations no diretório `supabase/migrations/` exatamente pela ordem numérica crescente:
 
 1. `0001_core_extensions_and_profiles.sql` — Extensões (`pgcrypto`, `citext`, `pg_trgm`), `public.profiles`, `set_updated_at()`, trigger `handle_new_auth_user()` após registo em `auth.users`.
-2. `0002_organizations_roles_members_invites.sql` — `public.organizations` (com `product_scope`), matriz `public.role_permissions`, `public.organization_members`, `public.organization_invitations` (com `token_hash` SHA-256), funções `SECURITY DEFINER` (`is_active_org_member`, `is_org_admin_or_owner`, `has_org_permission`, `create_organization_with_owner`, `create_organization_invitation`, `accept_organization_invitation`).
+2. `0002_organizations_roles_members_invites.sql` — `public.organizations`, matriz `public.role_permissions`, `public.organization_members`, `public.organization_invitations` (com `token_hash` SHA-256), funções `SECURITY DEFINER` (`is_active_org_member`, `is_org_admin_or_owner`, `has_org_permission`, `create_organization_with_owner`, `create_organization_invitation`, `accept_organization_invitation`).
 3. `0003_crm_clients_leads_pipeline_settings.sql` — `public.clients`, `public.leads`, `public.client_contacts`, `public.crm_settings`, `public.lead_events`.
 4. `0004_crm_activities_tasks_appointments.sql` — `public.activities`, `public.appointments`.
-5. `0005_olhar_ai_agents_conversations_policies_audit.sql` — `public.ai_agents` (9 agentes canónicos), `public.ai_agent_assignments`, `public.ai_execution_policies`, `public.ai_conversations`, `public.ai_messages`, `public.ai_agent_runs` (com `agent_uuid` + `product_scope`), `public.ai_audit_logs` + triggers de integridade multi-tenant/produto.
+5. `0005_olhar_ai_agents_conversations_policies_audit.sql` — `public.ai_agents` (9 agentes canónicos), `public.ai_agent_assignments`, `public.ai_execution_policies`, `public.ai_conversations`, `public.ai_messages`, `public.ai_agent_runs` (com `agent_uuid`), `public.ai_audit_logs` + triggers de integridade multi-tenant.
 6. `0006_integrations_notifications_automations.sql` — `public.integrations` (Vault-only sem segredos em `config`), `public.notifications`, `public.automation_workflows`, `public.automation_runs` (com `idempotency_key`, tentativas e `next_retry_at`).
-7. `0007_multichannel_communication_whatsapp_voice.sql` — Todas as tabelas da Central de Comunicação (`communication_channels`, `communication_consents`, `communication_templates`, `communication_conversations`, `communication_messages`, `communication_calls`, `communication_assignments`, `communication_handoffs`, `communication_usage`, `communication_audit_logs`, `autonomous_missions`) com isolamento duplo `(organization_id, product_scope)` e triggers de integridade.
-8. `0008_rls_security_policies_and_audit_triggers.sql` — `public.security_audit_logs`, remoção dinâmica de políticas antigas nas 35 tabelas, ativação de RLS estrita com RBAC granular, proteção de escrita exclusiva server-side em execuções/custos/auditoria/estados críticos e triggers de integridade no CRM core.
+7. `0007_multichannel_communication_whatsapp_voice.sql` — Todas as tabelas da Central de Comunicação (`communication_channels`, `communication_consents`, `communication_templates`, `communication_conversations`, `communication_messages`, `communication_calls`, `communication_assignments`, `communication_handoffs`, `communication_usage`, `communication_audit_logs`, `autonomous_missions`) com isolamento por `organization_id` e triggers de integridade.
+8. `0008_rls_security_policies_and_audit_triggers.sql` — `public.security_audit_logs`, remoção dinâmica de políticas antigas nas 35 tabelas, ativação de RLS estrita com RBAC granular, proteção de escrita exclusiva server-side em execuções/custos/auditoria/estados críticos e triggers de integridade no CRM core. *(Nota técnica: a linha 174 usa `foreach r_pol.tablename in array v_tables loop`, o que gera erro PL/pgSQL em instalações limpas; substitua por uma variável escalar `v_tbl text` ao aplicar manualmente ou aplique a `0010_olhar_crm_standalone.sql` logo após.)*
 9. `0009_supabase_realtime_publication.sql` — `REPLICA IDENTITY FULL` e adição idempotente das 18 tabelas em tempo real à publicação `supabase_realtime`.
+10. `0010_olhar_crm_standalone.sql` — Consolidação não-destrutiva para OLHAR CRM 100% independente: define `DEFAULT 'olhar-crm'` nas colunas legadas `product_scope` (incluindo as 11 tabelas da `0007`), restringe funções RPC/seed exclusivamente ao OLHAR CRM, simplifica triggers para isolamento estrito por `organization_id` e assegura RLS + Realtime de forma idempotente.
 
-> **Importante:** As migrations antigas `20261216_phase2_olhar_ai_staging.sql` e `20261217_multichannel_communication_engine.sql` permanecem no histórico apenas como referência legada; em projetos novos ou reestruturados, utilize a sequência `0001` a `0009`.
+> **Importante:** As migrations antigas `20261216_phase2_olhar_ai_staging.sql` e `20261217_multichannel_communication_engine.sql` permanecem no histórico apenas como referência legada; em projetos novos, utilize a sequência `0001` a `0010`.
 
 ---
 
@@ -42,7 +43,7 @@ No painel **Authentication -> URL Configuration**:
   - `http://localhost:3000/**` (apenas no projeto de Staging/Desenvolvimento; **remover em Produção**).
 - Ativar **Confirm email** em Produção (**Authentication -> Providers -> Email**).
 - Configurar SMTP personalizado (ex.: Resend, Postmark ou SendGrid) em **Project Settings -> Auth -> SMTP Settings** para evitar limites de taxa do SMTP padrão do Supabase.
-- Personalizar templates de **Confirm signup**, **Reset password** e **Invite user** com a identidade do produto (`OLHAR CRM` ou `RedeAula CRM`).
+- Personalizar templates de **Confirm signup**, **Reset password** e **Invite user** com a identidade **OLHAR CRM**.
 
 ---
 
@@ -75,7 +76,7 @@ A tabela `public.integrations` e `public.communication_channels` possuem trigger
 
 ## 7. Checklist de Validação de RLS
 
-Depois de aplicar `0001`–`0009` em Staging:
+Depois de aplicar `0001`–`0010` em Staging:
 - Confirmar que todas as 35 tabelas listadas na `0008` têm `rowsecurity = true` em `pg_tables`.
 - Confirmar que um utilizador autenticado **sem** registo em `organization_members` recebe `0` linhas em `leads`, `clients`, `ai_conversations` e `communication_messages`.
 - Confirmar que um membro com papel `viewer` consegue ler (`SELECT`) mas recebe erro `42501` ao tentar `INSERT/UPDATE/DELETE` em `leads` ou `crm_settings`.
@@ -100,11 +101,11 @@ O backend expõe endpoints de webhook Twilio sob `/api/communication/webhooks?ho
 ### Variáveis públicas de browser (`VITE_*` — seguras para bundling)
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_ANON_KEY`
-- `VITE_PRODUCT_SCOPE` (`olhar-crm` ou `redeaula-crm`)
 - `VITE_ALLOWED_ORIGINS` (origens permitidas pelo backend CORS, sem `*`)
 
 ### Variáveis estritamente server-only (NUNCA prefixar com `VITE_`)
 - `SUPABASE_URL`
+- `SUPABASE_ANON_KEY`
 - `SUPABASE_SERVICE_ROLE_KEY` — **estritamente proibida no frontend**; validada via guarda `typeof window !== 'undefined'` em `src/server/auth/supabaseAdmin.ts`.
 - `OPENAI_API_KEY`
 - `TWILIO_ACCOUNT_SID`
@@ -119,10 +120,10 @@ Consulte o ficheiro `.env.example` na raiz do repositório para a lista completa
 
 ---
 
-## 10. Isolamento Staging vs Produção e Separação de Produtos
+## 10. Isolamento Staging vs Produção e Multi-Tenancy Independente
 
-- Utilize **dois projetos Supabase distintos** (`olhar-crm-staging` e `olhar-crm-prod`). Nunca ligue `localhost` ou builds de preview à base de produção.
-- O isolamento entre **OLHAR CRM** e **RedeAula CRM** é imposto por `product_scope IN ('olhar-crm', 'redeaula-crm')` nas organizações, fluxos de IA, canais e central de comunicação, além de triggers SQL que bloqueiam referências cruzadas entre scopes diferentes.
+- Utilize **dois projetos Supabase distintos** (`olhar-crm-staging` e `olhar-crm-prod`), exclusivos do OLHAR CRM. Nunca ligue `localhost` ou builds de preview à base de produção.
+- O isolamento entre organizações clientes é imposto exclusivamente por `organization_id` através de políticas RLS baseadas em `auth.uid()`, `is_active_org_member` e `has_org_permission`, além de triggers SQL que bloqueiam referências cruzadas entre tenants diferentes.
 
 ---
 

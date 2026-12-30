@@ -2,11 +2,18 @@ import { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { STAGES } from '../data/initialData';
 import { CrmSettings, Lead, Stage } from '../types/crm';
+import type { Branch, Company, Department, SalesTeam } from '../types/enterprise';
 
 interface NewLeadModalProps {
   isOpen: boolean;
   defaultStage: Stage;
   settings: CrmSettings;
+  enterprise?: {
+    companies: Company[];
+    branches: Branch[];
+    departments: Department[];
+    teams: SalesTeam[];
+  };
   onClose: () => void;
   onCreateLead: (lead: Lead) => Promise<{ ok: boolean; error?: string }>;
 }
@@ -15,6 +22,7 @@ export function NewLeadModal({
   isOpen,
   defaultStage,
   settings,
+  enterprise,
   onClose,
   onCreateLead,
 }: NewLeadModalProps) {
@@ -29,6 +37,10 @@ export function NewLeadModal({
   const [generalNotes, setGeneralNotes] = useState('');
   const [nextLabel, setNextLabel] = useState('');
   const [nextWhen, setNextWhen] = useState('');
+  const [companyId, setCompanyId] = useState('');
+  const [branchId, setBranchId] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
+  const [teamId, setTeamId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -45,6 +57,10 @@ export function NewLeadModal({
     setGeneralNotes('');
     setNextLabel('');
     setNextWhen('');
+    setCompanyId('');
+    setBranchId('');
+    setDepartmentId('');
+    setTeamId('');
     setError(null);
     setSaving(false);
   }, [isOpen, defaultStage, settings.products, settings.sources]);
@@ -95,6 +111,10 @@ export function NewLeadModal({
       updatedAt: now,
       events: [],
       next: nextAction,
+      ...(companyId ? { companyId } : {}),
+      ...(branchId ? { branchId } : {}),
+      ...(departmentId ? { departmentId } : {}),
+      ...(teamId ? { teamId } : {}),
     };
 
     setSaving(true);
@@ -338,6 +358,56 @@ export function NewLeadModal({
                   className="min-h-[42px] w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
                 />
               </div>
+            )}
+
+            {enterprise && (enterprise.companies.length > 0 || enterprise.branches.length > 0 || enterprise.teams.length > 0) && (
+              <>
+                {enterprise.companies.length > 0 && (
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[#6a381f]/80 dark:text-[#ffffb3]/80">
+                      Empresa (opcional)
+                    </label>
+                    <select
+                      value={companyId}
+                      onChange={(e) => setCompanyId(e.target.value)}
+                      className="min-h-[42px] w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
+                    >
+                      <option value="">Sem empresa</option>
+                      {enterprise.companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                  </div>
+                )}
+                {enterprise.branches.length > 0 && (
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[#6a381f]/80 dark:text-[#ffffb3]/80">
+                      Filial (opcional)
+                    </label>
+                    <select
+                      value={branchId}
+                      onChange={(e) => setBranchId(e.target.value)}
+                      className="min-h-[42px] w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
+                    >
+                      <option value="">Sem filial</option>
+                      {enterprise.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                    </select>
+                  </div>
+                )}
+                {enterprise.teams.length > 0 && (
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-[#6a381f]/80 dark:text-[#ffffb3]/80">
+                      Equipa (opcional)
+                    </label>
+                    <select
+                      value={teamId}
+                      onChange={(e) => setTeamId(e.target.value)}
+                      className="min-h-[42px] w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
+                    >
+                      <option value="">Sem equipa</option>
+                      {enterprise.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                    </select>
+                  </div>
+                )}
+              </>
             )}
 
             <div className="sm:col-span-2">

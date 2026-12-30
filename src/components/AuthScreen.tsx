@@ -100,11 +100,11 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     <div className="flex min-h-dvh flex-col items-center justify-center bg-[#f4f49e] px-4 py-8 text-[#6a381f] dark:bg-[#1a0e08] dark:text-[#ffffb3]">
       <div className="w-full max-w-[400px]">
         <div className="mb-6 flex justify-center">
-          <div className="inline-flex items-center justify-center rounded-xl border border-[#6a381f]/25 bg-[#b89364]/95 px-4 py-2.5 shadow-sm dark:border-[#ffffb3]/25">
+          <div className="inline-flex items-center justify-center rounded-2xl border border-[#6a381f]/25 bg-[#a88154] px-6 py-3 shadow-sm dark:border-[#ffffb3]/25 dark:bg-[#a88154]">
             <img
-              src="/assets/aistudio/Logotipo_OLHAR_CRM_com__cone_de_Olho_b4689edc.png"
-              alt="OLHAR CRM"
-              className="h-12 w-auto object-contain sm:h-14"
+              src="/assets/aistudio/Logo_THEONE_com_seta_ascendente_162b4670.png"
+              alt="The One"
+              className="h-20 w-auto object-contain sm:h-24"
             />
           </div>
         </div>
@@ -119,7 +119,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 </h1>
               </div>
               <p className="text-xs leading-relaxed text-[#6a381f]/85 dark:text-[#ffffb3]/85">
-                O OLHAR CRM utiliza exclusivamente PostgreSQL e Supabase Auth
+                O The One utiliza exclusivamente PostgreSQL e Supabase Auth
                 como fonte única de verdade. Não existe autenticação ou base de
                 dados local simulada.
               </p>

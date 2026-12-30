@@ -22,7 +22,6 @@ import { sharedLiveWorkspaceRepo } from './liveWorkspaceStore.js';
 import { getSupabaseAdminClient } from '../auth/supabaseAdmin.js';
 import type {
   AiPersistenceRepository,
-  ContractProductScope,
   SupabaseAiAgentRunRow,
   SupabaseAiAuditLogRow,
   SupabaseAiConversationRow,
@@ -64,7 +63,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
   readonly mode = 'supabase' as const;
   private client: SupabaseClient;
   private adminClient: SupabaseClient | null;
-  private productScope: ContractProductScope;
   private runtimeMetrics = new Map<AgentId, AgentMetrics>();
   private snapshots = new Map<string, LivePlatformSnapshot>();
   private agentUuidCache = new Map<string, string>();
@@ -72,11 +70,9 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
   constructor(
     client: SupabaseClient,
     adminClient?: SupabaseClient | null,
-    productScope: ContractProductScope = 'olhar-crm',
   ) {
     this.client = client;
     this.adminClient = adminClient ?? null;
-    this.productScope = productScope;
   }
 
   private get serverPrivilegedClient(): SupabaseClient {
@@ -88,7 +84,7 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     slug: AgentId,
   ): Promise<string | null> {
     if (!organizationId || organizationId.startsWith('user-')) return null;
-    const cacheKey = `${organizationId}:${this.productScope}:${slug}`;
+    const cacheKey = `${organizationId}:${slug}`;
     const cached = this.agentUuidCache.get(cacheKey);
     if (cached) return cached;
 
@@ -97,7 +93,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
         .from('ai_agents')
         .select('id')
         .eq('organization_id', organizationId)
-        .eq('product_scope', this.productScope)
         .eq('slug', slug)
         .maybeSingle();
 
@@ -115,7 +110,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     supabaseAnonKey: string;
     userJwt: string;
     adminClient?: SupabaseClient | null;
-    productScope?: ContractProductScope;
   }): SupabaseAiRepository {
     const client = createClient(params.supabaseUrl, params.supabaseAnonKey, {
       auth: {
@@ -131,7 +125,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     return new SupabaseAiRepository(
       client,
       params.adminClient ?? getSupabaseAdminClient(),
-      params.productScope ?? 'olhar-crm',
     );
   }
 
@@ -251,7 +244,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
           .from('leads')
           .select('*')
           .eq(filterCol, filterVal)
-          .eq('product_scope', this.productScope)
           .order('updated_at', { ascending: false })
           .limit(100),
         this.client
@@ -323,7 +315,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
           .from('leads')
           .select('*')
           .eq(filterCol, filterVal)
-          .eq('product_scope', this.productScope)
           .eq('id', leadId)
           .maybeSingle(),
         this.client
@@ -429,7 +420,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
       .from('ai_agent_assignments')
       .select('can_use')
       .eq('organization_id', organizationId)
-      .eq('product_scope', this.productScope)
       .eq('user_id', userId)
       .eq('agent_id', agentId)
       .maybeSingle();
@@ -448,34 +438,10 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
       .from('ai_execution_policies')
       .select('*')
       .eq('organization_id', organizationId)
-      .eq('product_scope', this.productScope)
       .eq('is_default', true)
       .maybeSingle();
 
-    if (error && /product_scope/i.test(error.message || '')) {
-      const legacy = await this.client
-        .from('ai_execution_policies')
-        .select('*')
-        .eq('organization_id', organizationId)
-        .eq('is_default', true)
-        .maybeSingle();
-      throwIfError(legacy.error, 'ai_execution_policies');
-      const legacyRow = legacy.data as SupabaseAiExecutionPolicyRow | null;
-      if (legacyRow) {
-        return {
-          id: legacyRow.id,
-          organizationId: legacyRow.organization_id,
-          allowChat: Boolean(legacyRow.allow_chat),
-          allowAssistedMode: Boolean(legacyRow.allow_assisted ?? true),
-          allowAutonomousMode: false,
-          allowExternalActions: false,
-          maxTokensPerRequest: Number(legacyRow.max_tokens_per_request || 1400),
-          maxRequestsPerHour: Number(legacyRow.max_requests_per_user_hour || 120),
-        };
-      }
-    } else {
-      throwIfError(error, 'ai_execution_policies');
-    }
+    throwIfError(error, 'ai_execution_policies');
     const row = data as SupabaseAiExecutionPolicyRow | null;
     if (!row) {
       return {
@@ -513,7 +479,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
       .from('ai_conversations')
       .select('*')
       .eq('organization_id', organizationId)
-      .eq('product_scope', this.productScope)
       .eq('id', conversationId)
       .maybeSingle();
 
@@ -545,7 +510,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
       .from('ai_conversations')
       .select('*')
       .eq('organization_id', organizationId)
-      .eq('product_scope', this.productScope)
       .eq('user_id', userId)
       .eq('status', 'active')
       .order('updated_at', { ascending: false })
@@ -578,7 +542,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     const row: SupabaseAiConversationRow = {
       id: conversation.id,
       organization_id: conversation.organizationId,
-      product_scope: this.productScope,
       user_id: conversation.userId,
       agent_id: conversation.activeAgentId,
       ...(agentUuid ? { agent_uuid: agentUuid } : {}),
@@ -605,7 +568,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
       .from('ai_messages')
       .select('*')
       .eq('organization_id', organizationId)
-      .eq('product_scope', this.productScope)
       .eq('conversation_id', conversationId)
       .order('created_at', { ascending: true });
 
@@ -637,6 +599,9 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
             : undefined,
         errorMessage:
           typeof meta.errorMessage === 'string' ? meta.errorMessage : undefined,
+        attachments: Array.isArray(meta.attachments)
+          ? (meta.attachments as AiMessage['attachments'])
+          : undefined,
         createdAt: new Date(row.created_at).getTime(),
       };
     });
@@ -650,7 +615,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     const row: SupabaseAiMessageRow = {
       id: message.id,
       organization_id: message.organizationId,
-      product_scope: this.productScope,
       conversation_id: message.conversationId,
       user_id: message.userId,
       role: message.role,
@@ -668,6 +632,9 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
         inputChannel: message.inputChannel ?? 'text',
         processingTimeMs: message.processingTimeMs,
         errorMessage: message.errorMessage,
+        ...(message.attachments && message.attachments.length > 0
+          ? { attachments: message.attachments }
+          : {}),
       },
       created_at: new Date(message.createdAt).toISOString(),
     };
@@ -689,7 +656,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
       .from('ai_agent_runs')
       .select('*')
       .eq('organization_id', organizationId)
-      .eq('product_scope', this.productScope)
       .eq('idempotency_key', idempotencyKey)
       .maybeSingle();
 
@@ -727,7 +693,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
       .from('ai_agent_runs')
       .select('id', { count: 'exact', head: true })
       .eq('organization_id', organizationId)
-      .eq('product_scope', this.productScope)
       .eq('user_id', userId)
       .gte('created_at', oneHourAgoIso);
 
@@ -744,7 +709,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     const row: SupabaseAiAgentRunRow = {
       id: run.id,
       organization_id: run.organizationId,
-      product_scope: this.productScope,
       conversation_id: run.conversationId,
       message_id: run.messageId,
       agent_id: run.agentId,
@@ -815,7 +779,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
     const row: SupabaseAiAuditLogRow = {
       id: log.id,
       organization_id: log.organizationId,
-      product_scope: this.productScope,
       actor_user_id: log.actorUserId,
       actor_role: log.actorRole,
       agent_id: log.agentId,
@@ -844,7 +807,6 @@ export class SupabaseAiRepository implements AiPersistenceRepository {
       .from('ai_audit_logs')
       .select('*')
       .eq('organization_id', organizationId)
-      .eq('product_scope', this.productScope)
       .order('created_at', { ascending: false })
       .limit(100);
 

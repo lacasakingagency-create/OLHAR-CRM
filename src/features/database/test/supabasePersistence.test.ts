@@ -471,7 +471,6 @@ function createRlsSupabaseClient(
           id: orgId,
           name: orgName,
           slug,
-          product_scope: String(args.p_product_scope || 'olhar-crm'),
           owner_user_id: authUid,
           is_personal: Boolean(args.p_is_personal),
           status: 'active',
@@ -493,7 +492,6 @@ function createRlsSupabaseClient(
         db.ai_execution_policies.push({
           id: crypto.randomUUID(),
           organization_id: orgId,
-          product_scope: String(args.p_product_scope || 'olhar-crm'),
           name: 'default',
           allow_chat: true,
           allow_assisted: true,
@@ -651,7 +649,7 @@ test('FASE 6 (1-12): Multi-tenancy, RLS, Auth, CRUD, Agentes AI, Comunicação e
   assert.ok(wsA.activeOrganization, 'Organização A deve ser provisionada automaticamente');
   const orgAId = wsA.activeOrganization.id;
 
-  const orgBCreate = await createWorkspaceOrganization({ name: 'Empresa Beta Lda', productScope: 'olhar-crm' }, clientOwnerB);
+  const orgBCreate = await createWorkspaceOrganization({ name: 'Empresa Beta Lda' }, clientOwnerB);
   assert.equal(orgBCreate.ok, true);
   const orgBId = orgBCreate.organizationId!;
   assert.notEqual(orgAId, orgBId);
@@ -919,7 +917,6 @@ test('FASE 6 (1-12): Multi-tenancy, RLS, Auth, CRUD, Agentes AI, Comunicação e
       actionType: 'config',
       kind: 'channel',
       organizationId: orgAId,
-      productScope: 'olhar-crm',
       channel: {
         channelType: 'whatsapp',
         provider: 'twilio',
@@ -947,7 +944,7 @@ test('FASE 6 (1-12): Multi-tenancy, RLS, Auth, CRUD, Agentes AI, Comunicação e
     serviceAdminClient,
   );
   const stateAfterRestart = await handleGetCommunicationState(
-    { organizationId: orgAId, productScope: 'olhar-crm' },
+    { organizationId: orgAId },
     {
       headers: { authorization: `Bearer ${jwtOwnerA}` },
       overrideAuthMode: 'supabase-auth',
@@ -1033,10 +1030,11 @@ test('FASE 6 (1-12): Multi-tenancy, RLS, Auth, CRUD, Agentes AI, Comunicação e
   assert.equal(runsForSameKey.length, 1, 'Chave de idempotência deve impedir execuções duplicadas concorrentes');
 });
 
-test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org error e erros AI/Comunicação', async () => {
+test('Persistência (auditoria): ciclo CRUD, delete RLS, isolamento multi-org, org error e erros AI/Comunicação', async () => {
   const db = createRelationalPostgresSim();
   const ownerId = '55555555-5555-4555-8555-555555555555';
   const viewerId = '66666666-6666-4666-8666-666666666666';
+  const otherOrgOwnerId = '88888888-8888-4888-8888-888888888888';
 
   registerAuthUserSim(db, {
     id: ownerId,
@@ -1048,9 +1046,15 @@ test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org erro
     email: 'viewer.audit@empresa.ao',
     fullName: 'Leitor Auditoria',
   });
+  registerAuthUserSim(db, {
+    id: otherOrgOwnerId,
+    email: 'owner.outra@empresa.ao',
+    fullName: 'Gestor Outra Org',
+  });
 
   const ownerClient = createRlsSupabaseClient(db, ownerId);
   const viewerClient = createRlsSupabaseClient(db, viewerId);
+  const otherOrgClient = createRlsSupabaseClient(db, otherOrgOwnerId);
 
   const ws = await ensureUserWorkspaceOrganization(
     ownerId,
@@ -1060,6 +1064,16 @@ test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org erro
   );
   assert.ok(ws.activeOrganization);
   const orgId = ws.activeOrganization.id;
+
+  const otherWs = await ensureUserWorkspaceOrganization(
+    otherOrgOwnerId,
+    'Gestor Outra Org',
+    'owner.outra@empresa.ao',
+    otherOrgClient,
+  );
+  assert.ok(otherWs.activeOrganization);
+  const otherOrgId = otherWs.activeOrganization.id;
+  assert.notEqual(orgId, otherOrgId);
 
   const invViewer = await inviteOrganizationMember(
     { organizationId: orgId, email: 'viewer.audit@empresa.ao', role: 'viewer', invitedByUserId: ownerId },
@@ -1086,28 +1100,33 @@ test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org erro
     next: null,
   };
   assert.equal(
-    (await upsertSupabaseLead(ownerId, leadPayload, orgId, ownerClient, 'olhar-crm')).ok,
+    (await upsertSupabaseLead(ownerId, leadPayload, orgId, ownerClient)).ok,
     true,
   );
 
-  // Reload após F5 (olhar-crm vê o lead; redeaula-crm NÃO vê)
-  const reloadOlhar = await fetchSupabaseLeadsResult(
+  // Reload após F5 (Org A vê o lead; Org B NÃO vê)
+  const reloadOrgA = await fetchSupabaseLeadsResult(
     ownerId,
     orgId,
     createRlsSupabaseClient(db, ownerId),
-    'olhar-crm',
   );
-  assert.equal(reloadOlhar.error, undefined);
-  assert.equal(reloadOlhar.leads?.length, 1);
-  assert.equal(reloadOlhar.leads?.[0].name, 'Banco Atlântico');
+  assert.equal(reloadOrgA.error, undefined);
+  assert.equal(reloadOrgA.leads?.length, 1);
+  assert.equal(reloadOrgA.leads?.[0].name, 'Banco Atlântico');
 
-  const reloadRedeAula = await fetchSupabaseLeadsResult(
-    ownerId,
-    orgId,
-    createRlsSupabaseClient(db, ownerId),
-    'redeaula-crm',
+  const reloadOrgB = await fetchSupabaseLeadsResult(
+    otherOrgOwnerId,
+    otherOrgId,
+    createRlsSupabaseClient(db, otherOrgOwnerId),
   );
-  assert.equal(reloadRedeAula.leads?.length, 0, 'product_scope deve isolar olhar-crm de redeaula-crm');
+  assert.equal(reloadOrgB.leads?.length, 0, 'organization_id deve isolar Org A de Org B');
+
+  const crossOrgRead = await fetchSupabaseLeadsResult(
+    otherOrgOwnerId,
+    orgId,
+    createRlsSupabaseClient(db, otherOrgOwnerId),
+  );
+  assert.equal(crossOrgRead.leads?.length, 0, 'Org B não pode ler leads da Org A');
 
   // Edição e reload
   assert.equal(
@@ -1117,7 +1136,6 @@ test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org erro
         { ...leadPayload, stage: 'Negociação', estimatedValue: 1500000, updatedAt: now + 5000 },
         orgId,
         ownerClient,
-        'olhar-crm',
       )
     ).ok,
     true,
@@ -1126,32 +1144,30 @@ test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org erro
     ownerId,
     orgId,
     createRlsSupabaseClient(db, ownerId),
-    'olhar-crm',
   );
   assert.equal(afterEdit.leads?.[0].stage, 'Negociação');
   assert.equal(afterEdit.leads?.[0].estimatedValue, 1500000);
 
   // Viewer tenta eliminar -> deleteSupabaseLead DEVE devolver ok: false (sem no-op silencioso!)
-  const viewerDel = await deleteSupabaseLead(ownerId, 'lead-audit-1', orgId, viewerClient, 'olhar-crm');
+  const viewerDel = await deleteSupabaseLead(ownerId, 'lead-audit-1', orgId, viewerClient);
   assert.equal(viewerDel.ok, false, 'Delete bloqueado por RLS não pode devolver ok: true');
   assert.equal(db.leads.length, 1, 'Lead deve continuar na base de dados');
 
   // Delete inexistente -> ok: false
-  const missingDel = await deleteSupabaseLead(ownerId, 'lead-inexistente', orgId, ownerClient, 'olhar-crm');
+  const missingDel = await deleteSupabaseLead(ownerId, 'lead-inexistente', orgId, ownerClient);
   assert.equal(missingDel.ok, false, 'Delete com 0 linhas afetadas deve devolver ok: false');
 
   // Owner elimina com sucesso -> confirmado na BD após reload
-  const ownerDel = await deleteSupabaseLead(ownerId, 'lead-audit-1', orgId, ownerClient, 'olhar-crm');
+  const ownerDel = await deleteSupabaseLead(ownerId, 'lead-audit-1', orgId, ownerClient);
   assert.equal(ownerDel.ok, true);
   const afterDelete = await fetchSupabaseLeadsResult(
     ownerId,
     orgId,
     createRlsSupabaseClient(db, ownerId),
-    'olhar-crm',
   );
   assert.equal(afterDelete.leads?.length, 0);
 
-  // Definições isoladas por product_scope
+  // Definições isoladas por organization_id
   assert.equal(
     (
       await upsertSupabaseSettings(
@@ -1166,15 +1182,14 @@ test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org erro
         },
         orgId,
         ownerClient,
-        'olhar-crm',
       )
     ).ok,
     true,
   );
-  const settingsOlhar = await fetchSupabaseSettingsResult(ownerId, orgId, ownerClient, 'olhar-crm');
-  assert.equal(settingsOlhar.settings?.sellerName, 'Olhar Empresa');
-  const settingsRedeAula = await fetchSupabaseSettingsResult(ownerId, orgId, ownerClient, 'redeaula-crm');
-  assert.equal(settingsRedeAula.settings, null);
+  const settingsOrgA = await fetchSupabaseSettingsResult(ownerId, orgId, ownerClient);
+  assert.equal(settingsOrgA.settings?.sellerName, 'Olhar Empresa');
+  const settingsOrgB = await fetchSupabaseSettingsResult(otherOrgOwnerId, otherOrgId, otherOrgClient);
+  assert.equal(settingsOrgB.settings, null);
 
   // fetchUserOrganizationsResult distingue erro real de "0 organizações" (evita criar org duplicada!)
   const failingOrgClient = {
@@ -1211,7 +1226,6 @@ test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org erro
   db.ai_agents.push({
     id: crypto.randomUUID(),
     organization_id: orgId,
-    product_scope: 'olhar-crm',
     slug: 'olhar-sales',
     name: 'Agente Vendas',
     can_receive_messages: true,
@@ -1231,7 +1245,6 @@ test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org erro
   await commRepo.persistAgentConfig({
     agentId: 'olhar-sales',
     organizationId: orgId,
-    productScope: 'olhar-crm',
     canReceiveMessages: true,
     canSendMessages: true,
     canReceiveCalls: true,
@@ -1249,7 +1262,6 @@ test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org erro
   });
   await commRepo.persistBudgetPolicy({
     organizationId: orgId,
-    productScope: 'olhar-crm',
     dailyCostLimitUsd: 12.5,
     dailyMessageLimit: 300,
     dailyCallLimit: 40,
@@ -1257,12 +1269,12 @@ test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org erro
   });
 
   const freshStore = new CommunicationStore();
-  assert.equal(await commRepo.hydrateStore(freshStore, orgId, 'olhar-crm'), true);
-  const hydratedAgent = freshStore.getAgentConfig(orgId, 'olhar-crm', 'olhar-sales');
+  assert.equal(await commRepo.hydrateStore(freshStore, orgId), true);
+  const hydratedAgent = freshStore.getAgentConfig(orgId, 'olhar-sales');
   assert.equal(hydratedAgent.canSendMessages, true);
   assert.equal(hydratedAgent.dailyLimit, 75);
   assert.equal(hydratedAgent.assignedPhoneNumber, '+244923111000');
-  const hydratedPolicy = freshStore.getBudgetPolicy(orgId, 'olhar-crm');
+  const hydratedPolicy = freshStore.getBudgetPolicy(orgId);
   assert.equal(hydratedPolicy.dailyCostLimitUsd, 12.5);
   assert.equal(hydratedPolicy.dailyMessageLimit, 300);
 
@@ -1272,9 +1284,7 @@ test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org erro
       update: () => ({
         eq: () => ({
           eq: () => ({
-            eq: () => ({
-              select: async () => ({ data: null, error: { code: '42501', message: 'RLS denied' } }),
-            }),
+            select: async () => ({ data: null, error: { code: '42501', message: 'RLS denied' } }),
           }),
         }),
       }),
@@ -1290,7 +1300,6 @@ test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org erro
   freshStore.upsertChannel({
     id: 'ch-fail-1',
     organizationId: orgId,
-    productScope: 'olhar-crm',
     channelType: 'whatsapp',
     provider: 'twilio',
     displayName: 'Canal Teste',
@@ -1300,12 +1309,12 @@ test('Persistência (auditoria): ciclo CRUD, delete RLS, product_scope, org erro
     updatedAt: now,
   });
   await assert.rejects(
-    () => failingRepo.syncSnapshotToDb(freshStore, orgId, 'olhar-crm'),
+    () => failingRepo.syncSnapshotToDb(freshStore, orgId),
     /FK violation/i,
   );
 });
 
-test('Bootstrap OLHAR CRM: bloqueia não-proprietário, evita duplicados/concorrência e valida 13 verificações pós-RPC', async () => {
+test('Bootstrap OLHAR CRM: bloqueia não-proprietário, evita duplicados/concorrência e valida 12 verificações pós-RPC', async () => {
   const db = createRelationalPostgresSim();
   const otherId = '77777777-7777-4777-8777-777777777777';
 
@@ -1356,7 +1365,6 @@ test('Bootstrap OLHAR CRM: bloqueia não-proprietário, evita duplicados/concorr
             db.ai_agents.push({
               id: crypto.randomUUID(),
               organization_id: orgId,
-              product_scope: String(args.p_product_scope || 'olhar-crm'),
               slug,
               name: slug,
               created_at: new Date().toISOString(),
@@ -1403,15 +1411,14 @@ test('Bootstrap OLHAR CRM: bloqueia não-proprietário, evita duplicados/concorr
   assert.deepEqual(rpcCalls[0].args, {
     p_name: 'OLHAR CRM',
     p_slug: 'olhar-crm',
-    p_product_scope: 'olhar-crm',
     p_is_personal: false,
   });
 
   assert.equal(res1.ok, true);
   assert.equal(res2.ok, true);
   assert.equal(res1.organizationId, res2.organizationId);
-  assert.equal(res1.checks.length, 13);
-  assert.ok(res1.checks.every((c) => c.ok), `Todas as 13 verificações devem passar: ${JSON.stringify(res1.checks.filter((c) => !c.ok))}`);
+  assert.equal(res1.checks.length, 12);
+  assert.ok(res1.checks.every((c) => c.ok), `Todas as 12 verificações devem passar: ${JSON.stringify(res1.checks.filter((c) => !c.ok))}`);
 
   // 4. Nova tentativa após criação deteta organização existente e não chama RPC novamente
   const secondRun = await createAndValidateOlharOrganization(ownerClient);

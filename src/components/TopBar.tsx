@@ -1,16 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Bot,
+  Building2,
   Calendar,
   CalendarClock,
   ChevronDown,
   Columns3,
-  List,
+  FileBarChart2,
+  Globe,
+  LayoutDashboard,
   LogOut,
+  Menu,
   PhoneCall,
   Plus,
   Settings,
+  Target,
   User,
+  Users,
+  X,
 } from 'lucide-react';
 import { AuthUser, ViewMode } from '../types/crm';
 
@@ -23,6 +30,7 @@ interface TopBarProps {
   authUser: AuthUser;
   urgentCount: number;
   agendaCount: number;
+  isSuperAdmin?: boolean;
 }
 
 export function TopBar({
@@ -34,8 +42,10 @@ export function TopBar({
   authUser,
   urgentCount,
   agendaCount,
+  isSuperAdmin = false,
 }: TopBarProps) {
   const [profileOpen, setProfileOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -56,79 +66,92 @@ export function TopBar({
     };
   }, [profileOpen]);
 
-  const navItems: { id: ViewMode; label: string }[] = [
-    { id: 'funil', label: 'Funil' },
-    { id: 'hoje', label: urgentCount > 0 ? `Hoje (${urgentCount})` : 'Hoje' },
-    { id: 'agenda', label: agendaCount > 0 ? `Agenda (${agendaCount})` : 'Agenda' },
-    { id: 'lista', label: 'Lista' },
-    { id: 'comunicacao', label: 'Comunicação' },
-    { id: 'ai', label: 'OLHAR AI' },
+  // Ordem oficial solicitada:
+  // Dashboard | Funil | Hoje | Agenda | Contactos | Empresas / Filiais | Comunicação | Agentes IA | Metas e Faturamento | Relatórios | PORTAL | Definições
+  const navItems: {
+    id: ViewMode | 'settings';
+    label: string;
+    icon: typeof LayoutDashboard;
+    show?: boolean;
+  }[] = [
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'funil', label: 'Funil', icon: Columns3 },
+    { id: 'hoje', label: urgentCount > 0 ? `Hoje (${urgentCount})` : 'Hoje', icon: CalendarClock },
+    { id: 'agenda', label: agendaCount > 0 ? `Agenda (${agendaCount})` : 'Agenda', icon: Calendar },
+    { id: 'lista', label: 'Contactos', icon: Users },
+    { id: 'empresas', label: 'Empresas / Filiais', icon: Building2 },
+    { id: 'comunicacao', label: 'Comunicação', icon: PhoneCall },
+    { id: 'ai', label: 'Agentes IA', icon: Bot },
+    { id: 'metas', label: 'Metas e Faturamento', icon: Target },
+    { id: 'relatorios', label: 'Relatórios', icon: FileBarChart2 },
+    { id: 'portal', label: 'PORTAL', icon: Globe, show: isSuperAdmin },
+    { id: 'settings', label: 'Definições', icon: Settings },
   ];
+
+  const visibleNavItems = navItems.filter((item) => item.show !== false);
+
+  const handleNavClick = (id: ViewMode | 'settings') => {
+    setMobileMoreOpen(false);
+    if (id === 'settings') {
+      onOpenSettings();
+    } else {
+      onChangeView(id);
+    }
+  };
 
   return (
     <>
       <header className="sticky top-0 z-30 border-b border-[#6a381f]/20 bg-[#ffffb3]/95 backdrop-blur-md dark:border-[#ffffb3]/20 dark:bg-[#24140b]/95">
-        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
-          {/* Zone 1: Brand Logo */}
+        <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-3 px-4 sm:px-5">
+          {/* Brand Logo */}
           <button
             type="button"
-            onClick={() => onChangeView('funil')}
-            aria-label="OLHAR CRM — Ir para o Funil"
-            className="inline-flex shrink-0 cursor-pointer items-center rounded-lg border border-[#6a381f]/25 bg-[#b89364]/90 px-2.5 py-1 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#b89364]"
+            onClick={() => onChangeView('dashboard')}
+            aria-label="The One — Ir para o Dashboard"
+            className="inline-flex shrink-0 cursor-pointer items-center rounded-lg border border-[#6a381f]/25 bg-[#a88154] px-2 py-0.5 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#a88154]"
           >
             <img
-              src="/assets/aistudio/Logotipo_OLHAR_CRM_com__cone_de_Olho_b4689edc.png"
-              alt="OLHAR CRM"
+              src="/assets/aistudio/Logo_THEONE_com_seta_ascendente_162b4670.png"
+              alt="The One"
               className="h-8 w-auto object-contain sm:h-9"
             />
           </button>
 
-          {/* Zone 2: Clean single-line text navigation links */}
+          {/* Desktop single-line scrollable navigation */}
           <nav
             aria-label="Navegação principal"
-            className="hidden items-center gap-6 lg:gap-7 md:flex"
+            className="hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2 md:flex"
           >
-            {navItems.map((item) => {
-              const active = view === item.id;
+            {visibleNavItems.map((item) => {
+              const Icon = item.icon;
+              const active = item.id !== 'settings' && view === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => onChangeView(item.id)}
-                  className={`relative shrink-0 cursor-pointer whitespace-nowrap py-4 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] ${
+                  onClick={() => handleNavClick(item.id)}
+                  className={`relative inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] ${
                     active
-                      ? 'text-[#6a381f] dark:text-[#ffffb3]'
-                      : 'text-[#6a381f]/70 hover:text-[#6a381f] dark:text-[#ffffb3]/70 dark:hover:text-[#ffffb3]'
+                      ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                      : 'text-[#6a381f]/80 hover:bg-[#f4f49e] hover:text-[#6a381f] dark:text-[#ffffb3]/80 dark:hover:bg-[#2f1b0f] dark:hover:text-[#ffffb3]'
                   }`}
                 >
+                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span className="tabular-nums">{item.label}</span>
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-x-0 bottom-0 h-0.5 bg-[#6a381f] dark:bg-[#ffffb3]"
-                    />
-                  )}
                 </button>
               );
             })}
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="hidden shrink-0 cursor-pointer whitespace-nowrap py-4 text-sm font-medium text-[#6a381f]/70 transition-colors hover:text-[#6a381f] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:text-[#ffffb3]/70 dark:hover:text-[#ffffb3] xl:inline-flex"
-            >
-              Definições
-            </button>
           </nav>
 
-          {/* Zone 3: Primary CTA + Profile Button with Logout */}
+          {/* Primary CTA + Profile Button */}
           <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={onOpenNewLead}
-              className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#6a381f] px-3.5 py-2 text-sm font-semibold text-[#ffffb3] transition-colors hover:bg-[#532a16] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:bg-[#ffffb3] dark:text-[#6a381f] dark:hover:bg-[#f4f49e]"
+              className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#6a381f] px-3 py-1.5 text-xs font-semibold text-[#ffffb3] transition-colors hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f] dark:hover:bg-[#f4f49e]"
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Novo lead</span>
+              <span className="hidden sm:inline">Novo lead</span>
             </button>
 
             <div ref={profileRef} className="relative">
@@ -138,10 +161,10 @@ export function TopBar({
                 aria-expanded={profileOpen}
                 aria-label="Perfil do utilizador"
                 onClick={() => setProfileOpen(!profileOpen)}
-                className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-2.5 py-2 text-sm font-semibold text-[#6a381f] transition-colors hover:bg-[#eae88e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+                className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-2.5 py-1.5 text-xs font-semibold text-[#6a381f] hover:bg-[#eae88e] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
               >
                 <User className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="hidden max-w-[110px] truncate sm:inline">
+                <span className="hidden max-w-[100px] truncate lg:inline">
                   {authUser.name}
                 </span>
                 <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -201,85 +224,79 @@ export function TopBar({
         aria-label="Navegação móvel"
         className="fixed inset-x-0 bottom-0 z-30 border-t border-[#6a381f]/20 bg-[#ffffb3]/95 pb-[env(safe-area-inset-bottom,0px)] backdrop-blur-md dark:border-[#ffffb3]/20 dark:bg-[#24140b]/95 md:hidden"
       >
-        <div className="grid h-14 grid-cols-6 items-center">
+        <div className="grid h-14 grid-cols-5 items-center">
+          {[
+            { id: 'dashboard' as ViewMode, label: 'Dash', icon: LayoutDashboard },
+            { id: 'funil' as ViewMode, label: 'Funil', icon: Columns3 },
+            { id: 'hoje' as ViewMode, label: urgentCount > 0 ? `Hoje(${urgentCount})` : 'Hoje', icon: CalendarClock },
+            { id: 'metas' as ViewMode, label: 'Metas', icon: Target },
+          ].map((m) => {
+            const Icon = m.icon;
+            const active = view === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => handleNavClick(m.id)}
+                className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+                  active ? 'font-bold text-[#6a381f] dark:text-[#ffffb3]' : 'text-[#6a381f]/70 dark:text-[#ffffb3]/70'
+                }`}
+              >
+                <Icon className="h-5 w-5" aria-hidden="true" />
+                <span>{m.label}</span>
+              </button>
+            );
+          })}
           <button
             type="button"
-            onClick={() => onChangeView('funil')}
-            className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-              view === 'funil'
-                ? 'font-bold text-[#6a381f] dark:text-[#ffffb3]'
-                : 'text-[#6a381f]/70 dark:text-[#ffffb3]/70'
-            }`}
+            onClick={() => setMobileMoreOpen(true)}
+            className="flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-[#6a381f]/80 dark:text-[#ffffb3]/80"
           >
-            <Columns3 className="h-5 w-5" aria-hidden="true" />
-            <span>Funil</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeView('hoje')}
-            className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-              view === 'hoje'
-                ? 'font-bold text-[#6a381f] dark:text-[#ffffb3]'
-                : 'text-[#6a381f]/70 dark:text-[#ffffb3]/70'
-            }`}
-          >
-            <CalendarClock className="h-5 w-5" aria-hidden="true" />
-            <span className="tabular-nums">
-              {urgentCount > 0 ? `Hoje (${urgentCount})` : 'Hoje'}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeView('agenda')}
-            className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-              view === 'agenda'
-                ? 'font-bold text-[#6a381f] dark:text-[#ffffb3]'
-                : 'text-[#6a381f]/70 dark:text-[#ffffb3]/70'
-            }`}
-          >
-            <Calendar className="h-5 w-5" aria-hidden="true" />
-            <span className="tabular-nums">
-              {agendaCount > 0 ? `Agenda (${agendaCount})` : 'Agenda'}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeView('lista')}
-            className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-              view === 'lista'
-                ? 'font-bold text-[#6a381f] dark:text-[#ffffb3]'
-                : 'text-[#6a381f]/70 dark:text-[#ffffb3]/70'
-            }`}
-          >
-            <List className="h-5 w-5" aria-hidden="true" />
-            <span>Lista</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeView('comunicacao')}
-            className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-              view === 'comunicacao'
-                ? 'font-bold text-[#6a381f] dark:text-[#ffffb3]'
-                : 'text-[#6a381f]/70 dark:text-[#ffffb3]/70'
-            }`}
-          >
-            <PhoneCall className="h-5 w-5" aria-hidden="true" />
-            <span>Comun.</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeView('ai')}
-            className={`flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-              view === 'ai'
-                ? 'font-bold text-[#6a381f] dark:text-[#ffffb3]'
-                : 'text-[#6a381f]/70 dark:text-[#ffffb3]/70'
-            }`}
-          >
-            <Bot className="h-5 w-5" aria-hidden="true" />
-            <span>OLHAR AI</span>
+            <Menu className="h-5 w-5" aria-hidden="true" />
+            <span>Mais</span>
           </button>
         </div>
       </nav>
+
+      {/* Mobile Full Menu Drawer */}
+      {mobileMoreOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end bg-[#1a0e08]/65 md:hidden"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMobileMoreOpen(false);
+          }}
+        >
+          <div className="w-full rounded-t-2xl border-t border-[#6a381f]/25 bg-[#ffffb3] p-4 pb-[calc(18px+env(safe-area-inset-bottom,0px))] dark:border-[#ffffb3]/25 dark:bg-[#24140b]">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="font-display text-base font-bold">Menu The One</h2>
+              <button type="button" onClick={() => setMobileMoreOpen(false)} className="cursor-pointer p-1">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {visibleNavItems.map((item) => {
+                const Icon = item.icon;
+                const active = item.id !== 'settings' && view === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNavClick(item.id)}
+                    className={`flex min-h-[42px] cursor-pointer items-center gap-2 rounded-lg border px-3 text-left text-xs font-semibold ${
+                      active
+                        ? 'border-[#6a381f] bg-[#6a381f] text-[#ffffb3] dark:border-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                        : 'border-[#6a381f]/20 bg-[#f4f49e]/60 dark:border-[#ffffb3]/20 dark:bg-[#1a0e08]'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

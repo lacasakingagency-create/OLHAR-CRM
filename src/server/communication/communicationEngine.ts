@@ -17,7 +17,6 @@ import type {
   CommunicationHandoff,
   CommunicationMessage,
   CommunicationTemplate,
-  ProductScope,
 } from '../../features/communication/types/communication.js';
 import { getAgentById } from '../ai/agents/definitions.js';
 import { sharedLiveWorkspaceRepo } from '../ai/liveWorkspaceStore.js';
@@ -104,44 +103,27 @@ export class AiCommunicationEngine {
     this.overrideProvider = options?.provider;
   }
 
-  private scopeLeadsKey(organizationId: string, productScope: ProductScope): string {
-    return `${organizationId}::${productScope}`;
-  }
-
   syncScopedLeads(
     organizationId: string,
-    productScope: ProductScope,
     leads: IsolatedLeadRecord[],
   ): void {
     const normalized = leads.map((l) => ({ ...l, organizationId }));
-    this.scopedLeads.set(
-      this.scopeLeadsKey(organizationId, productScope),
-      normalized,
-    );
+    this.scopedLeads.set(organizationId, normalized);
   }
 
-  async getScopedLeads(
-    organizationId: string,
-    productScope: ProductScope,
-  ): Promise<IsolatedLeadRecord[]> {
-    const explicit = this.scopedLeads.get(
-      this.scopeLeadsKey(organizationId, productScope),
-    );
+  async getScopedLeads(organizationId: string): Promise<IsolatedLeadRecord[]> {
+    const explicit = this.scopedLeads.get(organizationId);
     if (explicit) return explicit;
-    if (productScope === 'olhar-crm') {
-      return this.repo.getLeadsForOrg(organizationId);
-    }
-    return [];
+    return this.repo.getLeadsForOrg(organizationId);
   }
 
   async findClientByPhone(
     organizationId: string,
-    productScope: ProductScope,
     phoneRaw: string,
   ): Promise<ScopedCrmClientMatch | null> {
     const target = normalizePhoneE164(phoneRaw);
     if (!target) return null;
-    const leads = await this.getScopedLeads(organizationId, productScope);
+    const leads = await this.getScopedLeads(organizationId);
 
     for (const lead of leads) {
       if (normalizePhoneE164(lead.phone) === target) {
@@ -169,11 +151,9 @@ export class AiCommunicationEngine {
 
   async lookupCrmContextForPhone(params: {
     organizationId: string;
-    productScope: ProductScope;
     phoneRaw: string;
   }): Promise<{
     found: boolean;
-    productScope: ProductScope;
     leadId?: string;
     clientName?: string;
     contactName?: string;
@@ -186,13 +166,11 @@ export class AiCommunicationEngine {
   }> {
     const match = await this.findClientByPhone(
       params.organizationId,
-      params.productScope,
       params.phoneRaw,
     );
     if (!match) {
       return {
         found: false,
-        productScope: params.productScope,
         recentEvents: [],
       };
     }
@@ -200,7 +178,6 @@ export class AiCommunicationEngine {
     const { lead, matchedContactName } = match;
     return {
       found: true,
-      productScope: params.productScope,
       leadId: lead.id,
       clientName: lead.name,
       contactName: matchedContactName,
@@ -228,10 +205,8 @@ export class AiCommunicationEngine {
     channelType: CommChannelType;
     toPhoneRaw?: string;
     organizationId?: string;
-    productScope?: ProductScope;
   }): {
     organizationId: string;
-    productScope: ProductScope;
     agentConfig: AgentCommunicationConfig;
   } {
     const channel = params.toPhoneRaw
@@ -240,10 +215,8 @@ export class AiCommunicationEngine {
 
     const organizationId =
       channel?.organizationId || params.organizationId || 'user-local-owner';
-    const productScope: ProductScope =
-      channel?.productScope || params.productScope || 'olhar-crm';
 
-    const configs = this.store.getAgentConfigs(organizationId, productScope);
+    const configs = this.store.getAgentConfigs(organizationId);
     const toE164 = params.toPhoneRaw ? normalizePhoneE164(params.toPhoneRaw) : '';
 
     const canAccept = (c: AgentCommunicationConfig) =>
@@ -258,9 +231,9 @@ export class AiCommunicationEngine {
       configs.find((c) => c.agentId === 'olhar-support' && canAccept(c)) ||
       configs.find((c) => c.agentId === 'olhar-sales' && canAccept(c)) ||
       configs.find((c) => canAccept(c)) ||
-      this.store.getAgentConfig(organizationId, productScope, 'olhar-support');
+      this.store.getAgentConfig(organizationId, 'olhar-support');
 
-    return { organizationId, productScope, agentConfig: selected };
+    return { organizationId, agentConfig: selected };
   }
 
   private appendAudit(entry: Omit<CommunicationAuditLog, 'id' | 'createdAt'>): CommunicationAuditLog {
@@ -273,7 +246,6 @@ export class AiCommunicationEngine {
 
   private async generateAiChannelReply(params: {
     organizationId: string;
-    productScope: ProductScope;
     agentConfig: AgentCommunicationConfig;
     channelType: CommChannelType;
     clientPhoneE164: string;
@@ -290,7 +262,6 @@ export class AiCommunicationEngine {
   }> {
     const crmContext = await this.lookupCrmContextForPhone({
       organizationId: params.organizationId,
-      productScope: params.productScope,
       phoneRaw: params.clientPhoneE164,
     });
 
@@ -308,7 +279,7 @@ export class AiCommunicationEngine {
 
     const crmText = crmContext.found
       ? [
-          `Cliente identificado no CRM (${params.productScope}):`,
+          `Cliente identificado no CRM (The One):`,
           `- Nome da empresa/lead: ${crmContext.clientName}`,
           `- Contacto: ${crmContext.contactName}`,
           `- Etapa: ${crmContext.stage} | Produto/Serviço: ${crmContext.product}`,
@@ -323,7 +294,7 @@ export class AiCommunicationEngine {
         ]
           .filter(Boolean)
           .join('\n')
-      : `Contacto (${params.clientPhoneE164}, "${params.clientName}") ainda não cadastrado no funil CRM de ${params.productScope}.`;
+      : `Contacto (${params.clientPhoneE164}, "${params.clientName}") ainda não cadastrado no funil CRM do The One.`;
 
     const channelRules =
       params.channelType === 'voice'
@@ -331,7 +302,7 @@ export class AiCommunicationEngine {
         : 'Canal: WhatsApp Business. Responde de forma objetiva, clara e útil em 1 a 4 frases. Nunca inventes preços, prazos ou dados inexistentes no CRM.';
 
     const systemPrompt = [
-      `És ${agentDef?.name || params.agentConfig.agentId} do departamento "${params.agentConfig.department}" (${params.productScope}).`,
+      `És ${agentDef?.name || params.agentConfig.agentId} do departamento "${params.agentConfig.department}" (The One).`,
       `Personalidade: ${params.agentConfig.personality}`,
       `Idioma obrigatório: ${langDesc}.`,
       channelRules,
@@ -372,8 +343,8 @@ export class AiCommunicationEngine {
       deterministicBuilder: () => {
         if (params.agentConfig.language.startsWith('en')) {
           return crmContext.found
-            ? `Hello ${crmContext.contactName || params.clientName}, thank you for contacting ${params.productScope}. Regarding ${crmContext.product} (${crmContext.stage}), how can I assist you today?`
-            : `Hello ${params.clientName}, thank you for reaching out to ${params.productScope}. How can we help your company today?`;
+            ? `Hello ${crmContext.contactName || params.clientName}, thank you for contacting The One. Regarding ${crmContext.product} (${crmContext.stage}), how can I assist you today?`
+            : `Hello ${params.clientName}, thank you for reaching out to The One. How can we help your company today?`;
         }
         return crmContext.found
           ? `Olá ${crmContext.contactName || params.clientName}, obrigado pelo contacto. Sobre ${crmContext.product} (etapa ${crmContext.stage}), como posso ajudar neste momento?`
@@ -384,7 +355,6 @@ export class AiCommunicationEngine {
     this.store.recordUsage({
       id: uid('use'),
       organizationId: params.organizationId,
-      productScope: params.productScope,
       usageDate: todayDateKey(),
       agentId: params.agentConfig.agentId,
       channelType: 'ai_text',
@@ -422,7 +392,6 @@ export class AiCommunicationEngine {
     fullUrl: string;
     signatureHeader?: string;
     organizationId?: string;
-    productScope?: ProductScope;
     enforceSignature?: boolean;
   }): Promise<{
     ok: boolean;
@@ -448,7 +417,6 @@ export class AiCommunicationEngine {
       if (!valid) {
         this.appendAudit({
           organizationId: params.organizationId || 'security',
-          productScope: params.productScope || 'olhar-crm',
           actorType: 'webhook',
           actorId: 'twilio-whatsapp',
           action: 'whatsapp.webhook.signature',
@@ -485,20 +453,17 @@ export class AiCommunicationEngine {
       channelType: 'whatsapp',
       toPhoneRaw: toRaw,
       organizationId: params.organizationId,
-      productScope: params.productScope,
     });
-    const { organizationId, productScope, agentConfig } = routing;
+    const { organizationId, agentConfig } = routing;
 
     // Idempotência para retries de webhook Twilio
     const existingInbound = this.store.findMessageByExternalId(
       organizationId,
-      productScope,
       messageSid,
     );
     if (existingInbound) {
       const existingConv = this.store.getConversationById(
         organizationId,
-        productScope,
         existingInbound.conversationId,
       );
       return {
@@ -513,7 +478,6 @@ export class AiCommunicationEngine {
     const now = Date.now();
     const crmMatch = await this.findClientByPhone(
       organizationId,
-      productScope,
       fromE164,
     );
     const contactName =
@@ -525,14 +489,12 @@ export class AiCommunicationEngine {
     // Atualiza consentimento & abre janela de 24h do WhatsApp Business
     const prevConsent = this.store.getConsentByPhone(
       organizationId,
-      productScope,
       fromE164,
     );
     const optedOutNow = isOptOutMessage(messageBody);
     const updatedConsent: CommunicationConsent = this.store.upsertConsent({
       id: prevConsent?.id || uid('cns'),
       organizationId,
-      productScope,
       leadId: crmMatch?.lead.id || prevConsent?.leadId || null,
       phoneE164: fromE164,
       allowWhatsapp: optedOutNow ? false : true,
@@ -554,7 +516,6 @@ export class AiCommunicationEngine {
     // Obter ou criar conversa
     let conv = this.store.findConversationByPhone(
       organizationId,
-      productScope,
       'whatsapp',
       fromE164,
     );
@@ -562,7 +523,6 @@ export class AiCommunicationEngine {
       conv = {
         id: uid('convw'),
         organizationId,
-        productScope,
         channelType: 'whatsapp',
         leadId: crmMatch?.lead.id || null,
         contactName,
@@ -595,7 +555,6 @@ export class AiCommunicationEngine {
     const inboundMessage: CommunicationMessage = this.store.saveMessage({
       id: uid('wmsg'),
       organizationId,
-      productScope,
       conversationId: conv.id,
       channelType: 'whatsapp',
       direction: 'inbound',
@@ -614,7 +573,6 @@ export class AiCommunicationEngine {
     this.store.recordUsage({
       id: uid('use'),
       organizationId,
-      productScope,
       usageDate: todayDateKey(now),
       agentId: conv.assignedAgentId || null,
       channelType: 'whatsapp',
@@ -635,7 +593,6 @@ export class AiCommunicationEngine {
       });
       this.appendAudit({
         organizationId,
-        productScope,
         actorType: 'webhook',
         actorId: fromE164,
         action: 'whatsapp.consent.opt_out',
@@ -660,7 +617,6 @@ export class AiCommunicationEngine {
     if (handoffCheck.triggered || conv.assignedType === 'human_staff') {
       const handoff = await this.createHumanHandoff({
         organizationId,
-        productScope,
         conversationId: conv.id,
         fromAgentId: conv.assignedAgentId || agentConfig.agentId,
         triggerReason:
@@ -671,7 +627,6 @@ export class AiCommunicationEngine {
         status: 200,
         conversation: this.store.getConversationById(
           organizationId,
-          productScope,
           conv.id,
         ) || conv,
         inboundMessage,
@@ -690,7 +645,6 @@ export class AiCommunicationEngine {
       });
       this.appendAudit({
         organizationId,
-        productScope,
         actorType: 'ai_agent',
         actorId: agentConfig.agentId,
         agentId: agentConfig.agentId,
@@ -711,10 +665,9 @@ export class AiCommunicationEngine {
     }
 
     // Proteção anti-loop de resposta automática
-    if (!this.loopGuard.canReply(`${organizationId}:${productScope}:${fromE164}`)) {
+    if (!this.loopGuard.canReply(`${organizationId}:${fromE164}`)) {
       const handoff = await this.createHumanHandoff({
         organizationId,
-        productScope,
         conversationId: conv.id,
         fromAgentId: agentConfig.agentId,
         triggerReason:
@@ -725,7 +678,6 @@ export class AiCommunicationEngine {
         status: 200,
         conversation: this.store.getConversationById(
           organizationId,
-          productScope,
           conv.id,
         ) || conv,
         inboundMessage,
@@ -736,7 +688,7 @@ export class AiCommunicationEngine {
 
     // Gerar resposta inteligente com contexto do CRM
     const recentMsgs = this.store
-      .listMessages(organizationId, productScope, conv.id)
+      .listMessages(organizationId, conv.id)
       .slice(-8)
       .map((m) => ({
         role: (m.direction === 'inbound' ? 'user' : 'assistant') as
@@ -747,7 +699,6 @@ export class AiCommunicationEngine {
 
     const aiReply = await this.generateAiChannelReply({
       organizationId,
-      productScope,
       agentConfig,
       channelType: 'whatsapp',
       clientPhoneE164: fromE164,
@@ -758,11 +709,10 @@ export class AiCommunicationEngine {
 
     const stats = this.store.getDailyStats(
       organizationId,
-      productScope,
       agentConfig.agentId,
       now,
     );
-    const budget = this.store.getBudgetPolicy(organizationId, productScope);
+    const budget = this.store.getBudgetPolicy(organizationId);
 
     const policy = evaluateOutboundWhatsappPolicy({
       agentConfig,
@@ -781,7 +731,6 @@ export class AiCommunicationEngine {
       const pendingMsg = this.store.saveMessage({
         id: uid('wmsg'),
         organizationId,
-        productScope,
         conversationId: conv.id,
         channelType: 'whatsapp',
         direction: 'outbound',
@@ -806,7 +755,6 @@ export class AiCommunicationEngine {
       });
       this.appendAudit({
         organizationId,
-        productScope,
         actorType: 'ai_agent',
         actorId: agentConfig.agentId,
         agentId: agentConfig.agentId,
@@ -830,7 +778,6 @@ export class AiCommunicationEngine {
     if (!policy.allowed) {
       this.appendAudit({
         organizationId,
-        productScope,
         actorType: 'ai_agent',
         actorId: agentConfig.agentId,
         agentId: agentConfig.agentId,
@@ -859,7 +806,6 @@ export class AiCommunicationEngine {
     const outboundMessage = this.store.saveMessage({
       id: uid('wmsg'),
       organizationId,
-      productScope,
       conversationId: conv.id,
       channelType: 'whatsapp',
       direction: 'outbound',
@@ -883,7 +829,6 @@ export class AiCommunicationEngine {
       this.store.recordUsage({
         id: uid('use'),
         organizationId,
-        productScope,
         usageDate: todayDateKey(),
         agentId: agentConfig.agentId,
         channelType: 'whatsapp',
@@ -908,7 +853,6 @@ export class AiCommunicationEngine {
 
     this.appendAudit({
       organizationId,
-      productScope,
       actorType: 'ai_agent',
       actorId: agentConfig.agentId,
       agentId: agentConfig.agentId,
@@ -932,7 +876,6 @@ export class AiCommunicationEngine {
 
   async sendManualWhatsappMessage(params: {
     organizationId: string;
-    productScope: ProductScope;
     userId: string;
     agentId: AgentId;
     toPhoneRaw: string;
@@ -957,44 +900,38 @@ export class AiCommunicationEngine {
     const phoneE164 = normalizePhoneE164(params.toPhoneRaw);
     const agentConfig = this.store.getAgentConfig(
       params.organizationId,
-      params.productScope,
       params.agentId,
     );
     const consent = this.store.getConsentByPhone(
       params.organizationId,
-      params.productScope,
       phoneE164,
     );
 
     const existingConv = params.conversationId
       ? this.store.getConversationById(
           params.organizationId,
-          params.productScope,
           params.conversationId,
         )
       : this.store.findConversationByPhone(
           params.organizationId,
-          params.productScope,
           'whatsapp',
           phoneE164,
         );
 
     const template = params.templateId
       ? this.store
-          .listTemplates(params.organizationId, params.productScope)
+          .listTemplates(params.organizationId)
           .find((t) => t.id === params.templateId) || null
       : null;
 
     const now = Date.now();
     const stats = this.store.getDailyStats(
       params.organizationId,
-      params.productScope,
       params.agentId,
       now,
     );
     const budget = this.store.getBudgetPolicy(
       params.organizationId,
-      params.productScope,
     );
 
     const decision = evaluateOutboundWhatsappPolicy({
@@ -1015,7 +952,6 @@ export class AiCommunicationEngine {
     if (!decision.allowed && !decision.requiresApproval) {
       this.appendAudit({
         organizationId: params.organizationId,
-        productScope: params.productScope,
         actorType: params.senderType === 'human_staff' ? 'user' : 'ai_agent',
         actorId: params.senderType === 'human_staff' ? params.userId : params.agentId,
         agentId: params.agentId,
@@ -1035,7 +971,6 @@ export class AiCommunicationEngine {
 
     const crmMatch = await this.findClientByPhone(
       params.organizationId,
-      params.productScope,
       phoneE164,
     );
     const resolvedName =
@@ -1065,7 +1000,6 @@ export class AiCommunicationEngine {
       conv = {
         id: uid('convw'),
         organizationId: params.organizationId,
-        productScope: params.productScope,
         channelType: 'whatsapp',
         leadId: params.leadId ?? crmMatch?.lead.id ?? null,
         contactName: resolvedName,
@@ -1092,7 +1026,6 @@ export class AiCommunicationEngine {
       const queuedMsg = this.store.saveMessage({
         id: uid('wmsg'),
         organizationId: params.organizationId,
-        productScope: params.productScope,
         conversationId: conv.id,
         channelType: 'whatsapp',
         direction: 'outbound',
@@ -1115,7 +1048,6 @@ export class AiCommunicationEngine {
       });
       this.appendAudit({
         organizationId: params.organizationId,
-        productScope: params.productScope,
         actorType: 'user',
         actorId: params.userId,
         agentId: params.agentId,
@@ -1146,7 +1078,6 @@ export class AiCommunicationEngine {
     const msg = this.store.saveMessage({
       id: uid('wmsg'),
       organizationId: params.organizationId,
-      productScope: params.productScope,
       conversationId: conv.id,
       channelType: 'whatsapp',
       direction: 'outbound',
@@ -1172,7 +1103,6 @@ export class AiCommunicationEngine {
       this.store.recordUsage({
         id: uid('use'),
         organizationId: params.organizationId,
-        productScope: params.productScope,
         usageDate: todayDateKey(now),
         agentId: params.agentId,
         channelType: 'whatsapp',
@@ -1196,7 +1126,6 @@ export class AiCommunicationEngine {
 
     this.appendAudit({
       organizationId: params.organizationId,
-      productScope: params.productScope,
       actorType: params.senderType === 'human_staff' ? 'user' : 'ai_agent',
       actorId: params.senderType === 'human_staff' ? params.userId : params.agentId,
       agentId: params.agentId,
@@ -1223,7 +1152,6 @@ export class AiCommunicationEngine {
 
   async approveOrRejectPendingMessage(params: {
     organizationId: string;
-    productScope: ProductScope;
     messageId: string;
     userId: string;
     approved: boolean;
@@ -1235,7 +1163,6 @@ export class AiCommunicationEngine {
   }> {
     const msg = this.store.getMessageById(
       params.organizationId,
-      params.productScope,
       params.messageId,
     );
     if (!msg) {
@@ -1257,7 +1184,6 @@ export class AiCommunicationEngine {
       });
       this.appendAudit({
         organizationId: params.organizationId,
-        productScope: params.productScope,
         actorType: 'user',
         actorId: params.userId,
         action: 'whatsapp.approval.reject',
@@ -1272,7 +1198,6 @@ export class AiCommunicationEngine {
 
     const conv = this.store.getConversationById(
       params.organizationId,
-      params.productScope,
       msg.conversationId,
     );
     if (!conv) {
@@ -1282,26 +1207,22 @@ export class AiCommunicationEngine {
     const agentId = (msg.senderId as AgentId) || 'olhar-support';
     const agentConfig = this.store.getAgentConfig(
       params.organizationId,
-      params.productScope,
       agentId,
     );
     const consent = this.store.getConsentByPhone(
       params.organizationId,
-      params.productScope,
       conv.contactPhoneE164,
     );
     const stats = this.store.getDailyStats(
       params.organizationId,
-      params.productScope,
       agentId,
     );
     const budget = this.store.getBudgetPolicy(
       params.organizationId,
-      params.productScope,
     );
     const template = msg.templateId
       ? this.store
-          .listTemplates(params.organizationId, params.productScope)
+          .listTemplates(params.organizationId)
           .find((t) => t.id === msg.templateId) || null
       : null;
 
@@ -1348,7 +1269,6 @@ export class AiCommunicationEngine {
       this.store.recordUsage({
         id: uid('use'),
         organizationId: params.organizationId,
-        productScope: params.productScope,
         usageDate: todayDateKey(),
         agentId,
         channelType: 'whatsapp',
@@ -1383,7 +1303,6 @@ export class AiCommunicationEngine {
     publicBaseUrl?: string;
     signatureHeader?: string;
     organizationId?: string;
-    productScope?: ProductScope;
     enforceSignature?: boolean;
   }): Promise<{
     ok: boolean;
@@ -1420,13 +1339,11 @@ export class AiCommunicationEngine {
       channelType: 'voice',
       toPhoneRaw: toE164,
       organizationId: params.organizationId,
-      productScope: params.productScope,
     });
-    const { organizationId, productScope, agentConfig } = routing;
+    const { organizationId, agentConfig } = routing;
 
     const crmMatch = await this.findClientByPhone(
       organizationId,
-      productScope,
       fromE164,
     );
     const callerName =
@@ -1439,7 +1356,7 @@ export class AiCommunicationEngine {
       'http://localhost:3000';
 
     if (!agentConfig.canReceiveCalls) {
-      const budget = this.store.getBudgetPolicy(organizationId, productScope);
+      const budget = this.store.getBudgetPolicy(organizationId);
       const declineMsg =
         agentConfig.language.startsWith('en')
           ? 'Our automated voice agent is currently offline. Transferring or ending call.'
@@ -1453,7 +1370,6 @@ export class AiCommunicationEngine {
       });
       this.appendAudit({
         organizationId,
-        productScope,
         actorType: 'ai_agent',
         actorId: agentConfig.agentId,
         agentId: agentConfig.agentId,
@@ -1470,7 +1386,6 @@ export class AiCommunicationEngine {
     const conv = this.store.saveConversation({
       id: uid('convv'),
       organizationId,
-      productScope,
       channelType: 'voice',
       leadId: crmMatch?.lead.id || null,
       contactName: callerName,
@@ -1495,7 +1410,6 @@ export class AiCommunicationEngine {
     const call = this.store.saveCall({
       id: uid('call'),
       organizationId,
-      productScope,
       conversationId: conv.id,
       leadId: crmMatch?.lead.id || null,
       agentId: agentConfig.agentId,
@@ -1516,7 +1430,6 @@ export class AiCommunicationEngine {
 
     this.appendAudit({
       organizationId,
-      productScope,
       actorType: 'webhook',
       actorId: fromE164 || 'twilio-voice',
       agentId: agentConfig.agentId,
@@ -1534,7 +1447,6 @@ export class AiCommunicationEngine {
         streamWssUrl,
         callId: call.id,
         organizationId,
-        productScope,
         agentId: agentConfig.agentId,
         language: agentConfig.language,
       });
@@ -1544,11 +1456,11 @@ export class AiCommunicationEngine {
     const greeting =
       agentConfig.language.startsWith('en')
         ? crmMatch
-          ? `Hello ${callerName}, welcome to ${productScope}. I can see your file for ${crmMatch.lead.product}. How can I help you today?`
-          : `Hello ${callerName}, welcome to ${productScope}. How can I assist you today?`
+          ? `Hello ${callerName}, welcome to The One. I can see your file for ${crmMatch.lead.product}. How can I help you today?`
+          : `Hello ${callerName}, welcome to The One. How can I assist you today?`
         : crmMatch
-          ? `Olá ${callerName}, bem-vindo ao atendimento de ${productScope}. Vejo aqui o vosso processo de ${crmMatch.lead.product}. Como posso ajudar hoje?`
-          : `Olá ${callerName}, bem-vindo ao atendimento de ${productScope}. Em que posso ajudar hoje?`;
+          ? `Olá ${callerName}, bem-vindo ao atendimento do The One. Vejo aqui o vosso processo de ${crmMatch.lead.product}. Como posso ajudar hoje?`
+          : `Olá ${callerName}, bem-vindo ao atendimento do The One. Em que posso ajudar hoje?`;
 
     this.store.saveCall({
       ...call,
@@ -1584,7 +1496,6 @@ export class AiCommunicationEngine {
       if (!valid) {
         this.appendAudit({
           organizationId: 'security',
-          productScope: 'olhar-crm',
           actorType: 'webhook',
           actorId: 'twilio-voice-turn',
           action: 'voice.turn.signature',
@@ -1616,12 +1527,10 @@ export class AiCommunicationEngine {
     const speech = params.speechResult.trim();
     const agentConfig = this.store.getAgentConfig(
       call.organizationId,
-      call.productScope,
       call.agentId || 'olhar-support',
     );
     const budget = this.store.getBudgetPolicy(
       call.organizationId,
-      call.productScope,
     );
     const baseUrl =
       params.publicBaseUrl ||
@@ -1632,7 +1541,6 @@ export class AiCommunicationEngine {
     if (handoffCheck.triggered) {
       await this.transferCallToHuman({
         organizationId: call.organizationId,
-        productScope: call.productScope,
         callId: call.id,
         reason: handoffCheck.reason,
       });
@@ -1656,7 +1564,6 @@ export class AiCommunicationEngine {
 
     const aiReply = await this.generateAiChannelReply({
       organizationId: call.organizationId,
-      productScope: call.productScope,
       agentConfig,
       channelType: 'voice',
       clientPhoneE164:
@@ -1682,7 +1589,6 @@ export class AiCommunicationEngine {
 
   async initiateOutboundCall(params: {
     organizationId: string;
-    productScope: ProductScope;
     userId: string;
     agentId: AgentId;
     toPhoneRaw: string;
@@ -1701,24 +1607,20 @@ export class AiCommunicationEngine {
     const phoneE164 = normalizePhoneE164(params.toPhoneRaw);
     const agentConfig = this.store.getAgentConfig(
       params.organizationId,
-      params.productScope,
       params.agentId,
     );
     const consent = this.store.getConsentByPhone(
       params.organizationId,
-      params.productScope,
       phoneE164,
     );
     const now = Date.now();
     const stats = this.store.getDailyStats(
       params.organizationId,
-      params.productScope,
       params.agentId,
       now,
     );
     const budget = this.store.getBudgetPolicy(
       params.organizationId,
-      params.productScope,
     );
 
     const decision = evaluateOutboundCallPolicy({
@@ -1737,7 +1639,6 @@ export class AiCommunicationEngine {
     if (!decision.allowed && !decision.requiresApproval) {
       this.appendAudit({
         organizationId: params.organizationId,
-        productScope: params.productScope,
         actorType: 'user',
         actorId: params.userId,
         agentId: params.agentId,
@@ -1759,7 +1660,6 @@ export class AiCommunicationEngine {
       const blockedOrQueued = this.store.saveCall({
         id: uid('call'),
         organizationId: params.organizationId,
-        productScope: params.productScope,
         leadId: params.leadId || null,
         agentId: params.agentId,
         direction: 'outbound',
@@ -1775,7 +1675,6 @@ export class AiCommunicationEngine {
       });
       this.appendAudit({
         organizationId: params.organizationId,
-        productScope: params.productScope,
         actorType: 'user',
         actorId: params.userId,
         agentId: params.agentId,
@@ -1798,7 +1697,6 @@ export class AiCommunicationEngine {
 
     const crmMatch = await this.findClientByPhone(
       params.organizationId,
-      params.productScope,
       phoneE164,
     );
     const creds = getTwilioServerCredentials();
@@ -1808,14 +1706,13 @@ export class AiCommunicationEngine {
     const twilioRes = await this.dispatcher.createCall({
       toPhoneE164: phoneE164,
       fromVoiceNumber: agentConfig.assignedPhoneNumber || undefined,
-      twimlUrl: `${baseUrl}/api/communication/webhooks/twilio-voice?callId=${encodeURIComponent(callId)}&organizationId=${encodeURIComponent(params.organizationId)}&productScope=${encodeURIComponent(params.productScope)}`,
+      twimlUrl: `${baseUrl}/api/communication/webhooks/twilio-voice?callId=${encodeURIComponent(callId)}&organizationId=${encodeURIComponent(params.organizationId)}`,
       statusCallbackUrl: `${baseUrl}/api/communication/webhooks/twilio-voice-status?callId=${encodeURIComponent(callId)}`,
     });
 
     const conv = this.store.saveConversation({
       id: uid('convv'),
       organizationId: params.organizationId,
-      productScope: params.productScope,
       channelType: 'voice',
       leadId: params.leadId ?? crmMatch?.lead.id ?? null,
       contactName:
@@ -1836,7 +1733,6 @@ export class AiCommunicationEngine {
     const call = this.store.saveCall({
       id: callId,
       organizationId: params.organizationId,
-      productScope: params.productScope,
       conversationId: conv.id,
       leadId: params.leadId ?? crmMatch?.lead.id ?? null,
       agentId: params.agentId,
@@ -1862,7 +1758,6 @@ export class AiCommunicationEngine {
       this.store.recordUsage({
         id: uid('use'),
         organizationId: params.organizationId,
-        productScope: params.productScope,
         usageDate: todayDateKey(now),
         agentId: params.agentId,
         channelType: 'voice',
@@ -1878,7 +1773,6 @@ export class AiCommunicationEngine {
 
     this.appendAudit({
       organizationId: params.organizationId,
-      productScope: params.productScope,
       actorType: 'user',
       actorId: params.userId,
       agentId: params.agentId,
@@ -1925,7 +1819,6 @@ export class AiCommunicationEngine {
       if (!valid) {
         this.appendAudit({
           organizationId: 'security',
-          productScope: 'olhar-crm',
           actorType: 'webhook',
           actorId: 'twilio-voice-status',
           action: 'voice.status.signature',
@@ -1991,7 +1884,6 @@ export class AiCommunicationEngine {
       this.store.recordUsage({
         id: uid('use'),
         organizationId: call.organizationId,
-        productScope: call.productScope,
         usageDate: todayDateKey(),
         agentId: call.agentId || null,
         channelType:
@@ -2011,7 +1903,6 @@ export class AiCommunicationEngine {
 
   async createHumanHandoff(params: {
     organizationId: string;
-    productScope: ProductScope;
     conversationId: string;
     fromAgentId: AgentId;
     toUserId?: string | null;
@@ -2020,18 +1911,15 @@ export class AiCommunicationEngine {
   }): Promise<CommunicationHandoff> {
     const conv = this.store.getConversationById(
       params.organizationId,
-      params.productScope,
       params.conversationId,
     );
     const msgs = this.store.listMessages(
       params.organizationId,
-      params.productScope,
       params.conversationId,
     );
     const crmContext = conv
       ? await this.lookupCrmContextForPhone({
           organizationId: params.organizationId,
-          productScope: params.productScope,
           phoneRaw: conv.contactPhoneE164,
         })
       : null;
@@ -2048,7 +1936,7 @@ export class AiCommunicationEngine {
       `Cliente: ${conv?.contactName || 'Desconhecido'} (${conv?.contactPhoneE164 || 'sem número'})`,
       `Motivo: ${params.triggerReason}`,
       crmContext?.found
-        ? `CRM (${params.productScope}): ${crmContext.clientName} · Etapa ${crmContext.stage} · ${crmContext.product}`
+        ? `CRM (The One): ${crmContext.clientName} · Etapa ${crmContext.stage} · ${crmContext.product}`
         : 'CRM: contacto ainda não associado a lead.',
       recentText ? `Últimas mensagens: ${recentText}` : '',
     ]
@@ -2058,7 +1946,6 @@ export class AiCommunicationEngine {
     const handoff = this.store.saveHandoff({
       id: uid('hnd'),
       organizationId: params.organizationId,
-      productScope: params.productScope,
       conversationId: params.conversationId,
       callId: params.callId || null,
       fromAgentId: params.fromAgentId,
@@ -2087,7 +1974,6 @@ export class AiCommunicationEngine {
 
     this.appendAudit({
       organizationId: params.organizationId,
-      productScope: params.productScope,
       actorType: 'ai_agent',
       actorId: params.fromAgentId,
       agentId: params.fromAgentId,
@@ -2104,7 +1990,6 @@ export class AiCommunicationEngine {
 
   async transferCallToHuman(params: {
     organizationId: string;
-    productScope: ProductScope;
     callId: string;
     toUserId?: string | null;
     reason: string;
@@ -2114,7 +1999,7 @@ export class AiCommunicationEngine {
     handoff?: CommunicationHandoff;
   }> {
     const call = this.store.findCallByAnySid(params.callId);
-    if (!call || call.organizationId !== params.organizationId || call.productScope !== params.productScope) {
+    if (!call || call.organizationId !== params.organizationId) {
       return { ok: false };
     }
 
@@ -2130,7 +2015,6 @@ export class AiCommunicationEngine {
     if (call.conversationId) {
       handoff = await this.createHumanHandoff({
         organizationId: params.organizationId,
-        productScope: params.productScope,
         conversationId: call.conversationId,
         fromAgentId: call.agentId || 'olhar-support',
         toUserId: params.toUserId || null,
@@ -2144,7 +2028,6 @@ export class AiCommunicationEngine {
 
   async startAutonomousMission(params: {
     organizationId: string;
-    productScope: ProductScope;
     userId: string;
     agentId: AgentId;
     channel: CommChannelType;
@@ -2161,14 +2044,12 @@ export class AiCommunicationEngine {
     const now = Date.now();
     const agentConfig = this.store.getAgentConfig(
       params.organizationId,
-      params.productScope,
       params.agentId,
     );
 
     const missionId = uid('msn');
     const allLeads = await this.getScopedLeads(
       params.organizationId,
-      params.productScope,
     );
     const filteredLeads =
       params.leadIds && params.leadIds.length > 0
@@ -2180,7 +2061,6 @@ export class AiCommunicationEngine {
       const blockedMission = this.store.saveMission({
         id: missionId,
         organizationId: params.organizationId,
-        productScope: params.productScope,
         agentId: params.agentId,
         requestedByUserId: params.userId,
         objective: params.objective,
@@ -2199,7 +2079,6 @@ export class AiCommunicationEngine {
       });
       this.appendAudit({
         organizationId: params.organizationId,
-        productScope: params.productScope,
         actorType: 'user',
         actorId: params.userId,
         agentId: params.agentId,
@@ -2222,7 +2101,6 @@ export class AiCommunicationEngine {
       const outsideMission = this.store.saveMission({
         id: missionId,
         organizationId: params.organizationId,
-        productScope: params.productScope,
         agentId: params.agentId,
         requestedByUserId: params.userId,
         objective: params.objective,
@@ -2250,7 +2128,6 @@ export class AiCommunicationEngine {
     let mission: AutonomousMissionRun = this.store.saveMission({
       id: missionId,
       organizationId: params.organizationId,
-      productScope: params.productScope,
       agentId: params.agentId,
       requestedByUserId: params.userId,
       objective: params.objective,
@@ -2274,16 +2151,15 @@ export class AiCommunicationEngine {
 
     const template = params.templateId
       ? this.store
-          .listTemplates(params.organizationId, params.productScope)
+          .listTemplates(params.organizationId)
           .find((t) => t.id === params.templateId) || null
       : this.store
-          .listTemplates(params.organizationId, params.productScope)
+          .listTemplates(params.organizationId)
           .find((t) => t.approvalStatus === 'approved') || null;
 
     for (const lead of targets) {
       const latestMission = this.store.getMissionById(
         params.organizationId,
-        params.productScope,
         missionId,
       );
       if (
@@ -2313,17 +2189,14 @@ export class AiCommunicationEngine {
 
       const consent = this.store.getConsentByPhone(
         params.organizationId,
-        params.productScope,
         phoneE164,
       );
       const stats = this.store.getDailyStats(
         params.organizationId,
-        params.productScope,
         params.agentId,
       );
       const budget = this.store.getBudgetPolicy(
         params.organizationId,
-        params.productScope,
       );
 
       if (params.channel === 'whatsapp') {
@@ -2356,7 +2229,6 @@ export class AiCommunicationEngine {
 
         const aiDraft = await this.generateAiChannelReply({
           organizationId: params.organizationId,
-          productScope: params.productScope,
           agentConfig,
           channelType: 'whatsapp',
           clientPhoneE164: phoneE164,
@@ -2367,7 +2239,6 @@ export class AiCommunicationEngine {
 
         const sendOutcome = await this.sendManualWhatsappMessage({
           organizationId: params.organizationId,
-          productScope: params.productScope,
           userId: params.userId,
           agentId: params.agentId,
           toPhoneRaw: phoneE164,
@@ -2418,7 +2289,6 @@ export class AiCommunicationEngine {
       } else {
         const callRes = await this.initiateOutboundCall({
           organizationId: params.organizationId,
-          productScope: params.productScope,
           userId: params.userId,
           agentId: params.agentId,
           toPhoneRaw: phoneE164,
@@ -2486,7 +2356,6 @@ export class AiCommunicationEngine {
 
     this.appendAudit({
       organizationId: params.organizationId,
-      productScope: params.productScope,
       actorType: 'ai_agent',
       actorId: params.agentId,
       agentId: params.agentId,
@@ -2503,14 +2372,12 @@ export class AiCommunicationEngine {
 
   controlAutonomousMission(params: {
     organizationId: string;
-    productScope: ProductScope;
     missionId: string;
     action: 'pause' | 'resume' | 'stop';
     userId: string;
   }): AutonomousMissionRun | null {
     const existing = this.store.getMissionById(
       params.organizationId,
-      params.productScope,
       params.missionId,
     );
     if (!existing) return null;
@@ -2531,7 +2398,6 @@ export class AiCommunicationEngine {
 
     this.appendAudit({
       organizationId: params.organizationId,
-      productScope: params.productScope,
       actorType: 'user',
       actorId: params.userId,
       agentId: existing.agentId,

@@ -246,7 +246,6 @@ export function buildRealtimeStreamTwiml(params: {
   streamWssUrl: string;
   callId: string;
   organizationId: string;
-  productScope: string;
   agentId: string;
   language: CommLanguage;
 }): string {
@@ -257,7 +256,6 @@ export function buildRealtimeStreamTwiml(params: {
     `    <Stream url="${escapeXml(params.streamWssUrl)}">`,
     `      <Parameter name="callId" value="${escapeXml(params.callId)}" />`,
     `      <Parameter name="organizationId" value="${escapeXml(params.organizationId)}" />`,
-    `      <Parameter name="productScope" value="${escapeXml(params.productScope)}" />`,
     `      <Parameter name="agentId" value="${escapeXml(params.agentId)}" />`,
     `      <Parameter name="language" value="${escapeXml(params.language)}" />`,
     '    </Stream>',

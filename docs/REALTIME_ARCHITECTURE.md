@@ -1,4 +1,4 @@
-# Arquitetura Supabase Realtime — OLHAR CRM / RedeAula CRM
+# Arquitetura Supabase Realtime — OLHAR CRM
 
 ## 1. Visão Geral
 
@@ -8,7 +8,7 @@ A sincronização em tempo real do OLHAR CRM, dos 9 agentes OLHAR AI e da Centra
 
 ## 2. Tabelas Publicadas na `supabase_realtime`
 
-A Migration `0009_supabase_realtime_publication.sql` define `REPLICA IDENTITY FULL` (necessário para que eventos `UPDATE` e `DELETE` transportem `organization_id` e `product_scope` ao motor RLS do Realtime) e regista de forma idempotente as seguintes **18 tabelas**:
+A Migration `0009_supabase_realtime_publication.sql` (consolidada pela `0010_olhar_crm_standalone.sql`) define `REPLICA IDENTITY FULL` (necessário para que eventos `UPDATE` e `DELETE` transportem `organization_id` ao motor RLS do Realtime) e regista de forma idempotente as seguintes **18 tabelas**:
 
 1. **CRM Core**: `leads`, `lead_events`, `client_contacts`, `crm_settings`, `clients`, `activities`, `appointments`
 2. **Notificações**: `notifications`
@@ -22,10 +22,10 @@ Tabelas sensíveis ou imutáveis de auditoria (`integrations`, `security_audit_l
 
 ## 3. Convenção de Nomes de Canais e Filtros
 
-Cada subscrição criada por `RealtimeSubscriptionManager.subscribe(...)` gera um nome determinístico isolado por tenant, produto e conversa:
+Cada subscrição criada por `RealtimeSubscriptionManager.subscribe(...)` gera um nome determinístico isolado por organização e conversa:
 
 ```text
-olhar-rt-<organizationId>-<productScope>[-<conversationId>]-<table1_table2_...>
+olhar-rt-<organizationId>[-<conversationId>]-<table1_table2_...>
 ```
 
 - **Filtro no servidor Postgres Changes**:
@@ -33,8 +33,7 @@ olhar-rt-<organizationId>-<productScope>[-<conversationId>]-<table1_table2_...>
   - Para mensagens em conversa ativa (`ai_messages` / `communication_messages` com `conversationId`): `conversation_id=eq.<conversationId>`
 - **Validação dupla no cliente (`isPayloadAuthorizedForScope`)**:
   - Mesmo após a filtragem RLS do servidor Realtime, todo payload (`new` ou `old`) é verificado contra:
-    1. `record.organization_id === expectedOrganizationId`
-    2. `record.product_scope === expectedProductScope` (quando presente no registo), garantindo separação estrita entre **`olhar-crm`** e **`redeaula-crm`**.
+    1. `record.organization_id === expectedOrganizationId`, garantindo isolamento estrito entre organizações.
   - Para `notifications`, confirma também `record.user_id === params.userId`.
 
 ---
@@ -63,5 +62,5 @@ Hooks disponíveis em `src/lib/supabase/hooks.ts`:
 - `useRealtimeAutomationRuns` — `automation_runs`, `autonomous_missions` (ligado em `CommunicationCenter.tsx`)
 
 ### Ciclo de Vida e Logout
-- Ao desmontar qualquer componente ou alterar `organizationId`/`productScope`, o `useEffect` chama a função `unsubscribe()` devolvida pelo manager (que executa `client.removeChannel(channel)`).
+- Ao desmontar qualquer componente ou alterar `organizationId`, o `useEffect` chama a função `unsubscribe()` devolvida pelo manager (que executa `client.removeChannel(channel)`).
 - No término de sessão (`clearSession()` em `App.tsx`), `sharedRealtimeManager.unsubscribeAll()` remove todos os canais ativos de imediato para impedir fugas entre utilizadores ou organizações no mesmo navegador.

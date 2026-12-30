@@ -1,6 +1,11 @@
 import type { GoogleGenAI } from '@google/genai';
 import type OpenAI from 'openai';
-import { AgentId, AiLanguage, ProviderOrigin } from '../../features/ai/types/ai.js';
+import {
+  AgentId,
+  AiLanguage,
+  ChatAttachment,
+  ProviderOrigin,
+} from '../../features/ai/types/ai.js';
 import { redactSensitiveText } from '../auth/authMiddleware.js';
 
 export const ALLOWED_OPENAI_MODELS = [
@@ -66,8 +71,27 @@ export interface ProviderGenerationInput {
   maxTokens: number;
   timeoutMs: number;
   signal?: AbortSignal;
+  attachments?: ChatAttachment[];
   /** Handler usado apenas quando um teste unitário passa DeterministicTestProvider explicitamente */
   deterministicBuilder?: () => string;
+}
+
+function parseDataUrl(dataUrl: string): { mimeType: string; base64: string } | null {
+  const match = /^data:([^;,]+);base64,(.+)$/i.exec(dataUrl);
+  if (!match) return null;
+  return { mimeType: match[1].trim(), base64: match[2].trim() };
+}
+
+function buildAttachmentTextContext(attachments?: ChatAttachment[]): string {
+  if (!attachments || attachments.length === 0) return '';
+  const blocks = attachments.map((att, idx) => {
+    const sizeKb = Math.max(1, Math.round(att.sizeBytes / 1024));
+    if (att.textContent && att.textContent.trim().length > 0) {
+      return `[Anexo ${idx + 1}: ${att.name} (${att.mimeType}, ~${sizeKb} KB)]\n${att.textContent.slice(0, 12000)}`;
+    }
+    return `[Anexo ${idx + 1}: ${att.name} (${att.kind === 'image' ? 'imagem' : 'ficheiro'}, ${att.mimeType}, ~${sizeKb} KB)]`;
+  });
+  return `\n\n=== ANEXOS ENVIADOS PELO UTILIZADOR ===\n${blocks.join('\n\n')}`;
 }
 
 export interface ProviderGenerationOutput {
@@ -134,12 +158,12 @@ export class GeminiServerProvider implements AiModelProvider {
     const systemInstruction = [
       input.systemPrompt,
       'Diretrizes obrigatórias:',
-      '- Responde sempre com base nos dados reais fornecidos no contexto abaixo da plataforma OLHAR CRM e da base de dados.',
+      '- Responde sempre com base nos dados reais fornecidos no contexto abaixo da plataforma The One e da base de dados.',
       '- Nunca inventes leads, valores, datas, métricas de campanhas ou registos inexistentes.',
       '- Quando faltarem dados ou registos (ex.: despesas ou campanhas externas), informa claramente o que existe e o que está em falta.',
       '- Sê direto, prático e claro, estruturando com tópicos objetivos quando ajudar.',
       '',
-      '=== CONTEXTO EM TEMPO REAL DA PLATAFORMA OLHAR CRM E BASE DE DADOS ===',
+      '=== CONTEXTO EM TEMPO REAL DA PLATAFORMA THE ONE E BASE DE DADOS ===',
       input.contextSummary,
       historyBlock,
     ]
@@ -171,9 +195,46 @@ export class GeminiServerProvider implements AiModelProvider {
           );
         });
 
+        const attachmentContext = buildAttachmentTextContext(input.attachments);
+        const promptText = `${input.userMessage}${attachmentContext}`;
+        const mediaParts: Array<
+          | { type: 'text'; text: string }
+          | { type: 'image'; data: string; mime_type: string }
+          | { type: 'document'; data: string; mime_type: string }
+        > = [];
+
+        if (input.attachments && input.attachments.length > 0) {
+          for (const att of input.attachments) {
+            if (!att.dataUrl) continue;
+            const parsed = parseDataUrl(att.dataUrl);
+            if (!parsed) continue;
+            if (att.kind === 'image' && parsed.mimeType.startsWith('image/')) {
+              mediaParts.push({
+                type: 'image',
+                data: parsed.base64,
+                mime_type: parsed.mimeType,
+              });
+            } else if (
+              parsed.mimeType === 'application/pdf' ||
+              parsed.mimeType === 'text/csv'
+            ) {
+              mediaParts.push({
+                type: 'document',
+                data: parsed.base64,
+                mime_type: parsed.mimeType,
+              });
+            }
+          }
+        }
+
+        const interactionInput =
+          mediaParts.length > 0
+            ? [{ type: 'text' as const, text: promptText }, ...mediaParts]
+            : promptText;
+
         const interactionPromise = ai.interactions.create({
           model,
-          input: input.userMessage,
+          input: interactionInput,
           system_instruction: systemInstruction,
           generation_config: { thinking_level: 'low' },
           store: false,
@@ -185,7 +246,7 @@ export class GeminiServerProvider implements AiModelProvider {
           'Sem conteúdo devolvido pelo modelo Gemini.';
 
         const tokensIn = Math.ceil(
-          (systemInstruction.length + input.userMessage.length) / 4,
+          (systemInstruction.length + promptText.length) / 4,
         );
         const tokensOut = Math.ceil(content.length / 4);
 
@@ -274,6 +335,31 @@ export class OpenAiServerProvider implements AiModelProvider {
 
     try {
       const client = await this.getClient();
+      const attachmentContext = buildAttachmentTextContext(input.attachments);
+      const promptText = `${input.userMessage}${attachmentContext}`;
+      const imageAttachments = (input.attachments || []).filter(
+        (att) =>
+          att.kind === 'image' &&
+          typeof att.dataUrl === 'string' &&
+          att.dataUrl.startsWith('data:image/'),
+      );
+
+      const userContent:
+        | string
+        | Array<
+            | { type: 'text'; text: string }
+            | { type: 'image_url'; image_url: { url: string } }
+          > =
+        imageAttachments.length > 0
+          ? [
+              { type: 'text', text: promptText },
+              ...imageAttachments.map((img) => ({
+                type: 'image_url' as const,
+                image_url: { url: img.dataUrl as string },
+              })),
+            ]
+          : promptText;
+
       const response = await client.chat.completions.create(
         {
           model: safeModel,
@@ -282,12 +368,12 @@ export class OpenAiServerProvider implements AiModelProvider {
           messages: [
             {
               role: 'system',
-              content: `${input.systemPrompt}\n\nContexto em tempo real da plataforma OLHAR CRM e base de dados:\n${input.contextSummary}`,
+              content: `${input.systemPrompt}\n\nContexto em tempo real da plataforma The One e base de dados:\n${input.contextSummary}`,
             },
             ...input.conversationHistory.slice(-8),
             {
               role: 'user',
-              content: input.userMessage,
+              content: userContent,
             },
           ],
         },

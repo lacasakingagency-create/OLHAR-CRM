@@ -51,7 +51,6 @@ import {
   CommConversationStatus,
   CommLanguage,
   CommunicationStateSnapshot,
-  ProductScope,
 } from '../types/communication';
 
 type CommTab =
@@ -66,20 +65,19 @@ type CommTab =
 interface CommunicationCenterProps {
   authUser: AuthUser;
   organizationId?: string;
-  productScope?: ProductScope;
   leads: Lead[];
 }
 
 const AGENT_NAMES: Record<AgentId, string> = {
-  'olhar-orchestrator': 'OLHAR Orquestrador',
-  'olhar-sales': 'OLHAR Vendas',
-  'olhar-marketing': 'OLHAR Marketing',
-  'olhar-support': 'OLHAR Atendimento',
-  'olhar-finance': 'OLHAR Financeiro',
-  'olhar-intelligence': 'OLHAR Inteligência',
-  'olhar-management': 'OLHAR Gestão',
-  'olhar-prospecting': 'OLHAR Prospecção',
-  'olhar-automation': 'OLHAR Automação',
+  'olhar-orchestrator': 'The One Orquestrador',
+  'olhar-sales': 'The One Vendas',
+  'olhar-marketing': 'The One Marketing',
+  'olhar-support': 'The One Atendimento',
+  'olhar-finance': 'The One Financeiro',
+  'olhar-intelligence': 'The One Inteligência',
+  'olhar-management': 'The One Gestão',
+  'olhar-prospecting': 'The One Prospecção',
+  'olhar-automation': 'The One Automação',
 };
 
 const LANGUAGE_LABELS: { id: CommLanguage; label: string }[] = [
@@ -93,7 +91,6 @@ const LANGUAGE_LABELS: { id: CommLanguage; label: string }[] = [
 export function CommunicationCenter({
   authUser,
   organizationId: propOrganizationId,
-  productScope: propProductScope = 'olhar-crm',
   leads,
 }: CommunicationCenterProps) {
   const organizationId =
@@ -102,8 +99,6 @@ export function CommunicationCenter({
     (isSupabaseConfigured ? '' : `user-${authUser.id}`);
   const userId = authUser.id;
 
-  const productScope: ProductScope = 'olhar-crm';
-  void propProductScope;
   const [tab, setTab] = useState<CommTab>('whatsapp');
   const [agentFilter, setAgentFilter] = useState<string>('all');
   const [channelFilter, setChannelFilter] = useState<CommChannelType | 'all'>('all');
@@ -178,7 +173,6 @@ export function CommunicationCenter({
       const state = await fetchCommunicationState({
         organizationId,
         userId,
-        productScope,
         agentId: agentFilter,
         channelType: channelFilter,
         period: periodFilter,
@@ -196,18 +190,17 @@ export function CommunicationCenter({
     } finally {
       setLoading(false);
     }
-  }, [agentFilter, channelFilter, organizationId, periodFilter, productScope, userId]);
+  }, [agentFilter, channelFilter, organizationId, periodFilter, userId]);
 
   useEffect(() => {
-    if (organizationId && productScope === 'olhar-crm') {
+    if (organizationId) {
       void syncScopedLeadsToCommEngine({
         organizationId,
         userId,
-        productScope,
         leads,
       }).catch(() => undefined);
     }
-  }, [leads, organizationId, productScope, userId]);
+  }, [leads, organizationId, userId]);
 
   useEffect(() => {
     setLoading(true);
@@ -221,14 +214,12 @@ export function CommunicationCenter({
 
   useRealtimeConversations({
     organizationId,
-    productScope,
     enabled: commRealtimeEnabled,
     onSync: refreshState,
   });
 
   useRealtimeMessages({
     organizationId,
-    productScope,
     conversationId: selectedConvId || undefined,
     enabled: commRealtimeEnabled,
     onSync: refreshState,
@@ -236,14 +227,12 @@ export function CommunicationCenter({
 
   useRealtimeCalls({
     organizationId,
-    productScope,
     enabled: commRealtimeEnabled,
     onSync: refreshState,
   });
 
   useRealtimeAutomationRuns({
     organizationId,
-    productScope,
     enabled: commRealtimeEnabled,
     onSync: refreshState,
   });
@@ -340,7 +329,6 @@ export function CommunicationCenter({
       const res = await sendManualWhatsapp({
         organizationId,
         userId,
-        productScope,
         agentId: waAgentId,
         toPhone: targetPhone,
         body: waTemplateId ? undefined : waBody,
@@ -379,7 +367,6 @@ export function CommunicationCenter({
       const res = await initiateManualCall({
         organizationId,
         userId,
-        productScope,
         agentId: callAgentId,
         toPhone: callPhone.trim(),
         objective: callObjective,
@@ -654,7 +641,7 @@ export function CommunicationCenter({
               </h2>
               {filteredConversations.length === 0 ? (
                 <p className="mt-2 text-xs text-[#6a381f]/70 dark:text-[#ffffb3]/70">
-                  Nenhuma conversa WhatsApp registada para OLHAR CRM.
+                  Nenhuma conversa WhatsApp registada para The One.
                 </p>
               ) : (
                 <ul className="mt-3 space-y-2">
@@ -717,7 +704,6 @@ export function CommunicationCenter({
                               const r = await approvePendingWhatsappMessage({
                                 organizationId,
                                 userId,
-                                productScope,
                                 messageId: msg.id,
                                 approved: true,
                               });
@@ -742,7 +728,6 @@ export function CommunicationCenter({
                               await approvePendingWhatsappMessage({
                                 organizationId,
                                 userId,
-                                productScope,
                                 messageId: msg.id,
                                 approved: false,
                               });
@@ -792,7 +777,6 @@ export function CommunicationCenter({
                           await triggerHumanHandoff({
                             organizationId,
                             userId,
-                            productScope,
                             operation: 'transfer_conversation',
                             conversationId: activeConv.id,
                             fromAgentId: activeConv.assignedAgentId || 'olhar-support',
@@ -817,7 +801,6 @@ export function CommunicationCenter({
                           await markConversationCompleted({
                             organizationId,
                             userId,
-                            productScope,
                             conversationId: activeConv.id,
                           });
                           setFeedback({ type: 'ok', text: 'Conversa concluída.' });
@@ -1132,7 +1115,6 @@ export function CommunicationCenter({
                                     await triggerHumanHandoff({
                                       organizationId,
                                       userId,
-                                      productScope,
                                       operation: 'transfer_call',
                                       callId: c.id,
                                       reason: 'Transferência manual de chamada para atendente humano',
@@ -1334,7 +1316,6 @@ export function CommunicationCenter({
                     const res = await startAutonomousCommMission({
                       organizationId,
                       userId,
-                      productScope,
                       agentId: autoAgentId,
                       channel: autoChannel,
                       objective: autoObjective.trim(),
@@ -1378,7 +1359,6 @@ export function CommunicationCenter({
                                 await controlAutonomousCommMission({
                                   organizationId,
                                   userId,
-                                  productScope,
                                   missionId: m.id,
                                   action: 'pause',
                                 });
@@ -1398,7 +1378,6 @@ export function CommunicationCenter({
                                 await controlAutonomousCommMission({
                                   organizationId,
                                   userId,
-                                  productScope,
                                   missionId: m.id,
                                   action: 'resume',
                                 });
@@ -1418,7 +1397,6 @@ export function CommunicationCenter({
                                 await controlAutonomousCommMission({
                                   organizationId,
                                   userId,
-                                  productScope,
                                   missionId: m.id,
                                   action: 'stop',
                                 });
@@ -1466,7 +1444,6 @@ export function CommunicationCenter({
                               await triggerHumanHandoff({
                                 organizationId,
                                 userId,
-                                productScope,
                                 operation: 'resolve_handoff',
                                 handoffId: h.id,
                                 handoffStatus: 'resolved',
@@ -1754,7 +1731,6 @@ export function CommunicationCenter({
                       await saveAgentCommConfig({
                         organizationId,
                         userId,
-                        productScope,
                         config: agentDraft,
                       });
                       setFeedback({
@@ -1776,7 +1752,7 @@ export function CommunicationCenter({
           <div className="space-y-4">
             <section className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 text-xs dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
               <h2 className="font-display text-sm font-bold text-[#6a381f] dark:text-[#ffffb3]">
-                Orçamento diário & número de transferência humana ({productScope})
+                Orçamento diário & número de transferência humana (The One)
               </h2>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 <div>
@@ -1834,7 +1810,6 @@ export function CommunicationCenter({
                     await saveCommBudgetPolicy({
                       organizationId,
                       userId,
-                      productScope,
                       budgetPolicy: {
                         dailyCostLimitUsd: Number(budgetCost) || 15,
                         dailyMessageLimit: Number(budgetMsgs) || 250,
@@ -1907,7 +1882,6 @@ export function CommunicationCenter({
                     await saveCommConsent({
                       organizationId,
                       userId,
-                      productScope,
                       phoneE164: consentPhone.trim(),
                       allowWhatsapp: consentWa,
                       allowCalls: consentCalls,
@@ -1970,7 +1944,6 @@ export function CommunicationCenter({
                     await saveCommTemplate({
                       organizationId,
                       userId,
-                      productScope,
                       name: tplName.trim(),
                       category: tplCategory,
                       language: 'pt_PT',
@@ -2019,19 +1992,18 @@ export function CommunicationCenter({
                     await saveCommChannel({
                       organizationId,
                       userId,
-                      productScope,
                       channelType: chnType,
                       displayName: chnName.trim() || 'Canal CRM',
                       phoneNumberE164: chnPhone.trim(),
                       isActive: true,
                     });
                     setChnPhone('');
-                    setFeedback({ type: 'ok', text: `Número associado exclusivamente a ${productScope}.` });
+                    setFeedback({ type: 'ok', text: `Número associado exclusivamente a The One.` });
                   })
                 }
                 className="mt-2 min-h-[34px] cursor-pointer rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-3 text-xs font-semibold text-[#6a381f] disabled:opacity-50 dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
               >
-                Associar número Twilio a {productScope}
+                Associar número Twilio a The One
               </button>
             </section>
           </div>
@@ -2044,7 +2016,7 @@ export function CommunicationCenter({
           <section className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-sm font-bold text-[#6a381f] dark:text-[#ffffb3]">
-                Consumo e custos estimados por agente ({productScope})
+                Consumo e custos estimados por agente (The One)
               </h2>
               <span className="font-mono-num inline-flex items-center gap-1 text-xs font-semibold text-[#6a381f]/80 dark:text-[#ffffb3]/80">
                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />

@@ -1,7 +1,5 @@
 import type { AgentId } from '../../ai/types/ai.js';
 
-export type ProductScope = 'olhar-crm' | 'redeaula-crm';
-
 export type CommChannelType = 'whatsapp' | 'voice';
 
 export type CommConversationStatus =
@@ -26,7 +24,6 @@ export interface AgentServiceHours {
 export interface AgentCommunicationConfig {
   agentId: AgentId;
   organizationId: string;
-  productScope: ProductScope;
   canReceiveMessages: boolean;
   canSendMessages: boolean;
   canReceiveCalls: boolean;
@@ -46,7 +43,6 @@ export interface AgentCommunicationConfig {
 export interface CommunicationChannel {
   id: string;
   organizationId: string;
-  productScope: ProductScope;
   channelType: CommChannelType;
   provider: 'twilio' | 'openai_realtime';
   displayName: string;
@@ -60,7 +56,6 @@ export interface CommunicationChannel {
 export interface CommunicationConsent {
   id: string;
   organizationId: string;
-  productScope: ProductScope;
   leadId?: string | null;
   phoneE164: string;
   allowWhatsapp: boolean;
@@ -78,7 +73,6 @@ export interface CommunicationConsent {
 export interface CommunicationTemplate {
   id: string;
   organizationId: string;
-  productScope: ProductScope;
   name: string;
   category: 'utility' | 'authentication' | 'marketing';
   language: string;
@@ -92,7 +86,6 @@ export interface CommunicationTemplate {
 export interface CommunicationConversation {
   id: string;
   organizationId: string;
-  productScope: ProductScope;
   channelType: CommChannelType;
   leadId?: string | null;
   contactName: string;
@@ -113,7 +106,6 @@ export interface CommunicationConversation {
 export interface CommunicationMessage {
   id: string;
   organizationId: string;
-  productScope: ProductScope;
   conversationId: string;
   channelType: CommChannelType;
   direction: 'inbound' | 'outbound';
@@ -145,7 +137,6 @@ export interface CommunicationMessage {
 export interface CommunicationCall {
   id: string;
   organizationId: string;
-  productScope: ProductScope;
   conversationId?: string | null;
   leadId?: string | null;
   agentId?: AgentId | null;
@@ -178,7 +169,6 @@ export interface CommunicationCall {
 export interface CommunicationHandoff {
   id: string;
   organizationId: string;
-  productScope: ProductScope;
   conversationId: string;
   callId?: string | null;
   fromAgentId: AgentId;
@@ -194,7 +184,6 @@ export interface CommunicationHandoff {
 export interface CommunicationUsageRecord {
   id: string;
   organizationId: string;
-  productScope: ProductScope;
   usageDate: string; // YYYY-MM-DD
   agentId?: AgentId | null;
   channelType: 'whatsapp' | 'voice' | 'ai_realtime' | 'ai_text';
@@ -209,7 +198,6 @@ export interface CommunicationUsageRecord {
 
 export interface CommunicationBudgetPolicy {
   organizationId: string;
-  productScope: ProductScope;
   dailyCostLimitUsd: number;
   dailyMessageLimit: number;
   dailyCallLimit: number;
@@ -219,7 +207,6 @@ export interface CommunicationBudgetPolicy {
 export interface CommunicationAuditLog {
   id: string;
   organizationId: string;
-  productScope: ProductScope;
   actorType: 'user' | 'ai_agent' | 'webhook' | 'system';
   actorId: string;
   agentId?: AgentId | null;
@@ -246,7 +233,6 @@ export interface AutonomousMissionStep {
 export interface AutonomousMissionRun {
   id: string;
   organizationId: string;
-  productScope: ProductScope;
   agentId: AgentId;
   requestedByUserId: string;
   objective: string;
@@ -291,7 +277,6 @@ export interface CommunicationIntegrationStatus {
 
 export interface CommunicationStateSnapshot {
   organizationId: string;
-  productScope: ProductScope;
   integrationStatus: CommunicationIntegrationStatus;
   metrics: CommunicationDashboardMetrics;
   budgetPolicy: CommunicationBudgetPolicy;

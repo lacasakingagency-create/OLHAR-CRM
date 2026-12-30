@@ -24,6 +24,7 @@ import {
   Lead,
   Stage,
 } from '../types/crm';
+import type { Branch, Company, Department, SalesTeam } from '../types/enterprise';
 import {
   buildWhatsappUrl,
   formatCurrency,
@@ -43,6 +44,12 @@ import {
 interface LeadDrawerProps {
   lead: Lead | null;
   settings: CrmSettings;
+  enterprise?: {
+    companies: Company[];
+    branches: Branch[];
+    departments: Department[];
+    teams: SalesTeam[];
+  };
   onClose: () => void;
   onUpdateLead: (updated: Lead) => Promise<{ ok: boolean; error?: string }>;
   onDeleteLead: (leadId: string) => Promise<{ ok: boolean; error?: string }>;
@@ -67,6 +74,7 @@ interface LeadDrawerProps {
 export function LeadDrawer({
   lead,
   settings,
+  enterprise,
   onClose,
   onUpdateLead,
   onDeleteLead,
@@ -105,6 +113,9 @@ export function LeadDrawer({
   const [editSource, setEditSource] = useState('');
   const [editValue, setEditValue] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const [editCompanyId, setEditCompanyId] = useState('');
+  const [editBranchId, setEditBranchId] = useState('');
+  const [editTeamId, setEditTeamId] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
 
   // Next action custom edit state
@@ -155,6 +166,9 @@ export function LeadDrawer({
     setEditSource(lead.source);
     setEditValue(lead.estimatedValue ? String(lead.estimatedValue) : '');
     setEditNotes(lead.generalNotes || '');
+    setEditCompanyId(lead.companyId || '');
+    setEditBranchId(lead.branchId || '');
+    setEditTeamId(lead.teamId || '');
     setEditError(null);
     setIsEditing(true);
   };
@@ -183,6 +197,13 @@ export function LeadDrawer({
             ? parsedValue
             : undefined,
         generalNotes: editNotes.trim() || undefined,
+        ...(enterprise && (enterprise.companies.length > 0 || enterprise.branches.length > 0 || enterprise.teams.length > 0)
+          ? {
+              companyId: editCompanyId || null,
+              branchId: editBranchId || null,
+              teamId: editTeamId || null,
+            }
+          : {}),
         updatedAt: Date.now(),
       });
       if (res.ok) {
@@ -692,6 +713,37 @@ export function LeadDrawer({
                     className="w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
                   />
                 </div>
+                {enterprise && (enterprise.companies.length > 0 || enterprise.branches.length > 0 || enterprise.teams.length > 0) && (
+                  <>
+                    {enterprise.companies.length > 0 && (
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-[#6a381f]/80 dark:text-[#ffffb3]/80">Empresa</label>
+                        <select value={editCompanyId} onChange={(e) => setEditCompanyId(e.target.value)} className="w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]">
+                          <option value="">Sem empresa</option>
+                          {enterprise.companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                        </select>
+                      </div>
+                    )}
+                    {enterprise.branches.length > 0 && (
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-[#6a381f]/80 dark:text-[#ffffb3]/80">Filial</label>
+                        <select value={editBranchId} onChange={(e) => setEditBranchId(e.target.value)} className="w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]">
+                          <option value="">Sem filial</option>
+                          {enterprise.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                        </select>
+                      </div>
+                    )}
+                    {enterprise.teams.length > 0 && (
+                      <div className="sm:col-span-2">
+                        <label className="mb-1 block text-xs font-medium text-[#6a381f]/80 dark:text-[#ffffb3]/80">Equipa</label>
+                        <select value={editTeamId} onChange={(e) => setEditTeamId(e.target.value)} className="w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]">
+                          <option value="">Sem equipa</option>
+                          {enterprise.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                        </select>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-1">

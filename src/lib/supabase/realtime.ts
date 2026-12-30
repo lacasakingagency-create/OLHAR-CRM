@@ -1,5 +1,5 @@
 import { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
-import { isRealOrganizationUuid, isSupabaseConfigured, ProductScope, supabase } from './client';
+import { isRealOrganizationUuid, isSupabaseConfigured, supabase } from './client';
 
 export type RealtimeTableName =
   | 'leads'
@@ -33,7 +33,6 @@ export interface RealtimeChangePayload<T = Record<string, unknown>> {
 
 export interface ScopedSubscriptionParams {
   organizationId: string;
-  productScope?: ProductScope;
   tables: RealtimeTableName[];
   userId?: string;
   conversationId?: string;
@@ -44,13 +43,12 @@ export interface ScopedSubscriptionParams {
 }
 
 /**
- * Avalia se um evento Realtime pertence exatamente ao tenant e productScope ativos,
+ * Avalia se um evento Realtime pertence exatamente ao tenant ativo (organization_id),
  * bloqueando qualquer fuga caso um broadcast seja entregue fora do contexto atual.
  */
 export function isPayloadAuthorizedForScope(
   payload: RealtimeChangePayload,
   expectedOrganizationId: string,
-  expectedProductScope?: ProductScope,
 ): boolean {
   const record = payload.new || payload.old;
   if (!record) return false;
@@ -58,12 +56,6 @@ export function isPayloadAuthorizedForScope(
   const recOrg = record.organization_id;
   if (typeof recOrg === 'string' && recOrg !== expectedOrganizationId) {
     return false;
-  }
-
-  if (expectedProductScope && typeof record.product_scope === 'string') {
-    if (record.product_scope !== expectedProductScope) {
-      return false;
-    }
   }
 
   return true;
@@ -115,9 +107,8 @@ export class RealtimeSubscriptionManager {
       return () => undefined;
     }
 
-    const scopeSuffix = params.productScope || 'all';
     const convSuffix = params.conversationId ? `-${params.conversationId}` : '';
-    const channelName = `olhar-rt-${params.organizationId}-${scopeSuffix}${convSuffix}-${params.tables.join('_')}`;
+    const channelName = `olhar-rt-${params.organizationId}${convSuffix}-${params.tables.join('_')}`;
 
     const prev = this.activeChannels.get(channelName);
     if (prev) {
@@ -159,13 +150,7 @@ export class RealtimeSubscriptionManager {
             commitTimestamp: raw.commit_timestamp,
           };
 
-          if (
-            !isPayloadAuthorizedForScope(
-              eventPayload,
-              params.organizationId,
-              params.productScope,
-            )
-          ) {
+          if (!isPayloadAuthorizedForScope(eventPayload, params.organizationId)) {
             return;
           }
 
@@ -246,7 +231,6 @@ export function subscribeToSupabaseCrm(
   userId: string,
   onRemoteChange: () => void,
   organizationId?: string | null,
-  productScope: ProductScope = 'olhar-crm',
   clientOverride?: SupabaseClient | null,
 ): () => void {
   if (!organizationId || (!clientOverride && !isSupabaseConfigured)) {
@@ -258,7 +242,6 @@ export function subscribeToSupabaseCrm(
 
   return sharedRealtimeManager.subscribe({
     organizationId,
-    productScope,
     userId,
     client: clientOverride,
     tables: [

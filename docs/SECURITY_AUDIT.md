@@ -1,4 +1,4 @@
-# Auditoria de Segurança e Matriz RLS — OLHAR CRM / RedeAula CRM
+# Auditoria de Segurança e Matriz RLS — OLHAR CRM
 
 ## 1. Resumo das Vulnerabilidades Iniciais Encontradas
 
@@ -18,7 +18,7 @@ Durante a auditoria integral do código e das migrations anteriores (`0001`–`0
    - `accept_organization_invitation` lançava `RAISE EXCEPTION` em convites expirados, provocando rollback da atualização `status = 'expired'`.
    - `integrations.config` não tinha bloqueio em base de dados contra segredos em texto plano.
 6. **Ausência de publicação Realtime explícita e proteção de escopo**:
-   - Faltava a migration de publicação `supabase_realtime` (`REPLICA IDENTITY FULL`) e um gestor central de subscrições com deduplicação e filtro duplo `(organization_id, product_scope)`.
+   - Faltava a migration de publicação `supabase_realtime` (`REPLICA IDENTITY FULL`) e um gestor central de subscrições com deduplicação e filtro estrito por `organization_id`.
 
 ---
 
@@ -27,12 +27,12 @@ Durante a auditoria integral do código e das migrations anteriores (`0001`–`0
 - **Fonte única de verdade PostgreSQL**: Removida toda a persistência/autenticação fake em `localStorage` em `AuthScreen.tsx` e `App.tsx`; falhas de escrita exibem erro explícito no UI e falham com transparência; ausência de config Supabase bloqueia a entrada com ecrã explicativo de configuração.
 - **Cliente administrativo estritamente server-side**: Criado `src/server/auth/supabaseAdmin.ts` com guarda `typeof window !== 'undefined'`. O cliente `service_role` só é usado no servidor após verificação de JWT + membro + RBAC ou após validação criptográfica de assinatura Twilio.
 - **Validação `X-Twilio-Signature` em 100% dos webhooks**: Aplicada em `whatsapp`, `voice`, `voice-turn` e `voice-status`, preservando o bypass interno apenas para o bridge WebSocket já autenticado (`internalTrusted: true`).
-- **Migrations `0001`–`0009` endurecidas**:
+- **Migrations `0001`–`0010` endurecidas**:
   - `create_organization_invitation` armazena exclusivamente SHA-256 (`token_hash`); `accept_organization_invitation` retorna `jsonb` permitindo persistir `status = 'expired'` sem rollback.
   - `integrations` bloqueia via trigger qualquer chave sensível em `config` (Vault-only).
-  - `ai_agent_runs` e `ai_audit_logs` incluem `agent_uuid` + `product_scope` validados contra `ai_agents` e `ai_conversations`.
-  - Triggers `enforce_crm_same_org`, `enforce_ai_scope_integrity`, `enforce_automation_run_scope` e `enforce_comm_scope_integrity` bloqueiam referências cross-tenant e cross-product diretamente no PostgreSQL.
-  - `0008` remove dinamicamente políticas herdadas nas 35 tabelas e instala políticas RLS baseadas em `auth.uid()` + `role_permissions`.
+  - `ai_agent_runs` e `ai_audit_logs` incluem `agent_uuid` validado contra `ai_agents` e `ai_conversations` dentro do mesmo `organization_id`.
+  - Triggers `enforce_crm_same_org`, `enforce_ai_message_scope`, `enforce_automation_run_scope` e `enforce_comm_scope_integrity` bloqueiam referências cross-tenant diretamente no PostgreSQL.
+  - `0008` e `0010_olhar_crm_standalone.sql` garantem RLS ativa nas 35 tabelas com políticas baseadas em `auth.uid()` + `role_permissions`.
 
 ---
 
@@ -62,13 +62,13 @@ Durante a auditoria integral do código e das migrations anteriores (`0001`–`0
 
 ## 4. Controlo de Segurança em Runtime e Realtime
 
-- **Realtime**: Canais filtrados por `organization_id=eq.<uuid>` e validados novamente no cliente via `isPayloadAuthorizedForScope(payload, organizationId, productScope)`. No logout (`clearSession`), `sharedRealtimeManager.unsubscribeAll()` encerra todas as subscrições imediatamente.
+- **Realtime**: Canais filtrados por `organization_id=eq.<uuid>` e validados novamente no cliente via `isPayloadAuthorizedForScope(payload, organizationId)`. No logout (`clearSession`), `sharedRealtimeManager.unsubscribeAll()` encerra todas as subscrições imediatamente.
 - **Proteção contra vazamento de chaves**: `supabaseAdmin.ts` lança erro imediato se importado/invocado num runtime com `window` definido. Os erros retornados pelas rotas AI/Comunicação higienizam tokens e chaves antes de responder ao cliente.
 
 ---
 
 ## 5. Validações Remotas Pendentes (Obrigatórias antes do Go-Live)
 
-- Aplicar `0001`–`0009` no Supabase Staging e executar testes de penetração RLS com dois utilizadores reais de organizações diferentes.
+- Aplicar `0001`–`0010` no novo projeto Supabase Staging/Produção e executar testes de penetração RLS com dois utilizadores reais de organizações diferentes.
 - Confirmar no Supabase Dashboard que não existem políticas permissivas residuais (`USING (true)`) em nenhuma tabela `public.*`.
 - Testar entrega real de webhook Twilio assinado apontado para `APP_URL` em Staging.

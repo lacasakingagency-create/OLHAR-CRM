@@ -124,8 +124,8 @@ test('3. Colaboração entre 2 agentes (Vendas + Atendimento) via Orquestrador',
   assert.ok(res.assistantMessage.participatingAgents.includes('olhar-sales'));
   assert.ok(res.assistantMessage.participatingAgents.includes('olhar-support'));
   assert.equal(res.assistantMessage.specialistOutputs?.length, 2);
-  assert.match(res.assistantMessage.content, /OLHAR Vendas/);
-  assert.match(res.assistantMessage.content, /OLHAR Atendimento/);
+  assert.match(res.assistantMessage.content, /The One Vendas/);
+  assert.match(res.assistantMessage.content, /The One Atendimento/);
 });
 
 test('4. Colaboração entre 3+ agentes (Vendas + Marketing + Financeiro + Gestão)', async () => {
@@ -548,12 +548,12 @@ test('12. Canal de voz persiste inputChannel, audita execução e valida rotas d
 });
 
 test('13. Limpeza e segmentação de texto Markdown para leitura em voz natural', () => {
-  const raw = '### OLHAR Vendas\n- **Prioridade**: 2 leads | Seguimento imediato.\n```ts\nconst x = 1;\n```';
+  const raw = '### The One Vendas\n- **Prioridade**: 2 leads | Seguimento imediato.\n```ts\nconst x = 1;\n```';
   const cleaned = cleanMarkdownForSpeech(raw);
   assert.ok(!cleaned.includes('###'));
   assert.ok(!cleaned.includes('**'));
   assert.ok(!cleaned.includes('const x'));
-  assert.match(cleaned, /OLHAR Vendas/);
+  assert.match(cleaned, /The One Vendas/);
 
   const longText = `${'Frase comercial curta para leitura clara. '.repeat(8)}`;
   const chunks = splitTextIntoSpeechChunks(longText, 120);
@@ -603,7 +603,7 @@ test('14. LiveWorkspaceRepository sincroniza todas as secções e base de dados 
         crmSettings: {
           sellerName: 'Abismar',
           currencySymbol: 'Kz',
-          products: ['RedeAula'],
+          products: ['OLHAR Pro'],
           sources: ['Visita'],
           theme: 'light',
           whatsappTemplate: 'Olá {empresa}',
@@ -631,7 +631,7 @@ test('14. LiveWorkspaceRepository sincroniza todas as secções e base de dados 
             dateTimeFormatted: '16/12/2026 às 15:00',
             status: 'today',
             whatWasSpoken: ['Diretora pediu demonstração do módulo de pautas.'],
-            whatWillBeTreated: 'Fechar plano anual para 700 alunos',
+            whatWillBeTreated: 'Fechar plano anual para 50 utilizadores',
           },
         ],
         leads: [
@@ -650,13 +650,13 @@ test('14. LiveWorkspaceRepository sincroniza todas as secções e base de dados 
                 preferredChannel: 'WhatsApp',
               },
             ],
-            product: 'RedeAula',
+            product: 'OLHAR Pro',
             stage: 'Visita agendada',
             source: 'Visita',
             estimatedValue: 500000,
             generalNotes: 'Cliente em tempo real',
             nextActionLabel: 'Visita presencial',
-            nextActionTopic: 'Fechar plano anual para 700 alunos',
+            nextActionTopic: 'Fechar plano anual para 50 utilizadores',
             nextActionAt: now + 3600_000,
             events: [
               {
@@ -699,9 +699,104 @@ test('14. LiveWorkspaceRepository sincroniza todas as secções e base de dados 
   assert.equal(chatRes.status, 200);
   const combinedCtx = capturedContexts.join('\n');
   assert.match(combinedCtx, /Colégio Atlântico/);
-  assert.match(combinedCtx, /Fechar plano anual para 700 alunos/);
+  assert.match(combinedCtx, /Fechar plano anual para 50 utilizadores/);
   assert.match(combinedCtx, /Dr\. Mateus/);
   assert.match(combinedCtx, /public\.leads/);
   assert.match(combinedCtx, /Secção AGENDA/);
   assert.ok(!combinedCtx.includes('[TESTE]'));
+});
+
+test('15. Chat aceita anexos de imagem e ficheiro, persiste na conversa e encaminha ao provedor', async () => {
+  const liveRepo = new LiveWorkspaceRepository();
+  const capturedAttachments: number[] = [];
+  const captureProvider: AiModelProvider = {
+    origin: 'gemini',
+    async generate(input) {
+      capturedAttachments.push(input.attachments?.length ?? 0);
+      return {
+        content: `Recebi ${input.attachments?.length ?? 0} anexo(s).`,
+        model: 'gemini-4-hydrogen',
+        providerOrigin: 'gemini',
+        tokensIn: 50,
+        tokensOut: 20,
+        estimatedCostUsd: 0,
+      };
+    },
+  };
+
+  const tinyPngDataUrl =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+  const chatRes = await handlePostChat(
+    {
+      organizationId: 'user-att-1',
+      userId: 'att-1',
+      agentId: 'olhar-sales',
+      mode: 'manual',
+      message: '',
+      idempotencyKey: 'att-test-1',
+      attachments: [
+        {
+          id: 'att-img-1',
+          kind: 'image',
+          name: 'proposta.png',
+          mimeType: 'image/png',
+          sizeBytes: 68,
+          dataUrl: tinyPngDataUrl,
+        },
+        {
+          id: 'att-file-1',
+          kind: 'file',
+          name: 'notas.txt',
+          mimeType: 'text/plain',
+          sizeBytes: 24,
+          textContent: 'Resumo comercial da reunião.',
+        },
+      ],
+    },
+    {
+      overrideAuthMode: 'live-workspace',
+      fallbackTestRepo: liveRepo,
+      provider: captureProvider,
+    },
+  );
+
+  assert.equal(chatRes.status, 200);
+  const body = chatRes.body as {
+    conversation: { id: string };
+    userMessage: { attachments?: { id: string; name: string }[] };
+  };
+  assert.equal(body.userMessage.attachments?.length, 2);
+  assert.equal(capturedAttachments[0], 2);
+
+  const stored = await liveRepo.listMessages('user-att-1', body.conversation.id);
+  const storedUser = stored.find((m) => m.role === 'user');
+  assert.equal(storedUser?.attachments?.length, 2);
+  assert.equal(storedUser?.attachments?.[0]?.name, 'proposta.png');
+
+  // Limite máximo de 5 anexos deve ser recusado com HTTP 400
+  const tooMany = await handlePostChat(
+    {
+      organizationId: 'user-att-1',
+      userId: 'att-1',
+      agentId: 'olhar-sales',
+      mode: 'manual',
+      message: 'Demasiados ficheiros',
+      idempotencyKey: 'att-test-2',
+      attachments: Array.from({ length: 6 }, (_, i) => ({
+        id: `att-${i}`,
+        kind: 'file' as const,
+        name: `f${i}.txt`,
+        mimeType: 'text/plain',
+        sizeBytes: 5,
+        textContent: 'ok',
+      })),
+    },
+    {
+      overrideAuthMode: 'live-workspace',
+      fallbackTestRepo: liveRepo,
+      provider: captureProvider,
+    },
+  );
+  assert.equal(tooMany.status, 400);
 });

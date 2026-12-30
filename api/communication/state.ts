@@ -18,7 +18,6 @@ export default async function handler(
       {
         organizationId: pickParam(req.query?.organizationId),
         userId: pickParam(req.query?.userId),
-        productScope: pickParam(req.query?.productScope),
         agentId: pickParam(req.query?.agentId),
         channelType: pickParam(req.query?.channelType),
         period: pickParam(req.query?.period),

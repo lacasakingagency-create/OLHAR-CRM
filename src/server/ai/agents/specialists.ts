@@ -3,6 +3,7 @@ import type {
   AgentId,
   AgentInternalResponse,
   AiLanguage,
+  ChatAttachment,
   ExecutionMode,
   IsolatedFinanceRecord,
   IsolatedLeadRecord,
@@ -25,6 +26,7 @@ export interface SpecialistExecutionContext {
   maxTokens: number;
   timeoutMs: number;
   signal?: AbortSignal;
+  attachments?: ChatAttachment[];
 }
 
 const KNOWN_DATABASE_TABLES = [
@@ -79,7 +81,7 @@ function buildPlatformAndDatabaseBlock(ctx: SpecialistExecutionContext): string 
     }
   } else {
     lines.push(
-      'Secções da plataforma OLHAR CRM: Funil (Kanban por etapas), Hoje (prioridades e atrasos), Agenda (marcações data/hora e histórico), Lista (tabela de leads e contactos), Definições (vendedor, produtos, origens, moeda, tema, template WhatsApp) e OLHAR AI (9 agentes).',
+      'Secções da plataforma The One: Funil (Kanban por etapas), Hoje (prioridades e atrasos), Agenda (marcações data/hora e histórico), Lista (tabela de leads e contactos), Definições (vendedor, produtos, origens, moeda, tema, template WhatsApp) e The One AI (9 agentes).',
     );
   }
 
@@ -506,14 +508,14 @@ function buildDeterministicSpecialistResponse(
       return [
         `Prospecting strategy for ${target.name}:`,
         `- Lead source: ${target.source} | Solution: ${target.product}.`,
-        `- Opening script: "Good morning ${target.contact || 'team'}, reaching out from OLHAR regarding ${target.product} to support ${target.name}."`,
+        `- Opening script: "Good morning ${target.contact || 'team'}, reaching out from The One regarding ${target.product} to support ${target.name}."`,
         `- Suggested cadence: Day 1 Call + note, Day 2 Value WhatsApp, Day 5 Structured follow-up booking.`,
       ].join('\n');
     }
     return [
       `Estratégia de prospecção para ${target.name}:`,
       `- Canal de origem: ${target.source} | Solução: ${target.product}.`,
-      `- Guião de abertura: "Bom dia ${target.contact || 'Direção'}, contacto da equipa OLHAR sobre ${target.product} para apoiar ${target.name}."`,
+      `- Guião de abertura: "Bom dia ${target.contact || 'Direção'}, contacto da equipa The One sobre ${target.product} para apoiar ${target.name}."`,
       `- Cadência sugerida: Dia 1 Chamada + nota, Dia 2 WhatsApp de valor, Dia 5 Reagendamento estruturado.`,
     ].join('\n');
   }
@@ -583,6 +585,7 @@ export async function runSpecialistAgent(params: {
     maxTokens: context.maxTokens,
     timeoutMs: context.timeoutMs,
     signal: context.signal,
+    attachments: context.attachments,
     deterministicBuilder: () =>
       buildDeterministicSpecialistResponse(agent, userMessage, context, limitations),
   });

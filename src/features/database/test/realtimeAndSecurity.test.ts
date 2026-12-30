@@ -93,7 +93,7 @@ function createFakeRealtimeSupabaseClient() {
   return { client, channels, removedChannels };
 }
 
-test('SEGURANÇA-1: Isolamento multi-tenant e product_scope no Realtime + deduplicação + cleanup + resync', () => {
+test('SEGURANÇA-1: Isolamento multi-tenant por organization_id no Realtime + deduplicação + cleanup + resync', () => {
   const manager = new RealtimeSubscriptionManager();
   const fake = createFakeRealtimeSupabaseClient();
 
@@ -103,17 +103,16 @@ test('SEGURANÇA-1: Isolamento multi-tenant e product_scope no Realtime + dedupl
   const orgAlpha = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const orgBeta = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
-  // Helper unitário de autorização de payload
+  // Helper unitário de autorização de payload estritamente por organization_id
   assert.equal(
     isPayloadAuthorizedForScope(
       {
         table: 'leads',
         eventType: 'INSERT',
-        new: { id: 'l1', organization_id: orgAlpha, product_scope: 'olhar-crm' },
+        new: { id: 'l1', organization_id: orgAlpha },
         old: null,
       },
       orgAlpha,
-      'olhar-crm',
     ),
     true,
   );
@@ -122,11 +121,10 @@ test('SEGURANÇA-1: Isolamento multi-tenant e product_scope no Realtime + dedupl
       {
         table: 'leads',
         eventType: 'INSERT',
-        new: { id: 'l2', organization_id: orgBeta, product_scope: 'olhar-crm' },
+        new: { id: 'l2', organization_id: orgBeta },
         old: null,
       },
       orgAlpha,
-      'olhar-crm',
     ),
     false,
     'Evento de outra organização deve ser bloqueado no manager Realtime',
@@ -136,19 +134,17 @@ test('SEGURANÇA-1: Isolamento multi-tenant e product_scope no Realtime + dedupl
       {
         table: 'communication_messages',
         eventType: 'INSERT',
-        new: { id: 'm1', organization_id: orgAlpha, product_scope: 'redeaula-crm' },
+        new: { id: 'm1', organization_id: orgBeta },
         old: null,
       },
       orgAlpha,
-      'olhar-crm',
     ),
     false,
-    'Evento de outro produto (redeaula-crm vs olhar-crm) deve ser bloqueado',
+    'Evento de comunicação de outra organização deve ser bloqueado',
   );
 
   const unsubscribe = manager.subscribe({
     organizationId: orgAlpha,
-    productScope: 'olhar-crm',
     tables: ['leads', 'notifications', 'communication_messages'],
     client: fake.client,
     onEvent: (payload) => receivedEvents.push(payload),
@@ -167,7 +163,6 @@ test('SEGURANÇA-1: Isolamento multi-tenant e product_scope no Realtime + dedupl
     new: {
       id: 'lead-ok-1',
       organization_id: orgAlpha,
-      product_scope: 'olhar-crm',
       updated_at: '2026-12-17T10:00:00Z',
     },
     old: null,
@@ -180,7 +175,6 @@ test('SEGURANÇA-1: Isolamento multi-tenant e product_scope no Realtime + dedupl
     new: {
       id: 'lead-ok-1',
       organization_id: orgAlpha,
-      product_scope: 'olhar-crm',
       updated_at: '2026-12-17T10:00:00Z',
     },
     old: null,
@@ -193,20 +187,18 @@ test('SEGURANÇA-1: Isolamento multi-tenant e product_scope no Realtime + dedupl
     new: {
       id: 'lead-leak',
       organization_id: orgBeta,
-      product_scope: 'olhar-crm',
       updated_at: '2026-12-17T10:01:00Z',
     },
     old: null,
   });
   assert.equal(receivedEvents.length, 1);
 
-  // Evento cross-product descartado
+  // Evento cross-tenant de comunicação descartado
   channel.triggerPostgresChange('communication_messages', {
     eventType: 'INSERT',
     new: {
-      id: 'msg-redeaula',
-      organization_id: orgAlpha,
-      product_scope: 'redeaula-crm',
+      id: 'msg-beta',
+      organization_id: orgBeta,
       updated_at: '2026-12-17T10:02:00Z',
     },
     old: null,
@@ -288,7 +280,7 @@ test('SEGURANÇA-2: Assinatura Twilio X-Twilio-Signature obrigatória em TODOS o
       waBody,
       waUrl,
       { 'x-twilio-signature': validSig },
-      { hook: 'whatsapp', organizationId: 'org-sig', productScope: 'olhar-crm' },
+      { hook: 'whatsapp', organizationId: 'org-sig' },
       engine,
     );
     assert.equal(waValid.status, 200);
@@ -359,7 +351,7 @@ test('SEGURANÇA-3: Bloqueio de escrita client-side em tabelas audit/execução 
     },
   } as unknown as SupabaseClient;
 
-  const aiRepo = new SupabaseAiRepository(fakeUserClient, fakeAdminClient, 'redeaula-crm');
+  const aiRepo = new SupabaseAiRepository(fakeUserClient, fakeAdminClient);
   await aiRepo.saveRun({
     id: crypto.randomUUID(),
     organizationId: '11111111-1111-4111-8111-111111111111',
@@ -378,7 +370,7 @@ test('SEGURANÇA-3: Bloqueio de escrita client-side em tabelas audit/execução 
   });
   assert.equal(insertedRuns.length, 1);
   assert.equal(insertedRuns[0].agent_uuid, 'uuid-agent-sales-999');
-  assert.equal(insertedRuns[0].product_scope, 'redeaula-crm');
+  assert.equal(insertedRuns[0].organization_id, '11111111-1111-4111-8111-111111111111');
 });
 
 test('SEGURANÇA-4: Guarda server-only em supabaseAdmin e segregação de escrita privilegiada na comunicação', async () => {
@@ -447,7 +439,6 @@ test('SEGURANÇA-4: Guarda server-only em supabaseAdmin e segregação de escrit
   store.appendAuditLog({
     id: 'audit-sec-1',
     organizationId: '11111111-1111-4111-8111-111111111111',
-    productScope: 'olhar-crm',
     actorType: 'system',
     actorId: 'sec-test',
     action: 'security_check',
@@ -460,7 +451,6 @@ test('SEGURANÇA-4: Guarda server-only em supabaseAdmin e segregação de escrit
   await commRepo.syncSnapshotToDb(
     store,
     '11111111-1111-4111-8111-111111111111',
-    'olhar-crm',
   );
 
   assert.deepEqual(userWrites, []);

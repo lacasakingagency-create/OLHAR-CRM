@@ -306,7 +306,7 @@ export function VoiceModePanel({
           setVoiceError(
             err instanceof Error
               ? err.message
-              : 'Erro ao processar comando de voz no OLHAR AI.',
+              : 'Erro ao processar comando de voz no The One AI.',
           );
           setSessionState('paused');
         }
@@ -329,7 +329,7 @@ export function VoiceModePanel({
     const stream = await startAudioMeter();
     if (!stream) {
       setVoiceError(
-        'Permissão do microfone necessária para falar com o OLHAR AI.',
+        'Permissão do microfone necessária para falar com o The One AI.',
       );
       setSessionState('paused');
       return;
@@ -512,7 +512,7 @@ export function VoiceModePanel({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Modo Voz OLHAR AI"
+      aria-label="Modo Voz The One AI"
       className="flex min-h-[540px] flex-col justify-between rounded-xl border border-[#6a381f]/25 bg-[#ffffb3] p-5 dark:border-[#ffffb3]/25 dark:bg-[#24140b]"
     >
       {/* Topo do Modo Voz */}

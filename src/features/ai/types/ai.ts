@@ -69,6 +69,16 @@ export interface AgentInternalResponse {
   proposedAction?: string;
 }
 
+export interface ChatAttachment {
+  id: string;
+  kind: 'image' | 'file';
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl?: string;
+  textContent?: string;
+}
+
 export interface AiMessage {
   id: string;
   organizationId: string;
@@ -86,6 +96,7 @@ export interface AiMessage {
   inputChannel?: InputChannel;
   processingTimeMs?: number;
   errorMessage?: string;
+  attachments?: ChatAttachment[];
   createdAt: number;
 }
 
@@ -230,7 +241,18 @@ export interface LivePlatformSnapshot {
     name: string;
     identifier: string;
   };
-  activeSection: 'funil' | 'hoje' | 'agenda' | 'lista' | 'comunicacao' | 'ai';
+  activeSection:
+    | 'dashboard'
+    | 'funil'
+    | 'hoje'
+    | 'agenda'
+    | 'lista'
+    | 'empresas'
+    | 'comunicacao'
+    | 'ai'
+    | 'metas'
+    | 'relatorios'
+    | 'portal';
   database: {
     supabaseClientConfigured: boolean;
     supabaseServerConfigured?: boolean;
@@ -313,6 +335,7 @@ export interface ChatRequestPayload {
   idempotencyKey: string;
   inputChannel?: InputChannel;
   language?: AiLanguage;
+  attachments?: ChatAttachment[];
   platformSnapshot?: LivePlatformSnapshot;
 }
 

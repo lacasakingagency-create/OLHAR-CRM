@@ -3,14 +3,19 @@ import {
   AlertTriangle,
   AudioLines,
   Bot,
+  FileText,
+  Image as ImageIcon,
   MessageSquarePlus,
   Mic,
   MicOff,
+  Paperclip,
+  Plus,
   Send,
   Shield,
   Square,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { STAGES } from '../../../data/initialData';
 import {
@@ -48,6 +53,7 @@ import {
   AiConversation,
   AiLanguage,
   AiMessage,
+  ChatAttachment,
   CrmAiMutation,
   ExecutionMode,
   InputChannel,
@@ -55,6 +61,11 @@ import {
   LivePlatformSnapshot,
   ProviderOrigin,
 } from '../types/ai';
+import {
+  formatFileSize,
+  MAX_CHAT_ATTACHMENTS,
+  processChatFile,
+} from '../utils/attachments';
 import {
   AI_LANGUAGE_OPTIONS,
   blobToBase64,
@@ -73,7 +84,6 @@ type WorkspaceTab = 'chat' | 'agents' | 'audit';
 interface AiWorkspaceProps {
   authUser: AuthUser;
   organizationId?: string;
-  productScope?: 'olhar-crm' | 'redeaula-crm';
   leads: Lead[];
   settings: CrmSettings;
   activeView: ViewMode;
@@ -104,7 +114,6 @@ const DEFAULT_DB_TABLES = [
 export function AiWorkspace({
   authUser,
   organizationId: propOrganizationId,
-  productScope = 'olhar-crm',
   leads,
   settings,
   activeView,
@@ -134,12 +143,20 @@ export function AiWorkspace({
     string | undefined
   >(undefined);
   const [messages, setMessages] = useState<AiMessage[]>([]);
-  const [optimisticUserMessage, setOptimisticUserMessage] = useState<string | null>(
-    null,
-  );
+  const [optimisticUserMessage, setOptimisticUserMessage] = useState<{
+    text: string;
+    attachments: ChatAttachment[];
+  } | null>(null);
   const [auditLogs, setAuditLogs] = useState<AiAuditLog[]>([]);
 
   const [inputText, setInputText] = useState('');
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<{
+    url: string;
+    name: string;
+  } | null>(null);
   const [loadingInit, setLoadingInit] = useState(true);
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -158,6 +175,9 @@ export function AiWorkspace({
   const dictationChunksRef = useRef<Blob[]>([]);
   const stopTtsRef = useRef<(() => void) | null>(null);
   const serverAudioRef = useRef<HTMLAudioElement | null>(null);
+  const attachMenuRef = useRef<HTMLDivElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const platformSnapshot: LivePlatformSnapshot = useMemo(() => {
     const now = Date.now();
@@ -375,7 +395,7 @@ export function AiWorkspace({
     platformSnapshotRef.current = platformSnapshot;
   }, [platformSnapshot]);
 
-  // Sincronização em tempo real do estado completo da plataforma para o servidor OLHAR AI
+  // Sincronização em tempo real do estado completo da plataforma para o servidor The One AI
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void syncAiPlatformSnapshot({
@@ -412,7 +432,7 @@ export function AiWorkspace({
         setErrorMsg(
           err instanceof Error
             ? err.message
-            : 'Falha ao carregar o workspace OLHAR AI.',
+            : 'Falha ao carregar o workspace The One AI.',
         );
       } finally {
         setLoadingInit(false);
@@ -430,21 +450,18 @@ export function AiWorkspace({
 
   useRealtimeAgents({
     organizationId,
-    productScope,
     enabled: realtimeEnabled,
     onSync: () => loadWorkspaceData(organizationId, userId, activeConversationId),
   });
 
   useRealtimeConversations({
     organizationId,
-    productScope,
     enabled: realtimeEnabled,
     onSync: () => loadWorkspaceData(organizationId, userId, activeConversationId),
   });
 
   useRealtimeMessages({
     organizationId,
-    productScope,
     conversationId: activeConversationId,
     enabled: realtimeEnabled,
     onSync: () => loadWorkspaceData(organizationId, userId, activeConversationId),
@@ -459,8 +476,84 @@ export function AiWorkspace({
     setActiveConversationId(undefined);
     setMessages([]);
     setOptimisticUserMessage(null);
+    setPendingAttachments([]);
+    setAttachMenuOpen(false);
     setErrorMsg(null);
     setTab('chat');
+  };
+
+  useEffect(() => {
+    if (!attachMenuOpen && !lightboxImage) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (
+        attachMenuOpen &&
+        attachMenuRef.current &&
+        !attachMenuRef.current.contains(ev.target as Node)
+      ) {
+        setAttachMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setAttachMenuOpen(false);
+        setLightboxImage(null);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [attachMenuOpen, lightboxImage]);
+
+  const handleAddFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
+      setAttachMenuOpen(false);
+      setErrorMsg(null);
+
+      const remainingSlots = MAX_CHAT_ATTACHMENTS - pendingAttachments.length;
+      if (remainingSlots <= 0) {
+        setErrorMsg(
+          `Limite máximo atingido: até ${MAX_CHAT_ATTACHMENTS} anexos por mensagem.`,
+        );
+        return;
+      }
+
+      const slice = files.slice(0, remainingSlots);
+      if (files.length > remainingSlots) {
+        setErrorMsg(
+          `Apenas os primeiros ${remainingSlots} ficheiro(s) foram adicionados (limite de ${MAX_CHAT_ATTACHMENTS} por mensagem).`,
+        );
+      }
+
+      const added: ChatAttachment[] = [];
+      for (const file of slice) {
+        try {
+          const processed = await processChatFile(file);
+          added.push(processed);
+        } catch (err) {
+          setErrorMsg(
+            err instanceof Error
+              ? err.message
+              : `Não foi possível anexar "${file.name}".`,
+          );
+        }
+      }
+
+      if (added.length > 0) {
+        setPendingAttachments((prev) =>
+          [...prev, ...added].slice(0, MAX_CHAT_ATTACHMENTS),
+        );
+      }
+    },
+    [pendingAttachments.length],
+  );
+
+  const handleRemoveAttachment = (id: string) => {
+    setPendingAttachments((prev) => prev.filter((item) => item.id !== id));
   };
 
   const handleAbort = () => {
@@ -685,6 +778,7 @@ export function AiWorkspace({
     trimmed: string,
     inputChannel: InputChannel,
     signal: AbortSignal,
+    attachments: ChatAttachment[] = [],
   ) => {
     const idempotencyKey = `ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const response = await sendAiChatMessage(
@@ -699,6 +793,7 @@ export function AiWorkspace({
         idempotencyKey,
         inputChannel,
         language: selectedLanguage,
+        attachments: attachments.length > 0 ? attachments : undefined,
         platformSnapshot: platformSnapshotRef.current,
       },
       signal,
@@ -715,19 +810,30 @@ export function AiWorkspace({
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = inputText.trim();
-    if (!trimmed || sending) return;
+    const currentAttachments = pendingAttachments;
+    if ((!trimmed && currentAttachments.length === 0) || sending) return;
 
     if (dictating) stopDictation();
+    setAttachMenuOpen(false);
     setErrorMsg(null);
     setSending(true);
-    setOptimisticUserMessage(trimmed);
+    setOptimisticUserMessage({
+      text: trimmed || 'Analise os anexos enviados.',
+      attachments: currentAttachments,
+    });
     setInputText('');
+    setPendingAttachments([]);
 
     const controller = new AbortController();
     abortRef.current = controller;
 
     try {
-      const response = await dispatchMessage(trimmed, 'text', controller.signal);
+      const response = await dispatchMessage(
+        trimmed,
+        'text',
+        controller.signal,
+        currentAttachments,
+      );
       setOptimisticUserMessage(null);
       if (autoSpeakReplies) {
         void handleToggleSpeakMessage(response.assistantMessage);
@@ -735,13 +841,14 @@ export function AiWorkspace({
     } catch (err) {
       setOptimisticUserMessage(null);
       setInputText(trimmed);
+      setPendingAttachments(currentAttachments);
       if ((err as { name?: string })?.name === 'AbortError') {
         setErrorMsg('Pedido cancelado antes da conclusão.');
       } else {
         setErrorMsg(
           err instanceof Error
             ? err.message
-            : 'Erro ao processar mensagem no OLHAR AI.',
+            : 'Erro ao processar mensagem no The One AI.',
         );
       }
     } finally {
@@ -757,15 +864,15 @@ export function AiWorkspace({
 
   return (
     <main
-      aria-label="Workspace OLHAR AI"
+      aria-label="Workspace The One AI"
       className="mx-auto max-w-[1440px] px-4 pt-4 pb-24 sm:px-6 md:pb-10"
     >
-      {/* Cabeçalho OLHAR AI — apenas botões ampliados e centralizados */}
+      {/* Cabeçalho The One AI — apenas botões ampliados e centralizados */}
       <section className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 sm:p-5 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
         <div className="flex items-center justify-center">
           <div
             role="tablist"
-            aria-label="Secções do OLHAR AI"
+            aria-label="Secções do The One AI"
             className="flex flex-wrap items-center justify-center gap-2 rounded-xl bg-[#f4f49e] p-1.5 dark:bg-[#1a0e08]"
           >
             {(
@@ -806,7 +913,7 @@ export function AiWorkspace({
 
       {loadingInit ? (
         <div className="mt-4 rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-8 text-center text-sm text-[#6a381f]/75 dark:border-[#ffffb3]/20 dark:bg-[#24140b] dark:text-[#ffffb3]/75">
-          A inicializar os nove agentes OLHAR AI em tempo real...
+          A inicializar os nove agentes The One AI em tempo real...
         </div>
       ) : tab === 'agents' ? (
         <section aria-label="Painel dos nove agentes" className="mt-4">
@@ -886,7 +993,7 @@ export function AiWorkspace({
                   Estrutura da Base de Dados ({supabaseActive ? 'Supabase PostgreSQL Ativo' : 'Schema SQL Preparado'})
                 </h3>
                 <p className="mt-1 text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
-                  Tabelas conhecidas pelo OLHAR AI para consulta e rastreio de CRM, contactos, agenda e agentes:
+                  Tabelas conhecidas pelo The One AI para consulta e rastreio de CRM, contactos, agenda e agentes:
                 </p>
                 <p className="mt-2 font-mono-num text-xs leading-relaxed text-[#6a381f] dark:text-[#ffffb3]">
                   {contextData.supabaseReadyTables.join(' · ')}
@@ -966,7 +1073,7 @@ export function AiWorkspace({
           {/* Painel de Chat ou Modo Voz */}
           {voiceModeOpen ? (
             <VoiceModePanel
-              agentName={activeAgent?.name || 'OLHAR Orquestrador'}
+              agentName={activeAgent?.name || 'The One Orquestrador'}
               agentSpecialty={activeAgent?.specialty || 'Coordenação'}
               organizationId={organizationId}
               userId={userId}
@@ -1078,7 +1185,7 @@ export function AiWorkspace({
                   </label>
                   <select
                     id="ai-language-select"
-                    aria-label="Idioma do OLHAR AI"
+                    aria-label="Idioma do The One AI"
                     value={selectedLanguage}
                     onChange={(e) =>
                       setSelectedLanguage(e.target.value as AiLanguage)
@@ -1130,7 +1237,7 @@ export function AiWorkspace({
                       aria-hidden="true"
                     />
                     <h2 className="font-display mt-3 text-base font-bold text-[#6a381f] dark:text-[#ffffb3]">
-                      {activeAgent?.name || 'OLHAR Orquestrador'}
+                      {activeAgent?.name || 'The One Orquestrador'}
                     </h2>
                     <p className="mt-1 max-w-lg text-xs leading-relaxed text-[#6a381f]/75 dark:text-[#ffffb3]/75">
                       {activeAgent?.description}
@@ -1265,6 +1372,43 @@ export function AiWorkspace({
                                 )}
                               </div>
                             )}
+                            {msg.attachments && msg.attachments.length > 0 && (
+                              <div className="mb-2 flex flex-wrap gap-2">
+                                {msg.attachments.map((att) =>
+                                  att.kind === 'image' && att.dataUrl ? (
+                                    <button
+                                      key={att.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setLightboxImage({
+                                          url: att.dataUrl as string,
+                                          name: att.name,
+                                        })
+                                      }
+                                      className="group cursor-pointer overflow-hidden rounded-lg border border-current/20"
+                                      aria-label={`Ampliar imagem ${att.name}`}
+                                    >
+                                      <img
+                                        src={att.dataUrl}
+                                        alt={att.name}
+                                        className="max-h-40 max-w-[200px] object-cover transition-transform group-hover:scale-[1.02]"
+                                      />
+                                    </button>
+                                  ) : (
+                                    <span
+                                      key={att.id}
+                                      className="inline-flex items-center gap-1.5 rounded-lg border border-current/25 bg-black/10 px-2.5 py-1 text-xs font-medium"
+                                    >
+                                      <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                      <span className="max-w-[180px] truncate">{att.name}</span>
+                                      <span className="text-[10px] opacity-75">
+                                        {formatFileSize(att.sizeBytes)}
+                                      </span>
+                                    </span>
+                                  ),
+                                )}
+                              </div>
+                            )}
                             <div className="whitespace-pre-wrap">
                               {msg.content}
                             </div>
@@ -1276,8 +1420,33 @@ export function AiWorkspace({
                     {optimisticUserMessage && (
                       <div className="flex flex-col items-end">
                         <div className="max-w-[88%] rounded-xl border border-[#6a381f] bg-[#6a381f] px-4 py-3 text-sm leading-relaxed text-[#ffffb3] dark:border-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]">
+                          {optimisticUserMessage.attachments.length > 0 && (
+                            <div className="mb-2 flex flex-wrap gap-2">
+                              {optimisticUserMessage.attachments.map((att) =>
+                                att.kind === 'image' && att.dataUrl ? (
+                                  <img
+                                    key={att.id}
+                                    src={att.dataUrl}
+                                    alt={att.name}
+                                    className="max-h-40 max-w-[200px] rounded-lg border border-current/20 object-cover"
+                                  />
+                                ) : (
+                                  <span
+                                    key={att.id}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-current/25 bg-black/10 px-2.5 py-1 text-xs font-medium"
+                                  >
+                                    <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    <span className="max-w-[180px] truncate">{att.name}</span>
+                                    <span className="text-[10px] opacity-75">
+                                      {formatFileSize(att.sizeBytes)}
+                                    </span>
+                                  </span>
+                                ),
+                              )}
+                            </div>
+                          )}
                           <div className="whitespace-pre-wrap">
-                            {optimisticUserMessage}
+                            {optimisticUserMessage.text}
                           </div>
                         </div>
                       </div>
@@ -1292,7 +1461,7 @@ export function AiWorkspace({
                               aria-hidden="true"
                             />
                             <span>
-                              OLHAR AI a analisar a plataforma e a base de dados...
+                              The One AI a analisar a plataforma e a base de dados...
                             </span>
                           </span>
                         </div>
@@ -1303,11 +1472,95 @@ export function AiWorkspace({
                 <div ref={messagesEndRef} />
               </div>
 
-              {/* Composer com texto + ditar por voz + Modo Voz ao vivo */}
+              {/* Composer com anexos (+) + texto + ditar por voz + Modo Voz ao vivo */}
               <form
                 onSubmit={handleSend}
-                className="border-t border-[#6a381f]/15 p-3.5 dark:border-[#ffffb3]/15"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (!isDraggingFiles) setIsDraggingFiles(true);
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setIsDraggingFiles(false);
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDraggingFiles(false);
+                  if (e.dataTransfer?.files?.length) {
+                    void handleAddFiles(e.dataTransfer.files);
+                  }
+                }}
+                className={`border-t p-3.5 transition-colors ${
+                  isDraggingFiles
+                    ? 'border-[#6a381f] bg-[#f4f49e]/70 dark:border-[#ffffb3] dark:bg-[#2f1b0f]/70'
+                    : 'border-[#6a381f]/15 dark:border-[#ffffb3]/15'
+                }`}
               >
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      void handleAddFiles(e.target.files);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".pdf,.txt,.csv,.md,.json,.doc,.docx,.xls,.xlsx,.xml,.html,.rtf,text/*,application/pdf"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      void handleAddFiles(e.target.files);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+
+                {pendingAttachments.length > 0 && (
+                  <div className="mb-2.5 flex flex-wrap gap-2">
+                    {pendingAttachments.map((att) => (
+                      <div
+                        key={att.id}
+                        className="inline-flex items-center gap-2 rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] py-1 pr-1.5 pl-1.5 text-xs text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
+                      >
+                        {att.kind === 'image' && att.dataUrl ? (
+                          <img
+                            src={att.dataUrl}
+                            alt={att.name}
+                            className="h-8 w-8 rounded object-cover"
+                          />
+                        ) : (
+                          <span className="flex h-8 w-8 items-center justify-center rounded bg-[#6a381f]/10 dark:bg-[#ffffb3]/10">
+                            <FileText className="h-4 w-4" aria-hidden="true" />
+                          </span>
+                        )}
+                        <div className="max-w-[160px] leading-tight">
+                          <p className="truncate font-semibold">{att.name}</p>
+                          <p className="text-[10px] opacity-70">
+                            {formatFileSize(att.sizeBytes)}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveAttachment(att.id)}
+                          aria-label={`Remover anexo ${att.name}`}
+                          className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded hover:bg-[#6a381f]/15 dark:hover:bg-[#ffffb3]/15"
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {dictating && (
                   <div className="mb-2 flex items-center justify-between rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-3 py-1.5 text-xs font-semibold text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]">
                     <span className="inline-flex items-center gap-1.5">
@@ -1328,19 +1581,70 @@ export function AiWorkspace({
                 )}
 
                 <div className="flex flex-wrap items-end gap-2">
+                  <div ref={attachMenuRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setAttachMenuOpen((prev) => !prev)}
+                      aria-expanded={attachMenuOpen}
+                      aria-haspopup="menu"
+                      title="Adicionar imagem ou ficheiro"
+                      aria-label="Adicionar imagem ou ficheiro"
+                      className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-lg border transition-colors ${
+                        attachMenuOpen
+                          ? 'border-[#6a381f] bg-[#6a381f] text-[#ffffb3] dark:border-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                          : 'border-[#6a381f]/25 bg-[#f4f49e] text-[#6a381f] hover:bg-[#e9e989] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]'
+                      }`}
+                    >
+                      <Plus className="h-5 w-5" aria-hidden="true" />
+                    </button>
+
+                    {attachMenuOpen && (
+                      <div
+                        role="menu"
+                        aria-label="Opções de anexo"
+                        className="absolute bottom-full left-0 z-30 mb-2 w-52 overflow-hidden rounded-xl border border-[#6a381f]/25 bg-[#ffffb3] py-1 shadow-lg dark:border-[#ffffb3]/25 dark:bg-[#24140b]"
+                      >
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => imageInputRef.current?.click()}
+                          className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+                        >
+                          <ImageIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>Adicionar imagem</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2.5 text-left text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+                        >
+                          <Paperclip className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>Adicionar ficheiro</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
                   <textarea
                     rows={2}
                     value={inputText}
                     onChange={(e) => setInputText(e.target.value)}
+                    onPaste={(e) => {
+                      const items = e.clipboardData?.files;
+                      if (items && items.length > 0) {
+                        void handleAddFiles(items);
+                      }
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey) {
                         e.preventDefault();
                         void handleSend(e);
                       }
                     }}
-                    placeholder={`Escreva ou fale com ${activeAgent?.name || 'OLHAR AI'}...`}
-                    aria-label="Mensagem para o OLHAR AI"
-                    className="min-w-[220px] flex-1 rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] placeholder:text-[#6a381f]/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3] dark:placeholder:text-[#ffffb3]/45"
+                    placeholder={`Escreva, anexe ou fale com ${activeAgent?.name || 'The One AI'}...`}
+                    aria-label="Mensagem para o The One AI"
+                    className="min-w-[200px] flex-1 rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] placeholder:text-[#6a381f]/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3] dark:placeholder:text-[#ffffb3]/45"
                   />
 
                   <div className="flex items-center gap-2">
@@ -1395,7 +1699,7 @@ export function AiWorkspace({
                     ) : (
                       <button
                         type="submit"
-                        disabled={!inputText.trim()}
+                        disabled={!inputText.trim() && pendingAttachments.length === 0}
                         className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[#6a381f] px-4 text-xs font-semibold text-[#ffffb3] transition-colors hover:bg-[#532a16] disabled:opacity-50 dark:bg-[#ffffb3] dark:text-[#6a381f] dark:hover:bg-[#f4f49e]"
                       >
                         <Send className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1407,6 +1711,38 @@ export function AiWorkspace({
               </form>
             </section>
           )}
+        </div>
+      )}
+
+      {lightboxImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Pré-visualização de ${lightboxImage.name}`}
+          onClick={() => setLightboxImage(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-h-[90vh] max-w-[92vw] overflow-hidden rounded-xl border border-[#ffffb3]/30 bg-[#1a0e08] p-2 shadow-2xl"
+          >
+            <div className="mb-2 flex items-center justify-between gap-4 px-2 pt-1 text-xs text-[#ffffb3]">
+              <span className="truncate font-semibold">{lightboxImage.name}</span>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                aria-label="Fechar imagem"
+                className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-white/10"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <img
+              src={lightboxImage.url}
+              alt={lightboxImage.name}
+              className="max-h-[78vh] max-w-[86vw] rounded-lg object-contain"
+            />
+          </div>
         </div>
       )}
     </main>

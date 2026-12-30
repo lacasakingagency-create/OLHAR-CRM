@@ -1,6 +1,6 @@
 # Auditoria da Base de Dados e Plano de Alteração — Comunicação Multicanal IA
-**Produtos abrangidos:** `OLHAR CRM` (`olhar-crm`) e `RedeAula CRM` (`redeaula-crm`)  
-**Estado:** Auditoria realizada sobre `supabase/schema.sql`, `supabase/migrations/20261216_phase2_olhar_ai_staging.sql`, `src/lib/supabase.ts` e `src/server/`.  
+**Produto:** `OLHAR CRM` (SaaS independente, isolamento exclusivo por `organization_id`)  
+**Estado:** Auditoria realizada sobre as migrations `0001`–`0010`, `src/lib/supabase/client.ts` e `src/server/`.  
 **Regra cumprida:** Nenhuma migration SQL foi executada automaticamente em produção.
 
 ---
@@ -30,7 +30,7 @@
 ## 2. Problemas e Lacunas Identificadas
 
 1. **Dados iniciais escolares removidos:** `initialData.ts` e `schema.sql` continham referências específicas a colégios/escolas e leads fictícios pré-preenchidos. Foram removidos para que o sistema sirva qualquer empresa e comece limpo, gravando apenas registos inseridos manualmente ou pelo OLHAR AI.
-2. **Isolamento entre produtos (`OLHAR CRM` vs `RedeAula CRM`):** Faltava `product_scope` (`'olhar-crm' | 'redeaula-crm'`) para garantir que um motor partilhado nunca misture clientes, canais, conversas ou custos entre produtos.
+2. **Arquitetura standalone OLHAR CRM:** A aplicação isola clientes, canais, conversas, agentes IA e custos exclusivamente por `organization_id`, sem dependência de múltiplos produtos.
 3. **Permissões granulares por agente no backend:** `ai_agents` não possuía flags de WhatsApp, voz, chamadas ativas, autonomia, horário de atendimento, limite diário, idioma, personalidade e departamento.
 4. **Tabelas multicanal ausentes:** Faltavam `communication_channels`, `communication_conversations`, `communication_messages`, `communication_calls`, `communication_consents`, `communication_assignments`, `communication_usage`, `communication_handoffs`, `communication_templates`, `communication_audit_logs`.
 5. **Persistência de `client_contacts` no browser:** `src/lib/supabase.ts` não sincronizava `client_contacts` ao ler/guardar leads — corrigido.

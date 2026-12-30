@@ -17,8 +17,6 @@ import {
   UserProfile,
 } from '../../types/crm';
 
-export type ProductScope = 'olhar-crm' | 'redeaula-crm';
-
 const viteEnv =
   typeof import.meta !== 'undefined' &&
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env
@@ -225,7 +223,7 @@ export async function fetchUserOrganizationsResult(
   const orgIds = memberships.map((m) => String(m.organization_id));
   const { data: orgRows, error: orgErr } = await client
     .from('organizations')
-    .select('id, name, slug, product_scope, is_personal, status')
+    .select('id, name, slug, is_personal, status')
     .in('id', orgIds);
 
   if (orgErr) {
@@ -260,7 +258,6 @@ export async function fetchUserOrganizationsResult(
         id: String(org.id),
         name: String(org.name || 'Organização'),
         slug: org.slug ? String(org.slug) : undefined,
-        productScope: org.product_scope ? String(org.product_scope) : 'olhar-crm',
         role: roleByOrg.get(String(org.id)) || 'agent',
         isPersonal: Boolean(org.is_personal),
       })),
@@ -278,7 +275,6 @@ export async function fetchUserOrganizations(
 export async function createWorkspaceOrganization(
   params: {
     name: string;
-    productScope?: ProductScope;
     isPersonal?: boolean;
   },
   clientOverride?: SupabaseClient | null,
@@ -288,7 +284,6 @@ export async function createWorkspaceOrganization(
 
   const { data, error } = await client.rpc('create_organization_with_owner', {
     p_name: params.name,
-    p_product_scope: params.productScope || 'olhar-crm',
     p_is_personal: Boolean(params.isPersonal),
   });
 
@@ -347,7 +342,6 @@ export async function ensureUserWorkspaceOrganization(
     const created = await createWorkspaceOrganization(
       {
         name: `Organização de ${label}`,
-        productScope: 'olhar-crm',
         isPersonal: true,
       },
       client,
@@ -536,6 +530,11 @@ interface DbLeadRow {
   user_id: string;
   organization_id: string;
   client_id?: string | null;
+  company_id?: string | null;
+  branch_id?: string | null;
+  department_id?: string | null;
+  team_id?: string | null;
+  assigned_to?: string | null;
   name: string;
   contact: string;
   phone: string;
@@ -582,7 +581,6 @@ export async function fetchSupabaseLeadsResult(
   userId: string,
   organizationId?: string | null,
   clientOverride?: SupabaseClient | null,
-  productScope: ProductScope = 'olhar-crm',
 ): Promise<{ leads: Lead[] | null; error?: string }> {
   const client = getClient(clientOverride);
   if (!client) {
@@ -601,7 +599,6 @@ export async function fetchSupabaseLeadsResult(
       .from('leads')
       .select('*')
       .eq('organization_id', organizationId)
-      .eq('product_scope', productScope)
       .order('updated_at', { ascending: false }),
     client
       .from('lead_events')
@@ -664,6 +661,11 @@ export async function fetchSupabaseLeadsResult(
       id: r.id,
       organizationId: r.organization_id || organizationId,
       clientId: r.client_id || undefined,
+      companyId: r.company_id ?? null,
+      branchId: r.branch_id ?? null,
+      departmentId: r.department_id ?? null,
+      teamId: r.team_id ?? null,
+      assignedTo: r.assigned_to ?? null,
       name: r.name,
       contact: r.contact || '',
       phone: r.phone || '',
@@ -694,13 +696,11 @@ export async function fetchSupabaseLeads(
   userId: string,
   organizationId?: string | null,
   clientOverride?: SupabaseClient | null,
-  productScope: ProductScope = 'olhar-crm',
 ): Promise<Lead[] | null> {
   const res = await fetchSupabaseLeadsResult(
     userId,
     organizationId,
     clientOverride,
-    productScope,
   );
   return res.leads;
 }
@@ -710,7 +710,6 @@ export async function upsertSupabaseLead(
   lead: Lead,
   organizationId?: string | null,
   clientOverride?: SupabaseClient | null,
-  productScope: ProductScope = 'olhar-crm',
 ): Promise<{ ok: boolean; error?: string }> {
   const client = getClient(clientOverride);
   if (!client) return { ok: false, error: 'Supabase não configurado.' };
@@ -728,7 +727,6 @@ export async function upsertSupabaseLead(
   const payload: Record<string, unknown> = {
     id: String(lead.id),
     organization_id: effectiveOrgId,
-    product_scope: productScope,
     user_id: userId,
     client_id: lead.clientId || null,
     name: lead.name,
@@ -746,6 +744,12 @@ export async function upsertSupabaseLead(
     created_at: lead.createdAt,
     updated_at: lead.updatedAt,
   };
+
+  if (lead.companyId !== undefined) payload.company_id = lead.companyId || null;
+  if (lead.branchId !== undefined) payload.branch_id = lead.branchId || null;
+  if (lead.departmentId !== undefined) payload.department_id = lead.departmentId || null;
+  if (lead.teamId !== undefined) payload.team_id = lead.teamId || null;
+  if (lead.assignedTo !== undefined) payload.assigned_to = lead.assignedTo || null;
 
   const { error } = await client.from('leads').upsert(payload, { onConflict: 'id' });
   if (error) {
@@ -842,7 +846,6 @@ export async function deleteSupabaseLead(
   leadId: string,
   organizationId?: string | null,
   clientOverride?: SupabaseClient | null,
-  productScope: ProductScope = 'olhar-crm',
 ): Promise<{ ok: boolean; error?: string }> {
   const client = getClient(clientOverride);
   if (!client || !isRealOrganizationUuid(organizationId)) {
@@ -855,7 +858,6 @@ export async function deleteSupabaseLead(
     .delete()
     .eq('id', String(leadId))
     .eq('organization_id', organizationId)
-    .eq('product_scope', productScope)
     .select('id');
 
   if (error) {
@@ -874,7 +876,6 @@ export async function deleteSupabaseLead(
 export async function fetchSupabaseClients(
   organizationId: string,
   clientOverride?: SupabaseClient | null,
-  productScope: ProductScope = 'olhar-crm',
 ): Promise<ClientRecord[]> {
   const client = getClient(clientOverride);
   if (!client || !isRealOrganizationUuid(organizationId)) return [];
@@ -883,7 +884,6 @@ export async function fetchSupabaseClients(
     .from('clients')
     .select('*')
     .eq('organization_id', organizationId)
-    .eq('product_scope', productScope)
     .order('updated_at', { ascending: false });
 
   if (error || !data) return [];
@@ -917,7 +917,6 @@ export async function fetchSupabaseClients(
 export async function upsertSupabaseClient(
   clientRecord: ClientRecord,
   clientOverride?: SupabaseClient | null,
-  productScope: ProductScope = 'olhar-crm',
 ): Promise<{ ok: boolean; error?: string }> {
   const client = getClient(clientOverride);
   if (!client || !isRealOrganizationUuid(clientRecord.organizationId)) {
@@ -928,7 +927,6 @@ export async function upsertSupabaseClient(
     {
       id: clientRecord.id,
       organization_id: clientRecord.organizationId,
-      product_scope: productScope,
       created_by: clientRecord.createdByUserId || null,
       name: clientRecord.name,
       industry: clientRecord.industry || null,
@@ -948,7 +946,6 @@ export async function upsertSupabaseClient(
 export async function fetchSupabaseActivities(
   organizationId: string,
   clientOverride?: SupabaseClient | null,
-  productScope: ProductScope = 'olhar-crm',
 ): Promise<CrmActivity[]> {
   const client = getClient(clientOverride);
   if (!client || !isRealOrganizationUuid(organizationId)) return [];
@@ -957,7 +954,6 @@ export async function fetchSupabaseActivities(
     .from('activities')
     .select('*')
     .eq('organization_id', organizationId)
-    .eq('product_scope', productScope)
     .order('created_at', { ascending: false });
 
   if (error || !data) return [];
@@ -990,7 +986,6 @@ export async function fetchSupabaseActivities(
 export async function upsertSupabaseActivity(
   activity: CrmActivity,
   clientOverride?: SupabaseClient | null,
-  productScope: ProductScope = 'olhar-crm',
 ): Promise<{ ok: boolean; error?: string }> {
   const client = getClient(clientOverride);
   if (!client || !isRealOrganizationUuid(activity.organizationId)) {
@@ -1003,7 +998,6 @@ export async function upsertSupabaseActivity(
     {
       id: activity.id,
       organization_id: activity.organizationId,
-      product_scope: productScope,
       lead_id: activity.leadId || null,
       client_id: activity.clientId || null,
       assigned_user_id: activity.assignedUserId || null,
@@ -1031,7 +1025,6 @@ export async function upsertSupabaseActivity(
 export async function fetchSupabaseAppointments(
   organizationId: string,
   clientOverride?: SupabaseClient | null,
-  productScope: ProductScope = 'olhar-crm',
 ): Promise<CrmAppointment[]> {
   const client = getClient(clientOverride);
   if (!client || !isRealOrganizationUuid(organizationId)) return [];
@@ -1040,7 +1033,6 @@ export async function fetchSupabaseAppointments(
     .from('appointments')
     .select('*')
     .eq('organization_id', organizationId)
-    .eq('product_scope', productScope)
     .order('starts_at', { ascending: true });
 
   if (error || !data) return [];
@@ -1076,7 +1068,6 @@ export async function fetchSupabaseAppointments(
 export async function upsertSupabaseAppointment(
   appt: CrmAppointment,
   clientOverride?: SupabaseClient | null,
-  productScope: ProductScope = 'olhar-crm',
 ): Promise<{ ok: boolean; error?: string }> {
   const client = getClient(clientOverride);
   if (!client || !isRealOrganizationUuid(appt.organizationId)) {
@@ -1089,7 +1080,6 @@ export async function upsertSupabaseAppointment(
     {
       id: appt.id,
       organization_id: appt.organizationId,
-      product_scope: productScope,
       lead_id: appt.leadId || null,
       client_id: appt.clientId || null,
       organizer_user_id: appt.organizerUserId || null,
@@ -1115,7 +1105,6 @@ export async function fetchSupabaseSettingsResult(
   userId: string,
   organizationId?: string | null,
   clientOverride?: SupabaseClient | null,
-  productScope: ProductScope = 'olhar-crm',
 ): Promise<{ settings: Partial<CrmSettings> | null; error?: string }> {
   const client = getClient(clientOverride);
   if (!client) {
@@ -1130,7 +1119,6 @@ export async function fetchSupabaseSettingsResult(
     .from('crm_settings')
     .select('*')
     .eq('organization_id', organizationId)
-    .eq('product_scope', productScope)
     .maybeSingle();
 
   if (error) {
@@ -1155,13 +1143,11 @@ export async function fetchSupabaseSettings(
   userId: string,
   organizationId?: string | null,
   clientOverride?: SupabaseClient | null,
-  productScope: ProductScope = 'olhar-crm',
 ): Promise<Partial<CrmSettings> | null> {
   const res = await fetchSupabaseSettingsResult(
     userId,
     organizationId,
     clientOverride,
-    productScope,
   );
   return res.settings;
 }
@@ -1171,7 +1157,6 @@ export async function upsertSupabaseSettings(
   settings: CrmSettings,
   organizationId?: string | null,
   clientOverride?: SupabaseClient | null,
-  productScope: ProductScope = 'olhar-crm',
 ): Promise<{ ok: boolean; error?: string }> {
   const client = getClient(clientOverride);
   if (!client || !isRealOrganizationUuid(organizationId)) {
@@ -1180,7 +1165,6 @@ export async function upsertSupabaseSettings(
 
   const payload: Record<string, unknown> = {
     organization_id: organizationId,
-    product_scope: productScope,
     user_id: userId,
     seller_name: settings.sellerName,
     whatsapp_template: settings.whatsappTemplate,
@@ -1200,7 +1184,6 @@ export async function upsertSupabaseSettings(
 export interface SupabaseNotificationRecord {
   id: string;
   organizationId: string;
-  productScope: ProductScope;
   userId: string;
   category: string;
   title: string;
@@ -1232,7 +1215,6 @@ export async function fetchSupabaseNotifications(
   return data.map((row) => ({
     id: String(row.id),
     organizationId: String(row.organization_id),
-    productScope: (row.product_scope as ProductScope) || 'olhar-crm',
     userId: String(row.user_id),
     category: String(row.category || 'system'),
     title: String(row.title || ''),

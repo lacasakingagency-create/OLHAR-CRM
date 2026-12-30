@@ -82,7 +82,7 @@ function createTestHarness() {
     updatedAt: Date.now() - 86400_000,
   };
 
-  engine.syncScopedLeads('org-emp-a', 'olhar-crm', [leadAlfa]);
+  engine.syncScopedLeads('org-emp-a', [leadAlfa]);
 
   return { store, engine, sentWhatsAppCalls, createdVoiceCalls, leadAlfa };
 }
@@ -91,7 +91,7 @@ test('1-4. Receção WhatsApp assinada, idempotência, identificação CRM E.164
   const { store, engine, sentWhatsAppCalls } = createTestHarness();
 
   // Desativar exigência de aprovação humana para resposta automática neste teste
-  const cfg = store.getAgentConfig('org-emp-a', 'olhar-crm', 'olhar-support');
+  const cfg = store.getAgentConfig('org-emp-a', 'olhar-support');
   store.upsertAgentConfig({
     ...cfg,
     requiresHumanApproval: false,
@@ -99,11 +99,10 @@ test('1-4. Receção WhatsApp assinada, idempotência, identificação CRM E.164
     canSendMessages: true,
   });
 
-  // Associa número WhatsApp exclusivo à org-emp-a / olhar-crm
+  // Associa número WhatsApp exclusivo à org-emp-a
   store.upsertChannel({
     id: 'chn-wa-a',
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     channelType: 'whatsapp',
     provider: 'twilio',
     displayName: 'WhatsApp Comercial Empresa A',
@@ -163,11 +162,11 @@ test('1-4. Receção WhatsApp assinada, idempotência, identificação CRM E.164
     assert.equal(sentWhatsAppCalls.length, 1);
 
     // Verifica persistência na store
-    const convs = store.listConversations('org-emp-a', 'olhar-crm');
+    const convs = store.listConversations('org-emp-a');
     assert.equal(convs.length, 1);
     assert.equal(convs[0].leadId, 'lead-emp-1');
     assert.equal(convs[0].contactName, 'Helena Costa');
-    const msgs = store.listMessages('org-emp-a', 'olhar-crm', convs[0].id);
+    const msgs = store.listMessages('org-emp-a', convs[0].id);
     assert.equal(msgs.length, 2);
 
     // Opt-out via mensagem PARAR bloqueia envios subsequentes
@@ -193,7 +192,6 @@ test('1-4. Receção WhatsApp assinada, idempotência, identificação CRM E.164
 
     const blockedAfterOpt = await engine.sendManualWhatsappMessage({
       organizationId: 'org-emp-a',
-      productScope: 'olhar-crm',
       userId: 'u-1',
       agentId: 'olhar-support',
       toPhoneRaw: '+244923444555',
@@ -209,7 +207,7 @@ test('1-4. Receção WhatsApp assinada, idempotência, identificação CRM E.164
 
 test('2b. Bloqueia mensagem livre fora da janela de 24h e permite com template aprovado', async () => {
   const { store, engine, sentWhatsAppCalls } = createTestHarness();
-  const cfg = store.getAgentConfig('org-emp-a', 'olhar-crm', 'olhar-sales');
+  const cfg = store.getAgentConfig('org-emp-a', 'olhar-sales');
   store.upsertAgentConfig({
     ...cfg,
     canSendMessages: true,
@@ -221,7 +219,6 @@ test('2b. Bloqueia mensagem livre fora da janela de 24h e permite com template a
   store.upsertConsent({
     id: 'cns-24h',
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     phoneE164: '+244923111222',
     allowWhatsapp: true,
     allowCalls: true,
@@ -236,7 +233,6 @@ test('2b. Bloqueia mensagem livre fora da janela de 24h e permite com template a
 
   const blocked = await engine.sendManualWhatsappMessage({
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     userId: 'u-1',
     agentId: 'olhar-sales',
     toPhoneRaw: '+244923111222',
@@ -248,7 +244,6 @@ test('2b. Bloqueia mensagem livre fora da janela de 24h e permite com template a
   const tpl = store.upsertTemplate({
     id: 'tpl-proposta',
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     name: 'Follow-up Proposta',
     category: 'utility',
     language: 'pt_PT',
@@ -260,7 +255,6 @@ test('2b. Bloqueia mensagem livre fora da janela de 24h e permite com template a
 
   const sentWithTpl = await engine.sendManualWhatsappMessage({
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     userId: 'u-1',
     agentId: 'olhar-sales',
     toPhoneRaw: '+244923111222',
@@ -277,7 +271,6 @@ test('5-9. Chamada recebida, consulta CRM a meio da chamada, chamada de saída b
   store.upsertChannel({
     id: 'chn-voice-a',
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     channelType: 'voice',
     provider: 'twilio',
     displayName: 'Linha Voz Empresa A',
@@ -305,7 +298,6 @@ test('5-9. Chamada recebida, consulta CRM a meio da chamada, chamada de saída b
   // 6 & 8. Turno de conversa de voz + consulta ao CRM a meio da chamada
   const crmMidCall = await engine.lookupCrmContextForPhone({
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     phoneRaw: '923111222',
   });
   assert.equal(crmMidCall.found, true);
@@ -326,14 +318,13 @@ test('5-9. Chamada recebida, consulta CRM a meio da chamada, chamada de saída b
   });
   assert.equal(transferTurn.ok, true);
   assert.equal(transferTurn.call?.status, 'transferred');
-  const handoffs = store.listHandoffs('org-emp-a', 'olhar-crm');
+  const handoffs = store.listHandoffs('org-emp-a');
   assert.equal(handoffs.length, 1);
   assert.match(handoffs[0].summary, /Transportes Atlântico Lda/);
 
   // 7. Chamada de saída bloqueada sem permissão/consentimento e liberada quando autorizada
   const deniedCall = await engine.initiateOutboundCall({
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     userId: 'u-1',
     agentId: 'olhar-sales',
     toPhoneRaw: '+244923111222',
@@ -341,7 +332,7 @@ test('5-9. Chamada recebida, consulta CRM a meio da chamada, chamada de saída b
   assert.equal(deniedCall.ok, false);
   assert.equal(deniedCall.code, 'AGENT_OUTBOUND_CALLS_DISABLED');
 
-  const salesCfg = store.getAgentConfig('org-emp-a', 'olhar-crm', 'olhar-sales');
+  const salesCfg = store.getAgentConfig('org-emp-a', 'olhar-sales');
   store.upsertAgentConfig({
     ...salesCfg,
     canMakeCalls: true,
@@ -350,7 +341,6 @@ test('5-9. Chamada recebida, consulta CRM a meio da chamada, chamada de saída b
   store.upsertConsent({
     id: 'cns-voice-1',
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     phoneE164: '+244923111222',
     allowWhatsapp: true,
     allowCalls: true,
@@ -366,7 +356,6 @@ test('5-9. Chamada recebida, consulta CRM a meio da chamada, chamada de saída b
   // Sem aprovação explícita fica pendente (202)
   const needsApproval = await engine.initiateOutboundCall({
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     userId: 'u-1',
     agentId: 'olhar-sales',
     toPhoneRaw: '+244923111222',
@@ -377,7 +366,6 @@ test('5-9. Chamada recebida, consulta CRM a meio da chamada, chamada de saída b
   // Com aprovação humana executa a chamada
   const approvedCall = await engine.initiateOutboundCall({
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     userId: 'u-1',
     agentId: 'olhar-sales',
     toPhoneRaw: '+244923111222',
@@ -388,14 +376,13 @@ test('5-9. Chamada recebida, consulta CRM a meio da chamada, chamada de saída b
   assert.equal(createdVoiceCalls.length, 1);
 });
 
-test('10-12. Custos/teto diário, execução autónoma com pausa/paragem e isolamento OLHAR CRM vs RedeAula CRM', async () => {
+test('10-12. Custos/teto diário, execução autónoma com pausa/paragem e isolamento entre organizações', async () => {
   const { store, engine } = createTestHarness();
 
   // 10. Status callback de chamada regista duração e custo e teto diário bloqueia novas ações
   const callRec = store.saveCall({
     id: 'call-cost-1',
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     agentId: 'olhar-sales',
     direction: 'inbound',
     fromNumberE164: '+244923111222',
@@ -416,18 +403,17 @@ test('10-12. Custos/teto diário, execução autónoma com pausa/paragem e isola
     tokensUsed: { in: 120, out: 90 },
   });
 
-  const statsAfterCall = store.getDailyStats('org-emp-a', 'olhar-crm', 'olhar-sales');
+  const statsAfterCall = store.getDailyStats('org-emp-a', 'olhar-sales');
   assert.ok(statsAfterCall.orgCostTodayUsd > 0);
 
   // Define teto muito baixo para forçar bloqueio de orçamento
   store.setBudgetPolicy({
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     dailyCostLimitUsd: 0.05,
     dailyMessageLimit: 100,
     dailyCallLimit: 50,
   });
-  const salesCfg = store.getAgentConfig('org-emp-a', 'olhar-crm', 'olhar-sales');
+  const salesCfg = store.getAgentConfig('org-emp-a', 'olhar-sales');
   store.upsertAgentConfig({
     ...salesCfg,
     canSendMessages: true,
@@ -437,7 +423,6 @@ test('10-12. Custos/teto diário, execução autónoma com pausa/paragem e isola
   store.upsertConsent({
     id: 'cns-budget',
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     phoneE164: '+244923111222',
     allowWhatsapp: true,
     allowCalls: true,
@@ -452,7 +437,6 @@ test('10-12. Custos/teto diário, execução autónoma com pausa/paragem e isola
 
   const budgetBlocked = await engine.sendManualWhatsappMessage({
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     userId: 'u-1',
     agentId: 'olhar-sales',
     toPhoneRaw: '+244923111222',
@@ -464,13 +448,12 @@ test('10-12. Custos/teto diário, execução autónoma com pausa/paragem e isola
   // Restaura orçamento e testa Modo Autónomo + Pausa + Paragem
   store.setBudgetPolicy({
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     dailyCostLimitUsd: 20,
     dailyMessageLimit: 100,
     dailyCallLimit: 50,
   });
 
-  const prospCfg = store.getAgentConfig('org-emp-a', 'olhar-crm', 'olhar-prospecting');
+  const prospCfg = store.getAgentConfig('org-emp-a', 'olhar-prospecting');
   store.upsertAgentConfig({
     ...prospCfg,
     canSendMessages: true,
@@ -487,7 +470,6 @@ test('10-12. Custos/teto diário, execução autónoma com pausa/paragem e isola
 
   const missionRes = await engine.startAutonomousMission({
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     userId: 'u-1',
     agentId: 'olhar-prospecting',
     channel: 'whatsapp',
@@ -498,7 +480,6 @@ test('10-12. Custos/teto diário, execução autónoma com pausa/paragem e isola
 
   const paused = engine.controlAutonomousMission({
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     missionId: missionRes.mission.id,
     action: 'pause',
     userId: 'u-1',
@@ -507,24 +488,15 @@ test('10-12. Custos/teto diário, execução autónoma com pausa/paragem e isola
 
   const stopped = engine.controlAutonomousMission({
     organizationId: 'org-emp-a',
-    productScope: 'olhar-crm',
     missionId: missionRes.mission.id,
     action: 'stop',
     userId: 'u-1',
   });
   assert.equal(stopped?.status, 'stopped');
 
-  // 12. Isolamento rigoroso OLHAR CRM vs RedeAula CRM + entre organizações
-  const redeAulaLookup = await engine.lookupCrmContextForPhone({
-    organizationId: 'org-emp-a',
-    productScope: 'redeaula-crm',
-    phoneRaw: '+244923111222',
-  });
-  assert.equal(redeAulaLookup.found, false);
-
+  // 12. Isolamento rigoroso exclusivamente por organizationId (org-emp-a vs org-emp-b)
   const otherOrgLookup = await engine.lookupCrmContextForPhone({
     organizationId: 'org-emp-b',
-    productScope: 'olhar-crm',
     phoneRaw: '+244923111222',
   });
   assert.equal(otherOrgLookup.found, false);
@@ -533,7 +505,6 @@ test('10-12. Custos/teto diário, execução autónoma com pausa/paragem e isola
     {
       organizationId: 'org-test-alfa',
       userId: 'user-test-owner-alfa',
-      productScope: 'redeaula-crm',
     },
     { overrideAuthMode: 'isolated-test' },
     engine,
@@ -564,7 +535,6 @@ test('13. GET /api/communication/state funciona sem credenciais externas (Twilio
       {
         organizationId: 'org-test-alfa',
         userId: 'user-test-owner-alfa',
-        productScope: 'olhar-crm',
       },
       { overrideAuthMode: 'isolated-test' },
       engine,

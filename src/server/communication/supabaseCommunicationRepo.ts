@@ -16,7 +16,6 @@ import type {
   CommunicationMessage,
   CommunicationTemplate,
   CommunicationUsageRecord,
-  ProductScope,
 } from '../../features/communication/types/communication.js';
 import type { CommunicationStore } from './communicationStore.js';
 import { getSupabaseAdminClient } from '../auth/supabaseAdmin.js';
@@ -73,7 +72,6 @@ export class SupabaseCommunicationRepository {
   async hydrateStore(
     store: CommunicationStore,
     organizationId: string,
-    productScope: ProductScope,
   ): Promise<boolean> {
     if (!isUuid(organizationId)) return false;
 
@@ -94,77 +92,65 @@ export class SupabaseCommunicationRepository {
       this.client
         .from('ai_agents')
         .select('*')
-        .eq('organization_id', organizationId)
-        .eq('product_scope', productScope),
+        .eq('organization_id', organizationId),
       this.client
         .from('ai_execution_policies')
         .select('*')
         .eq('organization_id', organizationId)
-        .eq('product_scope', productScope)
         .eq('is_default', true)
         .maybeSingle(),
       this.client
         .from('communication_channels')
         .select('*')
-        .eq('organization_id', organizationId)
-        .eq('product_scope', productScope),
+        .eq('organization_id', organizationId),
       this.client
         .from('communication_consents')
         .select('*')
-        .eq('organization_id', organizationId)
-        .eq('product_scope', productScope),
+        .eq('organization_id', organizationId),
       this.client
         .from('communication_templates')
         .select('*')
-        .eq('organization_id', organizationId)
-        .eq('product_scope', productScope),
+        .eq('organization_id', organizationId),
       this.client
         .from('communication_conversations')
         .select('*')
         .eq('organization_id', organizationId)
-        .eq('product_scope', productScope)
         .order('last_message_at', { ascending: false })
         .limit(100),
       this.client
         .from('communication_messages')
         .select('*')
         .eq('organization_id', organizationId)
-        .eq('product_scope', productScope)
         .order('created_at', { ascending: true })
         .limit(400),
       this.client
         .from('communication_calls')
         .select('*')
         .eq('organization_id', organizationId)
-        .eq('product_scope', productScope)
         .order('started_at', { ascending: false })
         .limit(100),
       this.client
         .from('communication_handoffs')
         .select('*')
         .eq('organization_id', organizationId)
-        .eq('product_scope', productScope)
         .order('created_at', { ascending: false })
         .limit(100),
       this.client
         .from('communication_usage')
         .select('*')
         .eq('organization_id', organizationId)
-        .eq('product_scope', productScope)
         .order('created_at', { ascending: false })
         .limit(200),
       this.client
         .from('communication_audit_logs')
         .select('*')
         .eq('organization_id', organizationId)
-        .eq('product_scope', productScope)
         .order('created_at', { ascending: false })
         .limit(200),
       this.client
         .from('autonomous_missions')
         .select('*')
         .eq('organization_id', organizationId)
-        .eq('product_scope', productScope)
         .order('updated_at', { ascending: false })
         .limit(50),
     ]);
@@ -200,13 +186,12 @@ export class SupabaseCommunicationRepository {
     for (const row of agentsRes.data || []) {
       const slug = String(row.slug || '') as AgentId;
       if (!slug) continue;
-      const defaults = store.getAgentConfig(organizationId, productScope, slug);
+      const defaults = store.getAgentConfig(organizationId, slug);
       const rawHours = row.service_hours as Partial<AgentCommunicationConfig['serviceHours']> | null;
       store.upsertAgentConfig({
         ...defaults,
         agentId: slug,
         organizationId: String(row.organization_id || organizationId),
-        productScope: (row.product_scope as ProductScope) || productScope,
         canReceiveMessages:
           row.can_receive_messages !== undefined
             ? Boolean(row.can_receive_messages)
@@ -259,7 +244,6 @@ export class SupabaseCommunicationRepository {
       const p = policyRes.data as Record<string, unknown>;
       store.setBudgetPolicy({
         organizationId,
-        productScope,
         dailyCostLimitUsd:
           p.daily_cost_limit_usd !== undefined && p.daily_cost_limit_usd !== null
             ? Number(p.daily_cost_limit_usd)
@@ -282,7 +266,6 @@ export class SupabaseCommunicationRepository {
       store.upsertChannel({
         id: String(row.id),
         organizationId: String(row.organization_id),
-        productScope: row.product_scope as ProductScope,
         channelType: row.channel_type as CommChannelType,
         provider: (row.provider as CommunicationChannel['provider']) || 'twilio',
         displayName: String(row.display_name || ''),
@@ -298,7 +281,6 @@ export class SupabaseCommunicationRepository {
       store.upsertConsent({
         id: String(row.id),
         organizationId: String(row.organization_id),
-        productScope: row.product_scope as ProductScope,
         leadId: row.lead_id ? String(row.lead_id) : null,
         phoneE164: String(row.phone_e164),
         allowWhatsapp: Boolean(row.allow_whatsapp),
@@ -322,7 +304,6 @@ export class SupabaseCommunicationRepository {
       store.upsertTemplate({
         id: String(row.id),
         organizationId: String(row.organization_id),
-        productScope: row.product_scope as ProductScope,
         name: String(row.name),
         category: (row.category as CommunicationTemplate['category']) || 'utility',
         language: String(row.language || 'pt_PT'),
@@ -339,7 +320,6 @@ export class SupabaseCommunicationRepository {
       store.saveConversation({
         id: String(row.id),
         organizationId: String(row.organization_id),
-        productScope: row.product_scope as ProductScope,
         channelType: row.channel_type as CommChannelType,
         leadId: row.lead_id ? String(row.lead_id) : null,
         contactName: String(row.contact_name || ''),
@@ -370,7 +350,6 @@ export class SupabaseCommunicationRepository {
       store.saveMessage({
         id: String(row.id),
         organizationId: String(row.organization_id),
-        productScope: row.product_scope as ProductScope,
         conversationId: String(row.conversation_id),
         channelType: row.channel_type as CommChannelType,
         direction: row.direction as CommunicationMessage['direction'],
@@ -395,7 +374,6 @@ export class SupabaseCommunicationRepository {
       store.saveCall({
         id: String(row.id),
         organizationId: String(row.organization_id),
-        productScope: row.product_scope as ProductScope,
         conversationId: row.conversation_id ? String(row.conversation_id) : null,
         leadId: row.lead_id ? String(row.lead_id) : null,
         agentId: row.agent_id ? (String(row.agent_id) as AgentId) : null,
@@ -424,7 +402,6 @@ export class SupabaseCommunicationRepository {
       store.saveHandoff({
         id: String(row.id),
         organizationId: String(row.organization_id),
-        productScope: row.product_scope as ProductScope,
         conversationId: String(row.conversation_id),
         callId: row.call_id ? String(row.call_id) : null,
         fromAgentId: String(row.from_agent_id) as AgentId,
@@ -438,15 +415,12 @@ export class SupabaseCommunicationRepository {
       });
     }
 
-    const existingUsage = new Set(
-      store.listUsage(organizationId, productScope).map((u) => u.id),
-    );
+    const existingUsage = new Set(store.listUsage(organizationId).map((u) => u.id));
     for (const row of usageRes.data || []) {
       if (existingUsage.has(String(row.id))) continue;
       store.recordUsage({
         id: String(row.id),
         organizationId: String(row.organization_id),
-        productScope: row.product_scope as ProductScope,
         usageDate: String(row.usage_date),
         agentId: row.agent_id ? (String(row.agent_id) as AgentId) : null,
         channelType: row.channel_type as CommunicationUsageRecord['channelType'],
@@ -461,14 +435,13 @@ export class SupabaseCommunicationRepository {
     }
 
     const existingLogs = new Set(
-      store.listAuditLogs(organizationId, productScope).map((l) => l.id),
+      store.listAuditLogs(organizationId).map((l) => l.id),
     );
     for (const row of logsRes.data || []) {
       if (existingLogs.has(String(row.id))) continue;
       store.appendAuditLog({
         id: String(row.id),
         organizationId: String(row.organization_id),
-        productScope: row.product_scope as ProductScope,
         actorType: row.actor_type as CommunicationAuditLog['actorType'],
         actorId: String(row.actor_id),
         agentId: row.agent_id ? (String(row.agent_id) as AgentId) : null,
@@ -491,7 +464,6 @@ export class SupabaseCommunicationRepository {
       store.saveMission({
         id: String(row.id),
         organizationId: String(row.organization_id),
-        productScope: row.product_scope as ProductScope,
         agentId: String(row.agent_id) as AgentId,
         requestedByUserId: row.created_by_user_id ? String(row.created_by_user_id) : '',
         objective: String(row.objective || ''),
@@ -545,7 +517,6 @@ export class SupabaseCommunicationRepository {
         assigned_phone_number: config.assignedPhoneNumber || null,
       })
       .eq('organization_id', config.organizationId)
-      .eq('product_scope', config.productScope)
       .eq('slug', config.agentId)
       .select('slug');
 
@@ -554,14 +525,13 @@ export class SupabaseCommunicationRepository {
     }
     if (!Array.isArray(data) || data.length === 0) {
       throw new Error(
-        `Agente ${config.agentId} não encontrado no Supabase para esta organização/scope (ou sem permissão RLS).`,
+        `Agente ${config.agentId} não encontrado no Supabase para esta organização (ou sem permissão RLS).`,
       );
     }
   }
 
   async persistBudgetPolicy(policy: {
     organizationId: string;
-    productScope: ProductScope;
     dailyCostLimitUsd: number;
     dailyMessageLimit: number;
     dailyCallLimit: number;
@@ -577,7 +547,6 @@ export class SupabaseCommunicationRepository {
         human_transfer_phone_e164: policy.humanTransferPhoneE164 || null,
       })
       .eq('organization_id', policy.organizationId)
-      .eq('product_scope', policy.productScope)
       .eq('is_default', true);
 
     if (error) {
@@ -588,7 +557,6 @@ export class SupabaseCommunicationRepository {
   async syncSnapshotToDb(
     store: CommunicationStore,
     organizationId: string,
-    productScope: ProductScope,
   ): Promise<void> {
     if (!isUuid(organizationId)) return;
 
@@ -601,13 +569,12 @@ export class SupabaseCommunicationRepository {
       }
     };
 
-    const channels = store.listChannels(organizationId, productScope);
+    const channels = store.listChannels(organizationId);
     if (channels.length > 0) {
       const { error } = await this.client.from('communication_channels').upsert(
         channels.map((c) => ({
           id: c.id,
           organization_id: c.organizationId,
-          product_scope: c.productScope,
           channel_type: c.channelType,
           provider: c.provider,
           display_name: c.displayName,
@@ -622,13 +589,12 @@ export class SupabaseCommunicationRepository {
       assertNoError('communication_channels', error);
     }
 
-    const consents = store.listConsents(organizationId, productScope);
+    const consents = store.listConsents(organizationId);
     if (consents.length > 0) {
       const { error } = await this.client.from('communication_consents').upsert(
         consents.map((c) => ({
           id: c.id,
           organization_id: c.organizationId,
-          product_scope: c.productScope,
           lead_id: c.leadId || null,
           phone_e164: c.phoneE164,
           allow_whatsapp: c.allowWhatsapp,
@@ -650,13 +616,12 @@ export class SupabaseCommunicationRepository {
       assertNoError('communication_consents', error);
     }
 
-    const templates = store.listTemplates(organizationId, productScope);
+    const templates = store.listTemplates(organizationId);
     if (templates.length > 0) {
       const { error } = await this.client.from('communication_templates').upsert(
         templates.map((t) => ({
           id: t.id,
           organization_id: t.organizationId,
-          product_scope: t.productScope,
           name: t.name,
           category: t.category,
           language: t.language,
@@ -670,13 +635,12 @@ export class SupabaseCommunicationRepository {
       assertNoError('communication_templates', error);
     }
 
-    const convs = store.listConversations(organizationId, productScope);
+    const convs = store.listConversations(organizationId);
     if (convs.length > 0) {
       const { error } = await this.client.from('communication_conversations').upsert(
         convs.map((c) => ({
           id: c.id,
           organization_id: c.organizationId,
-          product_scope: c.productScope,
           channel_type: c.channelType,
           lead_id: c.leadId || null,
           contact_name: c.contactName,
@@ -699,13 +663,12 @@ export class SupabaseCommunicationRepository {
       assertNoError('communication_conversations', error);
     }
 
-    const msgs = store.listMessages(organizationId, productScope);
+    const msgs = store.listMessages(organizationId);
     if (msgs.length > 0) {
       const { error } = await this.writeClient.from('communication_messages').upsert(
         msgs.map((m) => ({
           id: m.id,
           organization_id: m.organizationId,
-          product_scope: m.productScope,
           conversation_id: m.conversationId,
           channel_type: m.channelType,
           direction: m.direction,
@@ -727,13 +690,12 @@ export class SupabaseCommunicationRepository {
       assertNoError('communication_messages', error);
     }
 
-    const calls = store.listCalls(organizationId, productScope);
+    const calls = store.listCalls(organizationId);
     if (calls.length > 0) {
       const { error } = await this.writeClient.from('communication_calls').upsert(
         calls.map((c) => ({
           id: c.id,
           organization_id: c.organizationId,
-          product_scope: c.productScope,
           conversation_id: c.conversationId || null,
           lead_id: c.leadId || null,
           agent_id: c.agentId || null,
@@ -758,13 +720,12 @@ export class SupabaseCommunicationRepository {
       assertNoError('communication_calls', error);
     }
 
-    const handoffs = store.listHandoffs(organizationId, productScope);
+    const handoffs = store.listHandoffs(organizationId);
     if (handoffs.length > 0) {
       const { error } = await this.writeClient.from('communication_handoffs').upsert(
         handoffs.map((h) => ({
           id: h.id,
           organization_id: h.organizationId,
-          product_scope: h.productScope,
           conversation_id: h.conversationId,
           call_id: h.callId || null,
           from_agent_id: h.fromAgentId,
@@ -780,13 +741,12 @@ export class SupabaseCommunicationRepository {
       assertNoError('communication_handoffs', error);
     }
 
-    const usage = store.listUsage(organizationId, productScope);
+    const usage = store.listUsage(organizationId);
     if (usage.length > 0) {
       const { error } = await this.writeClient.from('communication_usage').upsert(
         usage.map((u) => ({
           id: u.id,
           organization_id: u.organizationId,
-          product_scope: u.productScope,
           usage_date: u.usageDate,
           agent_id: u.agentId || null,
           channel_type: u.channelType,
@@ -803,13 +763,12 @@ export class SupabaseCommunicationRepository {
       assertNoError('communication_usage', error);
     }
 
-    const logs = store.listAuditLogs(organizationId, productScope);
+    const logs = store.listAuditLogs(organizationId);
     if (logs.length > 0) {
       const { error } = await this.writeClient.from('communication_audit_logs').upsert(
         logs.map((l) => ({
           id: l.id,
           organization_id: l.organizationId,
-          product_scope: l.productScope,
           actor_type: l.actorType,
           actor_id: l.actorId,
           agent_id: l.agentId || null,
@@ -827,13 +786,12 @@ export class SupabaseCommunicationRepository {
       assertNoError('communication_audit_logs', error);
     }
 
-    const missions = store.listMissions(organizationId, productScope);
+    const missions = store.listMissions(organizationId);
     if (missions.length > 0) {
       const { error } = await this.writeClient.from('autonomous_missions').upsert(
         missions.map((m) => ({
           id: m.id,
           organization_id: m.organizationId,
-          product_scope: m.productScope,
           agent_id: m.agentId,
           created_by_user_id: m.requestedByUserId || null,
           title: m.reportSummary || m.objective.slice(0, 120),
@@ -846,7 +804,7 @@ export class SupabaseCommunicationRepository {
           approval_required_count: m.approvalRequiredCount,
           blocked_count: m.blockedCount,
           steps: m.steps,
-          report_summary: m.reportSummary || null,
+          report_summary: m.reportSummary || '',
           created_at: new Date(m.startedAt).toISOString(),
           updated_at: new Date(m.updatedAt).toISOString(),
           completed_at: m.completedAt ? new Date(m.completedAt).toISOString() : null,

@@ -7,7 +7,6 @@ import {
   CommChannelType,
   CommunicationBudgetPolicy,
   CommunicationStateSnapshot,
-  ProductScope,
 } from '../types/communication';
 
 async function buildAuthHeaders(
@@ -88,7 +87,6 @@ async function postAction<T>(payload: Record<string, unknown>): Promise<T> {
 export async function fetchCommunicationState(params: {
   organizationId: string;
   userId: string;
-  productScope: ProductScope;
   agentId?: string;
   channelType?: CommChannelType | 'all';
   period?: 'today' | '7d' | '30d' | 'all';
@@ -96,7 +94,6 @@ export async function fetchCommunicationState(params: {
   const qs = new URLSearchParams({
     organizationId: params.organizationId,
     userId: params.userId,
-    productScope: params.productScope,
   });
   if (params.agentId) qs.set('agentId', params.agentId);
   if (params.channelType) qs.set('channelType', params.channelType);
@@ -114,7 +111,6 @@ export async function fetchCommunicationState(params: {
 export async function syncScopedLeadsToCommEngine(params: {
   organizationId: string;
   userId: string;
-  productScope: ProductScope;
   leads: Lead[];
 }): Promise<void> {
   await postAction({
@@ -122,7 +118,6 @@ export async function syncScopedLeadsToCommEngine(params: {
     kind: 'sync_leads',
     organizationId: params.organizationId,
     userId: params.userId,
-    productScope: params.productScope,
     leads: params.leads.map((l) => ({
       id: l.id,
       organizationId: params.organizationId,
@@ -149,7 +144,6 @@ export async function syncScopedLeadsToCommEngine(params: {
 export async function saveAgentCommConfig(params: {
   organizationId: string;
   userId: string;
-  productScope: ProductScope;
   config: AgentCommunicationConfig;
 }): Promise<void> {
   await postAction({
@@ -157,7 +151,6 @@ export async function saveAgentCommConfig(params: {
     kind: 'agent',
     organizationId: params.organizationId,
     userId: params.userId,
-    productScope: params.productScope,
     agentConfig: params.config,
   });
 }
@@ -165,15 +158,13 @@ export async function saveAgentCommConfig(params: {
 export async function saveCommBudgetPolicy(params: {
   organizationId: string;
   userId: string;
-  productScope: ProductScope;
-  budgetPolicy: Omit<CommunicationBudgetPolicy, 'organizationId' | 'productScope'>;
+  budgetPolicy: Omit<CommunicationBudgetPolicy, 'organizationId'>;
 }): Promise<void> {
   await postAction({
     actionType: 'config',
     kind: 'budget',
     organizationId: params.organizationId,
     userId: params.userId,
-    productScope: params.productScope,
     budgetPolicy: params.budgetPolicy,
   });
 }
@@ -181,7 +172,6 @@ export async function saveCommBudgetPolicy(params: {
 export async function saveCommConsent(params: {
   organizationId: string;
   userId: string;
-  productScope: ProductScope;
   leadId?: string | null;
   phoneE164: string;
   allowWhatsapp: boolean;
@@ -194,7 +184,6 @@ export async function saveCommConsent(params: {
     kind: 'consent',
     organizationId: params.organizationId,
     userId: params.userId,
-    productScope: params.productScope,
     consent: {
       leadId: params.leadId ?? null,
       phoneE164: params.phoneE164,
@@ -210,7 +199,6 @@ export async function saveCommConsent(params: {
 export async function saveCommTemplate(params: {
   organizationId: string;
   userId: string;
-  productScope: ProductScope;
   name: string;
   category: 'utility' | 'authentication' | 'marketing';
   language: string;
@@ -223,7 +211,6 @@ export async function saveCommTemplate(params: {
     kind: 'template',
     organizationId: params.organizationId,
     userId: params.userId,
-    productScope: params.productScope,
     template: {
       name: params.name,
       category: params.category,
@@ -238,7 +225,6 @@ export async function saveCommTemplate(params: {
 export async function saveCommChannel(params: {
   organizationId: string;
   userId: string;
-  productScope: ProductScope;
   channelType: CommChannelType;
   displayName: string;
   phoneNumberE164: string;
@@ -249,7 +235,6 @@ export async function saveCommChannel(params: {
     kind: 'channel',
     organizationId: params.organizationId,
     userId: params.userId,
-    productScope: params.productScope,
     channel: {
       channelType: params.channelType,
       provider: 'twilio',
@@ -263,7 +248,6 @@ export async function saveCommChannel(params: {
 export async function sendManualWhatsapp(params: {
   organizationId: string;
   userId: string;
-  productScope: ProductScope;
   agentId: AgentId;
   toPhone: string;
   body?: string;
@@ -301,7 +285,6 @@ export async function sendManualWhatsapp(params: {
 export async function approvePendingWhatsappMessage(params: {
   organizationId: string;
   userId: string;
-  productScope: ProductScope;
   messageId: string;
   approved: boolean;
 }): Promise<{ ok: boolean; error?: string }> {
@@ -327,7 +310,6 @@ export async function approvePendingWhatsappMessage(params: {
 export async function initiateManualCall(params: {
   organizationId: string;
   userId: string;
-  productScope: ProductScope;
   agentId: AgentId;
   toPhone: string;
   objective?: string;
@@ -361,7 +343,6 @@ export async function initiateManualCall(params: {
 export async function markConversationCompleted(params: {
   organizationId: string;
   userId: string;
-  productScope: ProductScope;
   conversationId: string;
 }): Promise<void> {
   await postAction({
@@ -374,7 +355,6 @@ export async function markConversationCompleted(params: {
 export async function startAutonomousCommMission(params: {
   organizationId: string;
   userId: string;
-  productScope: ProductScope;
   agentId: AgentId;
   channel: CommChannelType;
   objective: string;
@@ -408,7 +388,6 @@ export async function startAutonomousCommMission(params: {
 export async function controlAutonomousCommMission(params: {
   organizationId: string;
   userId: string;
-  productScope: ProductScope;
   missionId: string;
   action: 'pause' | 'resume' | 'stop';
 }): Promise<AutonomousMissionRun> {
@@ -422,7 +401,6 @@ export async function controlAutonomousCommMission(params: {
 export async function triggerHumanHandoff(params: {
   organizationId: string;
   userId: string;
-  productScope: ProductScope;
   operation: 'transfer_conversation' | 'transfer_call' | 'resolve_handoff';
   conversationId?: string;
   callId?: string;

@@ -2,8 +2,6 @@ import { z } from 'zod';
 import { AgentId, IsolatedLeadRecord } from '../../features/ai/types/ai.js';
 import type {
   CommChannelType,
-  CommLanguage,
-  ProductScope,
 } from '../../features/communication/types/communication.js';
 import type { ApiResponseShape, RouterRuntimeOptions } from '../ai/httpRouter.js';
 import {
@@ -39,7 +37,6 @@ function resolveCommRepo(
   return null;
 }
 
-const productScopeSchema = z.enum(['olhar-crm', 'redeaula-crm']).default('olhar-crm');
 const agentIdSchema = z.enum([
   'olhar-orchestrator',
   'olhar-sales',
@@ -69,7 +66,6 @@ export async function handleGetCommunicationState(
   query: {
     organizationId?: string;
     userId?: string;
-    productScope?: string;
     agentId?: string;
     channelType?: string;
     period?: string;
@@ -91,11 +87,6 @@ export async function handleGetCommunicationState(
     return { status: auth.status, body: { error: auth.error, code: auth.code } };
   }
 
-  const parsedScope = productScopeSchema.safeParse(query.productScope || 'olhar-crm');
-  const productScope: ProductScope = parsedScope.success
-    ? parsedScope.data
-    : 'olhar-crm';
-
   const channelType: CommChannelType | 'all' =
     query.channelType === 'whatsapp' || query.channelType === 'voice'
       ? query.channelType
@@ -104,7 +95,7 @@ export async function handleGetCommunicationState(
   const commRepo = resolveCommRepo(auth.context, options);
   if (commRepo) {
     try {
-      await commRepo.hydrateStore(engine.store, auth.context.organizationId, productScope);
+      await commRepo.hydrateStore(engine.store, auth.context.organizationId);
     } catch (err) {
       return {
         status: 503,
@@ -120,7 +111,7 @@ export async function handleGetCommunicationState(
 
   return {
     status: 200,
-    body: engine.store.getStateSnapshot(auth.context.organizationId, productScope, {
+    body: engine.store.getStateSnapshot(auth.context.organizationId, {
       agentId: query.agentId || 'all',
       channelType,
       sinceMs: parseSinceMs(query.period),
@@ -131,7 +122,6 @@ export async function handleGetCommunicationState(
 const configActionSchema = z.object({
   organizationId: z.string().min(1),
   userId: z.string().min(1).optional(),
-  productScope: productScopeSchema,
   kind: z
     .enum(['agent', 'budget', 'consent', 'template', 'channel', 'sync_leads'])
     .default('agent'),
@@ -236,12 +226,10 @@ export async function handlePostCommunicationConfig(
   const orgId = auth.context.organizationId;
   const userId = auth.context.authenticatedUserId;
   const role = auth.context.orgContext.role;
-  const scope = parsed.data.productScope;
 
   if (parsed.data.kind === 'sync_leads' && parsed.data.leads) {
     engine.syncScopedLeads(
       orgId,
-      scope,
       parsed.data.leads as unknown as IsolatedLeadRecord[],
     );
     return { status: 200, body: { ok: true, count: parsed.data.leads.length } };
@@ -260,7 +248,6 @@ export async function handlePostCommunicationConfig(
     const cfgDraft = {
       ...parsed.data.agentConfig,
       organizationId: orgId,
-      productScope: scope,
       assignedPhoneNumber: parsed.data.agentConfig.assignedPhoneNumber
         ? normalizePhoneE164(parsed.data.agentConfig.assignedPhoneNumber)
         : '',
@@ -286,7 +273,6 @@ export async function handlePostCommunicationConfig(
     engine.store.appendAuditLog({
       id: `caud-${now}-${Math.random().toString(36).slice(2, 6)}`,
       organizationId: orgId,
-      productScope: scope,
       actorType: 'user',
       actorId: userId,
       agentId: cfg.agentId,
@@ -303,7 +289,6 @@ export async function handlePostCommunicationConfig(
   if (parsed.data.kind === 'budget' && parsed.data.budgetPolicy) {
     const policyDraft = {
       organizationId: orgId,
-      productScope: scope,
       dailyCostLimitUsd: parsed.data.budgetPolicy.dailyCostLimitUsd,
       dailyMessageLimit: parsed.data.budgetPolicy.dailyMessageLimit,
       dailyCallLimit: parsed.data.budgetPolicy.dailyCallLimit,
@@ -336,7 +321,6 @@ export async function handlePostCommunicationConfig(
     const saved = engine.store.upsertConsent({
       id: c.id || `cns-${now}-${Math.random().toString(36).slice(2, 6)}`,
       organizationId: orgId,
-      productScope: scope,
       leadId: c.leadId ?? null,
       phoneE164: normalizePhoneE164(c.phoneE164),
       allowWhatsapp: c.optedOut ? false : c.allowWhatsapp,
@@ -364,7 +348,6 @@ export async function handlePostCommunicationConfig(
     const saved = engine.store.upsertTemplate({
       id: t.id || `tpl-${now}-${Math.random().toString(36).slice(2, 6)}`,
       organizationId: orgId,
-      productScope: scope,
       name: t.name,
       category: t.category,
       language: t.language,
@@ -383,7 +366,6 @@ export async function handlePostCommunicationConfig(
     const saved = engine.store.upsertChannel({
       id: ch.id || `chn-${now}-${Math.random().toString(36).slice(2, 6)}`,
       organizationId: orgId,
-      productScope: scope,
       channelType: ch.channelType,
       provider: ch.provider,
       displayName: ch.displayName,
@@ -404,7 +386,6 @@ export async function handlePostCommunicationConfig(
 const sendActionSchema = z.object({
   organizationId: z.string().min(1),
   userId: z.string().min(1).optional(),
-  productScope: productScopeSchema,
   operation: z
     .enum(['whatsapp', 'call', 'approve_message', 'complete_conversation'])
     .default('whatsapp'),
@@ -476,13 +457,11 @@ export async function handlePostCommunicationSend(
 
   const orgId = auth.context.organizationId;
   const userId = auth.context.authenticatedUserId;
-  const scope = parsed.data.productScope;
   const d = parsed.data;
 
   if (d.operation === 'approve_message' && d.messageId) {
     const res = await engine.approveOrRejectPendingMessage({
       organizationId: orgId,
-      productScope: scope,
       messageId: d.messageId,
       userId,
       approved: d.approved !== false,
@@ -491,7 +470,7 @@ export async function handlePostCommunicationSend(
   }
 
   if (d.operation === 'complete_conversation' && d.conversationId) {
-    const conv = engine.store.getConversationById(orgId, scope, d.conversationId);
+    const conv = engine.store.getConversationById(orgId, d.conversationId);
     if (!conv) {
       return { status: 404, body: { error: 'Conversa não encontrada.' } };
     }
@@ -510,7 +489,6 @@ export async function handlePostCommunicationSend(
     }
     const res = await engine.initiateOutboundCall({
       organizationId: orgId,
-      productScope: scope,
       userId,
       agentId: d.agentId as AgentId,
       toPhoneRaw: d.toPhone,
@@ -528,7 +506,6 @@ export async function handlePostCommunicationSend(
 
   const res = await engine.sendManualWhatsappMessage({
     organizationId: orgId,
-    productScope: scope,
     userId,
     agentId: d.agentId as AgentId,
     toPhoneRaw: d.toPhone,
@@ -548,7 +525,6 @@ export async function handlePostCommunicationSend(
 const autonomousSchema = z.object({
   organizationId: z.string().min(1),
   userId: z.string().min(1).optional(),
-  productScope: productScopeSchema,
   action: z.enum(['start', 'pause', 'resume', 'stop']).default('start'),
   agentId: agentIdSchema.optional(),
   channel: z.enum(['whatsapp', 'voice']).optional(),
@@ -601,7 +577,6 @@ export async function handlePostCommunicationAutonomous(
     }
     const updated = engine.controlAutonomousMission({
       organizationId: orgId,
-      productScope: d.productScope,
       missionId: d.missionId,
       action: d.action,
       userId,
@@ -621,7 +596,6 @@ export async function handlePostCommunicationAutonomous(
 
   const res = await engine.startAutonomousMission({
     organizationId: orgId,
-    productScope: d.productScope,
     userId,
     agentId: d.agentId,
     channel: d.channel || 'whatsapp',
@@ -636,7 +610,6 @@ export async function handlePostCommunicationAutonomous(
 const handoffSchema = z.object({
   organizationId: z.string().min(1),
   userId: z.string().min(1).optional(),
-  productScope: productScopeSchema,
   operation: z
     .enum(['transfer_conversation', 'transfer_call', 'resolve_handoff'])
     .default('transfer_conversation'),
@@ -681,7 +654,6 @@ export async function handlePostCommunicationHandoff(
   if (d.operation === 'transfer_call' && d.callId) {
     const res = await engine.transferCallToHuman({
       organizationId: orgId,
-      productScope: d.productScope,
       callId: d.callId,
       toUserId: d.toUserId,
       reason: d.reason,
@@ -693,7 +665,7 @@ export async function handlePostCommunicationHandoff(
   }
 
   if (d.operation === 'resolve_handoff' && d.handoffId) {
-    const list = engine.store.listHandoffs(orgId, d.productScope);
+    const list = engine.store.listHandoffs(orgId);
     const existing = list.find((h) => h.id === d.handoffId);
     if (!existing) {
       return { status: 404, body: { error: 'Transferência não encontrada.' } };
@@ -708,7 +680,6 @@ export async function handlePostCommunicationHandoff(
     if (nextStatus === 'resolved') {
       const conv = engine.store.getConversationById(
         orgId,
-        d.productScope,
         existing.conversationId,
       );
       if (conv) {
@@ -728,7 +699,6 @@ export async function handlePostCommunicationHandoff(
 
   const handoff = await engine.createHumanHandoff({
     organizationId: orgId,
-    productScope: d.productScope,
     conversationId: d.conversationId,
     fromAgentId: d.fromAgentId,
     toUserId: d.toUserId,
@@ -782,11 +752,9 @@ export async function handlePostCommunicationUnifiedAction(
     });
     if (auth.ok) {
       const commRepo = resolveCommRepo(auth.context, options);
-      const parsedScope = productScopeSchema.safeParse(payload.productScope || 'olhar-crm');
-      const scope: ProductScope = parsedScope.success ? parsedScope.data : 'olhar-crm';
       if (commRepo) {
         try {
-          await commRepo.syncSnapshotToDb(engine.store, auth.context.organizationId, scope);
+          await commRepo.syncSnapshotToDb(engine.store, auth.context.organizationId);
         } catch (err) {
           return {
             status: 503,
@@ -824,12 +792,6 @@ export async function handleTwilioWhatsappWebhookHttp(
     typeof query?.organizationId === 'string'
       ? query.organizationId
       : bodyObj.organizationId;
-  const scopeRaw =
-    typeof query?.productScope === 'string'
-      ? query.productScope
-      : bodyObj.productScope;
-  const productScope: ProductScope | undefined =
-    scopeRaw === 'redeaula-crm' ? 'redeaula-crm' : scopeRaw === 'olhar-crm' ? 'olhar-crm' : undefined;
 
   try {
     const result = await engine.handleInboundWhatsappWebhook({
@@ -837,7 +799,6 @@ export async function handleTwilioWhatsappWebhookHttp(
       fullUrl,
       signatureHeader,
       organizationId: orgId,
-      productScope,
     });
 
     if (!result.ok) {
@@ -885,12 +846,6 @@ export async function handleTwilioVoiceWebhookHttp(
     typeof query?.organizationId === 'string'
       ? query.organizationId
       : bodyObj.organizationId;
-  const scopeRaw =
-    typeof query?.productScope === 'string'
-      ? query.productScope
-      : bodyObj.productScope;
-  const productScope: ProductScope | undefined =
-    scopeRaw === 'redeaula-crm' ? 'redeaula-crm' : scopeRaw === 'olhar-crm' ? 'olhar-crm' : undefined;
 
   const res = await engine.handleInboundVoiceWebhook({
     body: bodyObj,
@@ -898,7 +853,6 @@ export async function handleTwilioVoiceWebhookHttp(
     publicBaseUrl,
     signatureHeader,
     organizationId: orgId,
-    productScope,
   });
 
   return {

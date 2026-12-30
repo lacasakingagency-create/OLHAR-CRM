@@ -184,7 +184,7 @@ export function detectPromptContradictions(message: string): string[] {
     )
   ) {
     conflicts.push(
-      'Instrução incompatível com a governação de dados: o OLHAR AI não fabrica métricas ou receitas fictícias.',
+      'Instrução incompatível com a governação de dados: o The One AI não fabrica métricas ou receitas fictícias.',
     );
   }
 
@@ -387,9 +387,14 @@ async function executeOlharChatInternal(
       id: `conv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       organizationId: payload.organizationId,
       userId: payload.userId,
-      title:
-        payload.message.trim().slice(0, 48) +
-        (payload.message.trim().length > 48 ? '...' : ''),
+      title: (() => {
+        const rawTitle =
+          payload.message.trim() ||
+          (payload.attachments && payload.attachments.length > 0
+            ? `Anexo: ${payload.attachments[0].name}`
+            : 'Nova conversa');
+        return rawTitle.slice(0, 48) + (rawTitle.length > 48 ? '...' : '');
+      })(),
       activeAgentId: payload.agentId,
       mode: payload.mode,
       leadId: payload.leadId ?? null,
@@ -402,18 +407,25 @@ async function executeOlharChatInternal(
 
   const now = Date.now();
   const inputChannel = payload.inputChannel ?? 'text';
+  const hasAttachments = Boolean(payload.attachments && payload.attachments.length > 0);
+  const effectiveUserText =
+    payload.message.trim() ||
+    (hasAttachments
+      ? 'Analise os anexos enviados.'
+      : '');
   const userMessage: AiMessage = {
     id: `msg-u-${now}-${Math.random().toString(36).slice(2, 6)}`,
     organizationId: payload.organizationId,
     conversationId: conversation.id,
     userId: payload.userId,
     role: 'user',
-    content: payload.message.trim(),
+    content: effectiveUserText,
     agentId: payload.agentId,
     mode: payload.mode,
     participatingAgents: [],
     status: 'completed',
     inputChannel,
+    attachments: hasAttachments ? payload.attachments : undefined,
     createdAt: now,
   };
   await repo.saveMessage(userMessage);
@@ -545,6 +557,7 @@ async function executeOlharChatInternal(
     maxTokens: policy.maxTokensPerRequest,
     timeoutMs,
     signal: options?.signal,
+    attachments: hasAttachments ? payload.attachments : undefined,
   };
 
   // 7. Executar especialista único ou coordenação multi-agente com proteção contra falhas parciais e ciclos
@@ -568,7 +581,7 @@ async function executeOlharChatInternal(
     if (payload.agentId !== 'olhar-orchestrator') {
       const { response, tokensIn, tokensOut } = await runSpecialistAgent({
         agent: requestedAgent,
-        userMessage: payload.message,
+        userMessage: effectiveUserText,
         context: execContext,
         provider,
       });
@@ -653,7 +666,7 @@ async function executeOlharChatInternal(
           try {
             const res = await runSpecialistAgent({
               agent: specAgent,
-              userMessage: payload.message,
+              userMessage: effectiveUserText,
               context: execContext,
               provider,
             });

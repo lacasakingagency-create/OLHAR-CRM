@@ -40,19 +40,40 @@ const agentIdSchema = z.enum([
   'olhar-automation',
 ]);
 
-const chatSchema = z.object({
-  organizationId: z.string().min(1),
-  userId: z.string().min(1).optional(),
-  conversationId: z.string().min(1).optional(),
-  agentId: agentIdSchema,
-  mode: z.enum(['manual', 'assisted', 'autonomous']),
-  message: z.string().trim().min(1, 'A mensagem não pode estar vazia.').max(4000),
-  leadId: z.string().nullable().optional(),
-  idempotencyKey: z.string().min(4),
-  inputChannel: z.enum(['text', 'voice']).optional(),
-  language: z.enum(['pt-PT', 'pt-BR', 'en-US', 'en-GB']).optional(),
-  platformSnapshot: z.record(z.string(), z.unknown()).optional(),
+const attachmentSchema = z.object({
+  id: z.string().min(1).max(120),
+  kind: z.enum(['image', 'file']),
+  name: z.string().min(1).max(200),
+  mimeType: z.string().min(1).max(120),
+  sizeBytes: z.number().int().nonnegative().max(10_000_000),
+  dataUrl: z.string().max(4_000_000).optional(),
+  textContent: z.string().max(60_000).optional(),
 });
+
+const chatSchema = z
+  .object({
+    organizationId: z.string().min(1),
+    userId: z.string().min(1).optional(),
+    conversationId: z.string().min(1).optional(),
+    agentId: agentIdSchema,
+    mode: z.enum(['manual', 'assisted', 'autonomous']),
+    message: z.string().trim().max(4000).default(''),
+    leadId: z.string().nullable().optional(),
+    idempotencyKey: z.string().min(4),
+    inputChannel: z.enum(['text', 'voice']).optional(),
+    language: z.enum(['pt-PT', 'pt-BR', 'en-US', 'en-GB']).optional(),
+    attachments: z.array(attachmentSchema).max(5, 'Máximo de 5 anexos por mensagem.').optional(),
+    platformSnapshot: z.record(z.string(), z.unknown()).optional(),
+  })
+  .refine(
+    (data) =>
+      data.message.length > 0 ||
+      (Array.isArray(data.attachments) && data.attachments.length > 0),
+    {
+      message: 'A mensagem não pode estar vazia.',
+      path: ['message'],
+    },
+  );
 
 const syncSchema = z.object({
   organizationId: z.string().min(1),
@@ -441,7 +462,7 @@ export async function handlePostChat(
       body: {
         error:
           parsed.error.issues[0]?.message ||
-          'Payload inválido para execução OLHAR AI.',
+          'Payload inválido para execução The One AI.',
       },
     };
   }
@@ -488,6 +509,7 @@ export async function handlePostChat(
         idempotencyKey: parsed.data.idempotencyKey,
         inputChannel: parsed.data.inputChannel,
         language: parsed.data.language,
+        attachments: parsed.data.attachments,
         platformSnapshot: parsed.data.platformSnapshot as
           | LivePlatformSnapshot
           | undefined,

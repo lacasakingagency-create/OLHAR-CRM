@@ -86,7 +86,7 @@ function createSharedMockDbState(): SharedDbState {
         name: 'Escola Horizonte Staging',
         contact: 'Dra. Carla',
         phone: '244911000111',
-        product: 'RedeAula',
+        product: 'OLHAR Pro',
         stage: 'Proposta',
         source: 'Visita',
         estimated_value: 800000,
@@ -272,7 +272,7 @@ test('P2-1. Orquestrador trata pedidos ambíguos, contraditórios e isolamento d
     { repo, provider: partialFailProvider },
   );
   assert.equal(partialRes.assistantMessage.status, 'completed');
-  assert.match(partialRes.assistantMessage.content, /OLHAR Vendas/);
+  assert.match(partialRes.assistantMessage.content, /The One Vendas/);
   assert.match(
     partialRes.assistantMessage.content,
     /Especialista indispon[ií]vel nesta execu[çc][aã]o/,

@@ -62,7 +62,7 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const message =
       (data as { error?: string })?.error ||
-      `Erro HTTP ${res.status} ao comunicar com OLHAR AI.`;
+      `Erro HTTP ${res.status} ao comunicar com The One AI.`;
     throw new Error(message);
   }
   return data as T;

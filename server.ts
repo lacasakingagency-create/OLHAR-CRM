@@ -31,6 +31,12 @@ import {
   handleTwilioWhatsappWebhookHttp,
 } from './src/server/communication/communicationRouter.js';
 import { attachVoiceMediaStreamServer } from './src/server/communication/voiceRealtimeBridge.js';
+import {
+  handleGetGoalsState,
+  handleGetPortalOverview,
+  handlePostGoalsAction,
+  handlePostPortalAction,
+} from './src/server/goals/goalsRouter.js';
 
 function sendApiResponse(res: express.Response, out: ApiResponseShape): void {
   if (out.headers) {
@@ -188,10 +194,6 @@ async function startServer() {
             : undefined,
         userId:
           typeof req.query.userId === 'string' ? req.query.userId : undefined,
-        productScope:
-          typeof req.query.productScope === 'string'
-            ? req.query.productScope
-            : undefined,
         agentId:
           typeof req.query.agentId === 'string' ? req.query.agentId : undefined,
         channelType:
@@ -340,6 +342,73 @@ async function startServer() {
     sendApiResponse(res, out);
   });
 
+  // --- METAS, FATURAMENTO & PORTAL Routes ---
+  app.get('/api/goals/state', async (req, res) => {
+    const out = await handleGetGoalsState(
+      {
+        organizationId:
+          typeof req.query.organizationId === 'string'
+            ? req.query.organizationId
+            : undefined,
+        userId:
+          typeof req.query.userId === 'string' ? req.query.userId : undefined,
+        periodStart:
+          typeof req.query.periodStart === 'string'
+            ? req.query.periodStart
+            : undefined,
+        periodEnd:
+          typeof req.query.periodEnd === 'string'
+            ? req.query.periodEnd
+            : undefined,
+        companyId:
+          typeof req.query.companyId === 'string'
+            ? req.query.companyId
+            : undefined,
+        branchId:
+          typeof req.query.branchId === 'string'
+            ? req.query.branchId
+            : undefined,
+        departmentId:
+          typeof req.query.departmentId === 'string'
+            ? req.query.departmentId
+            : undefined,
+        teamId:
+          typeof req.query.teamId === 'string' ? req.query.teamId : undefined,
+        sellerUserId:
+          typeof req.query.sellerUserId === 'string'
+            ? req.query.sellerUserId
+            : undefined,
+      },
+      { headers: req.headers },
+    );
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/goals/action', async (req, res) => {
+    const out = await handlePostGoalsAction(req.body, { headers: req.headers });
+    sendApiResponse(res, out);
+  });
+
+  app.get('/api/portal/overview', async (req, res) => {
+    const out = await handleGetPortalOverview(
+      {
+        organizationId:
+          typeof req.query.organizationId === 'string'
+            ? req.query.organizationId
+            : undefined,
+        userId:
+          typeof req.query.userId === 'string' ? req.query.userId : undefined,
+      },
+      { headers: req.headers },
+    );
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/portal/action', async (req, res) => {
+    const out = await handlePostPortalAction(req.body, { headers: req.headers });
+    sendApiResponse(res, out);
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -361,7 +430,7 @@ async function startServer() {
   }
 
   const httpServer = app.listen(port, '0.0.0.0', () => {
-    console.log(`OLHAR CRM + AI Communication server listening on port ${port}`);
+    console.log(`The One + AI Communication server listening on port ${port}`);
   });
   attachVoiceMediaStreamServer(httpServer);
 }

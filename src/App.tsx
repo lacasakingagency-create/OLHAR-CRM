@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AgendaView } from './components/AgendaView';
 import { AuthScreen } from './components/AuthScreen';
+import { DashboardView } from './components/DashboardView';
 import { KanbanBoard } from './components/KanbanBoard';
 import { LeadDrawer } from './components/LeadDrawer';
 import { LeadsTableView } from './components/LeadsTableView';
@@ -20,6 +21,12 @@ import {
 import { AiWorkspace } from './features/ai/components/AiWorkspace';
 import { CrmAiMutation } from './features/ai/types/ai';
 import { CommunicationCenter } from './features/communication/components/CommunicationCenter';
+import { EnterpriseCenter } from './features/enterprise/components/EnterpriseCenter';
+import { fetchEnterpriseStructure } from './features/enterprise/services/enterpriseClient';
+import { GoalsAndBillingCenter } from './features/goals/components/GoalsAndBillingCenter';
+import { ReportsCenter } from './features/goals/components/ReportsCenter';
+import { PortalAdminCenter } from './features/portal/components/PortalAdminCenter';
+import type { EnterpriseStructureSnapshot } from './types/enterprise';
 import {
   deleteSupabaseLead,
   ensureUserWorkspaceOrganization,
@@ -28,7 +35,6 @@ import {
   insertSupabaseEvent,
   isRealOrganizationUuid,
   isSupabaseConfigured,
-  ProductScope,
   sharedRealtimeManager,
   supabase,
   upsertSupabaseActivity,
@@ -95,8 +101,18 @@ export default function App() {
     loadCachedExchangeRates,
   );
   const [refreshingRates, setRefreshingRates] = useState(false);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [enterpriseStructure, setEnterpriseStructure] = useState<EnterpriseStructureSnapshot>({
+    companies: [],
+    branches: [],
+    departments: [],
+    teams: [],
+    assignments: [],
+    auditLogs: [],
+    schemaReady: true,
+    error: null,
+  });
 
-  const activeProductScope: ProductScope = 'olhar-crm';
 
   const [filters, setFilters] = useState<CrmFilters>({
     search: '',
@@ -165,7 +181,6 @@ export default function App() {
     async (
       userId: string,
       organizationId?: string | null,
-      productScope: ProductScope = 'olhar-crm',
     ) => {
       if (!supabase || !isSupabaseConfigured) {
         setCrmError(
@@ -181,8 +196,8 @@ export default function App() {
       setCrmLoading(true);
       try {
         const [leadsRes, settingsRes] = await Promise.all([
-          fetchSupabaseLeadsResult(userId, organizationId, null, productScope),
-          fetchSupabaseSettingsResult(userId, organizationId, null, productScope),
+          fetchSupabaseLeadsResult(userId, organizationId, null),
+          fetchSupabaseSettingsResult(userId, organizationId, null),
         ]);
 
         const errs: string[] = [];
@@ -235,7 +250,7 @@ export default function App() {
       if (!workspace.schemaReady) {
         const msg =
           workspace.error ||
-          'Schema Supabase incompleto: aplique as migrations 0001 a 0009 antes de utilizar.';
+          'Schema Supabase incompleto: aplique as migrations 0001 a 0010 antes de utilizar.';
         setCrmError(msg);
         setToast(msg);
       }
@@ -243,7 +258,7 @@ export default function App() {
       const resolvedOrg = workspace.activeOrganization;
       setActiveOrg(resolvedOrg);
       if (resolvedOrg) {
-        await syncRemoteCrmState(authUser.id, resolvedOrg.id, 'olhar-crm');
+        await syncRemoteCrmState(authUser.id, resolvedOrg.id);
       } else {
         setCrmLoading(false);
         if (isOwnerBootstrapUser && workspace.schemaReady && !workspace.error) {
@@ -265,20 +280,50 @@ export default function App() {
     };
   }, [authUser?.id, authUser?.name, authUser?.identifier, syncRemoteCrmState]);
 
+  // Check PORTAL superadmin access + load enterprise structure for selectors
+  useEffect(() => {
+    if (!authUser) {
+      setIsSuperAdmin(false);
+      return;
+    }
+    let mounted = true;
+    const checkSuperAdmin = async () => {
+      if (isBootstrapOwner(authUser.id)) {
+        if (mounted) setIsSuperAdmin(true);
+        return;
+      }
+      if (!supabase || !isSupabaseConfigured) return;
+      try {
+        const { data } = await supabase.rpc('is_platform_superadmin');
+        if (mounted) setIsSuperAdmin(data === true);
+      } catch {
+        if (mounted) setIsSuperAdmin(false);
+      }
+    };
+    void checkSuperAdmin();
+
+    if (activeOrg?.id && isSupabaseConfigured && isRealOrganizationUuid(activeOrg.id)) {
+      void fetchEnterpriseStructure(activeOrg.id).then((snap) => {
+        if (mounted) setEnterpriseStructure(snap);
+      });
+    }
+    return () => {
+      mounted = false;
+    };
+  }, [authUser?.id, activeOrg?.id]);
+
   useRealtimeLeads({
     organizationId: activeOrg?.id,
-    productScope: activeProductScope,
     enabled: Boolean(authUser && isSupabaseConfigured && isRealOrganizationUuid(activeOrg?.id)),
     onSync: () => {
       if (authUser && activeOrg?.id) {
-        return syncRemoteCrmState(authUser.id, activeOrg.id, activeProductScope);
+        return syncRemoteCrmState(authUser.id, activeOrg.id);
       }
     },
   });
 
   useRealtimeNotifications({
     organizationId: activeOrg?.id,
-    productScope: activeProductScope,
     userId: authUser?.id,
     enabled: Boolean(authUser && isSupabaseConfigured && isRealOrganizationUuid(activeOrg?.id)),
     onSync: () => undefined,
@@ -339,7 +384,7 @@ export default function App() {
   const showToast = (msg: string) => setToast(msg);
 
   const ensureWriteContext = ():
-    | { ok: true; userId: string; orgId: string; productScope: ProductScope }
+    | { ok: true; userId: string; orgId: string }
     | { ok: false; error: string } => {
     if (!authUser) {
       return { ok: false, error: 'Sessão inválida. Inicie sessão novamente.' };
@@ -363,7 +408,6 @@ export default function App() {
       ok: true,
       userId: authUser.id,
       orgId: activeOrg.id,
-      productScope: activeProductScope,
     };
   };
 
@@ -383,7 +427,6 @@ export default function App() {
       next,
       ctx.orgId,
       null,
-      ctx.productScope,
     );
     if (!res.ok) {
       const msg = `Erro ao guardar definições no Supabase: ${res.error || 'falha desconhecida'}`;
@@ -468,7 +511,6 @@ export default function App() {
       nextSettings,
       ctx.orgId,
       null,
-      ctx.productScope,
     );
     if (!settingsRes.ok) {
       const msg = `Erro ao guardar moeda no Supabase: ${settingsRes.error || 'falha desconhecida'}`;
@@ -484,7 +526,6 @@ export default function App() {
         item,
         ctx.orgId,
         null,
-        ctx.productScope,
       );
       if (!res.ok) {
         failedLeads.push(`${item.name}: ${res.error || 'erro'}`);
@@ -496,7 +537,7 @@ export default function App() {
       setCrmError(msg);
       showToast(msg);
       setSettings(nextSettings);
-      await syncRemoteCrmState(ctx.userId, ctx.orgId, ctx.productScope);
+      await syncRemoteCrmState(ctx.userId, ctx.orgId);
       return { ok: false, error: msg };
     }
 
@@ -575,7 +616,7 @@ export default function App() {
 
   const syncLeadClientRecord = async (
     lead: Lead,
-    ctx: { userId: string; orgId: string; productScope: ProductScope },
+    ctx: { userId: string; orgId: string },
   ): Promise<{ ok: boolean; clientId: string; error?: string }> => {
     const clientId = lead.clientId || `cli-${lead.id}`;
     const res = await upsertSupabaseClient(
@@ -598,7 +639,6 @@ export default function App() {
         updatedAt: lead.updatedAt,
       },
       null,
-      ctx.productScope,
     );
     return { ok: res.ok, clientId, error: res.error };
   };
@@ -632,7 +672,6 @@ export default function App() {
       enrichedLead,
       ctx.orgId,
       null,
-      ctx.productScope,
     );
     if (!leadRes.ok) {
       const msg = `Erro ao gravar lead no Supabase: ${leadRes.error || 'falha desconhecida'}`;
@@ -679,7 +718,6 @@ export default function App() {
       enriched,
       ctx.orgId,
       null,
-      ctx.productScope,
     );
     if (!leadRes.ok) {
       const msg = `Erro ao atualizar lead no Supabase: ${leadRes.error || 'falha desconhecida'}`;
@@ -711,7 +749,6 @@ export default function App() {
       leadId,
       ctx.orgId,
       null,
-      ctx.productScope,
     );
     if (!delRes.ok) {
       const msg = `Erro ao eliminar lead no Supabase: ${delRes.error || 'falha desconhecida'}`;
@@ -827,7 +864,6 @@ export default function App() {
       updatedLead,
       ctx.orgId,
       null,
-      ctx.productScope,
     );
     if (!leadRes.ok) {
       const msg = `Erro ao gravar lead no Supabase: ${leadRes.error || 'falha desconhecida'}`;
@@ -871,7 +907,6 @@ export default function App() {
         updatedAt: now,
       },
       null,
-      ctx.productScope,
     );
     if (!actRes.ok) {
       const msg = `Erro ao gravar atividade no Supabase: ${actRes.error || 'falha desconhecida'}`;
@@ -897,7 +932,6 @@ export default function App() {
           updatedAt: now,
         },
         null,
-        ctx.productScope,
       );
       if (!apptRes.ok) {
         const msg = `Erro ao gravar compromisso no Supabase: ${apptRes.error || 'falha desconhecida'}`;
@@ -955,7 +989,6 @@ export default function App() {
       updatedLead,
       ctx.orgId,
       null,
-      ctx.productScope,
     );
     if (!res.ok) {
       const msg = `Erro ao gravar contacto do cliente no Supabase: ${res.error || 'falha desconhecida'}`;
@@ -1012,7 +1045,6 @@ export default function App() {
       updatedLead,
       ctx.orgId,
       null,
-      ctx.productScope,
     );
     if (!leadRes.ok) {
       const msg = `Erro ao gravar lead no Supabase: ${leadRes.error || 'falha desconhecida'}`;
@@ -1046,7 +1078,6 @@ export default function App() {
         updatedAt: now,
       },
       null,
-      ctx.productScope,
     );
     if (!actRes.ok) {
       const msg = `Erro ao gravar atividade da nota no Supabase: ${actRes.error || 'falha desconhecida'}`;
@@ -1108,11 +1139,11 @@ export default function App() {
     if (result.organization && result.organizationId && authUser) {
       setActiveOrg(result.organization);
       setCrmError(null);
-      await syncRemoteCrmState(authUser.id, result.organizationId, 'olhar-crm');
+      await syncRemoteCrmState(authUser.id, result.organizationId);
       setToast(
         result.alreadyExists
-          ? 'Organização OLHAR CRM selecionada como organização ativa.'
-          : 'Organização OLHAR CRM criada e selecionada como organização ativa.',
+          ? 'Organização The One selecionada como organização ativa.'
+          : 'Organização The One criada e selecionada como organização ativa.',
       );
     } else if (result.error) {
       setToast(result.error);
@@ -1240,6 +1271,7 @@ export default function App() {
         authUser={authUser}
         urgentCount={urgentCount}
         agendaCount={agendaCount}
+        isSuperAdmin={isSuperAdmin}
       />
 
       {showOlharBootstrapBanner && authUser && (
@@ -1270,7 +1302,6 @@ export default function App() {
                     void syncRemoteCrmState(
                       authUser.id,
                       activeOrg.id,
-                      activeProductScope,
                     );
                   }}
                   className="cursor-pointer rounded-md border border-[#9A3412]/30 px-2.5 py-1 text-[11px] font-bold hover:bg-[#9A3412]/10 dark:border-[#FED7AA]/30"
@@ -1287,7 +1318,7 @@ export default function App() {
         </div>
       )}
 
-      {view !== 'ai' && view !== 'comunicacao' && (
+      {!['dashboard', 'empresas', 'ai', 'comunicacao', 'metas', 'relatorios', 'portal'].includes(view) && (
         <>
           <TodaySummary
             leads={leads}
@@ -1317,6 +1348,18 @@ export default function App() {
             settings={settings}
           />
         </>
+      )}
+
+      {view === 'dashboard' && (
+        <DashboardView
+          leads={leads}
+          settings={settings}
+          urgentCount={urgentCount}
+          agendaCount={agendaCount}
+          companiesCount={enterpriseStructure.companies.length}
+          branchesCount={enterpriseStructure.branches.length}
+          onNavigate={setView}
+        />
       )}
 
       {view === 'funil' && (
@@ -1362,7 +1405,6 @@ export default function App() {
         <CommunicationCenter
           authUser={authUser}
           organizationId={activeOrg?.id}
-          productScope={activeProductScope}
           leads={leads}
         />
       )}
@@ -1371,7 +1413,6 @@ export default function App() {
         <AiWorkspace
           authUser={authUser}
           organizationId={activeOrg?.id}
-          productScope={activeProductScope}
           leads={leads}
           settings={settings}
           activeView={view}
@@ -1382,9 +1423,48 @@ export default function App() {
         />
       )}
 
+      {view === 'empresas' && (
+        <EnterpriseCenter
+          authUser={authUser}
+          organizationId={activeOrg?.id}
+          leads={leads}
+          settings={settings}
+          onStructureChanged={setEnterpriseStructure}
+        />
+      )}
+
+      {view === 'metas' && (
+        <GoalsAndBillingCenter
+          authUser={authUser}
+          organizationId={activeOrg?.id}
+          settings={settings}
+        />
+      )}
+
+      {view === 'relatorios' && (
+        <ReportsCenter
+          authUser={authUser}
+          organizationId={activeOrg?.id}
+          settings={settings}
+        />
+      )}
+
+      {view === 'portal' && (
+        <PortalAdminCenter
+          authUser={authUser}
+          organizationId={activeOrg?.id}
+        />
+      )}
+
       <LeadDrawer
         lead={selectedLead}
         settings={settings}
+        enterprise={{
+          companies: enterpriseStructure.companies,
+          branches: enterpriseStructure.branches,
+          departments: enterpriseStructure.departments,
+          teams: enterpriseStructure.teams,
+        }}
         onClose={() => setSelectedLeadId(null)}
         onUpdateLead={handleUpdateLead}
         onDeleteLead={handleDeleteLead}
@@ -1397,6 +1477,12 @@ export default function App() {
         isOpen={newLeadOpen}
         defaultStage={newLeadStage}
         settings={settings}
+        enterprise={{
+          companies: enterpriseStructure.companies,
+          branches: enterpriseStructure.branches,
+          departments: enterpriseStructure.departments,
+          teams: enterpriseStructure.teams,
+        }}
         onClose={() => setNewLeadOpen(false)}
         onCreateLead={handleCreateLead}
       />

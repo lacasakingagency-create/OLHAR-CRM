@@ -1,4 +1,4 @@
-# Runbook de Deployment — OLHAR CRM / RedeAula CRM
+# Runbook de Deployment — OLHAR CRM
 
 > **Pré-condição:** Este runbook orienta o lançamento manual controlado em **Staging** e depois **Produção**. Não execute contra dados reais sem validar primeiro em Staging.
 
@@ -7,7 +7,7 @@
 ## Fase 1 — Preparação de Base de Dados (Supabase Staging primeiro, depois Produção)
 
 1. Aceda ao projeto Supabase de destino e confirme as extensões ativas (`pgcrypto`, `citext`, `pg_trgm`).
-2. Execute as migrations pela ordem exata (`0001` até `0009`) via Supabase CLI (`supabase db push` / `psql`) ou SQL Editor:
+2. Execute as migrations pela ordem exata (`0001` até `0010`) via Supabase CLI (`supabase db push` / `psql`) ou SQL Editor:
    - `0001_core_extensions_and_profiles.sql`
    - `0002_organizations_roles_members_invites.sql`
    - `0003_crm_clients_leads_pipeline_settings.sql`
@@ -15,8 +15,9 @@
    - `0005_olhar_ai_agents_conversations_policies_audit.sql`
    - `0006_integrations_notifications_automations.sql`
    - `0007_multichannel_communication_whatsapp_voice.sql`
-   - `0008_rls_security_policies_and_audit_triggers.sql`
+   - `0008_rls_security_policies_and_audit_triggers.sql` *(nota: corrigir `foreach r_pol.tablename` -> variável escalar `v_tbl text` na linha 174 caso execute numa instalação limpa antes de `0010`)*
    - `0009_supabase_realtime_publication.sql`
+   - `0010_olhar_crm_standalone.sql` *(consolida defaults standalone, isolamento estrito por `organization_id`, RLS idempotente e Realtime)*
 3. Confirme que todas as tabelas possuem RLS ativa (`select tablename, rowsecurity from pg_tables where schemaname = 'public'`) e que `supabase_realtime` lista as 18 tabelas esperadas (`select tablename from pg_publication_tables where pubname = 'supabase_realtime'`).
 
 ---
@@ -28,7 +29,6 @@ Configure os ambientes **Preview (Staging)** e **Production** separadamente:
 1. **Browser (`VITE_*`)**:
    - `VITE_SUPABASE_URL` -> URL do projeto Supabase correspondente
    - `VITE_SUPABASE_ANON_KEY` -> Anon Key pública do projeto
-   - `VITE_PRODUCT_SCOPE` -> `olhar-crm` (ou `redeaula-crm` na instância RedeAula)
    - `VITE_ALLOWED_ORIGINS` -> URL canónica exata da instância (ex.: `https://crm.suaempresa.com`)
 2. **Server-Only (sem prefixo `VITE_`)**:
    - `SUPABASE_URL`

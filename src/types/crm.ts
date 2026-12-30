@@ -32,7 +32,6 @@ export interface OrganizationSummary {
   id: string;
   name: string;
   slug?: string;
-  productScope?: string;
   role: OrgRole;
   isPersonal?: boolean;
 }
@@ -71,6 +70,8 @@ export interface ClientRecord {
   phone: string;
   email?: string;
   status: 'prospect' | 'active' | 'inactive' | 'archived';
+  companyId?: string | null;
+  branchId?: string | null;
   notes?: string;
   createdAt: number;
   updatedAt: number;
@@ -112,12 +113,17 @@ export interface CrmAppointment {
 }
 
 export type ViewMode =
+  | 'dashboard'
   | 'funil'
   | 'hoje'
   | 'agenda'
   | 'lista'
+  | 'empresas'
   | 'comunicacao'
-  | 'ai';
+  | 'ai'
+  | 'metas'
+  | 'relatorios'
+  | 'portal';
 
 export type ThemePreference = 'light' | 'dark';
 
@@ -150,6 +156,11 @@ export interface Lead {
   id: string;
   organizationId?: string;
   clientId?: string;
+  companyId?: string | null;
+  branchId?: string | null;
+  departmentId?: string | null;
+  teamId?: string | null;
+  assignedTo?: string | null;
   name: string;
   contact: string;
   phone: string;

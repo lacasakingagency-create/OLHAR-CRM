@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { isRealOrganizationUuid, isSupabaseConfigured, ProductScope } from './client';
+import { isRealOrganizationUuid, isSupabaseConfigured } from './client';
 import {
   RealtimeChangePayload,
   RealtimeTableName,
@@ -8,7 +8,6 @@ import {
 
 interface BaseRealtimeHookOptions {
   organizationId?: string | null;
-  productScope?: ProductScope;
   enabled?: boolean;
   onSync: () => void | Promise<void>;
   onEvent?: (payload: RealtimeChangePayload) => void;
@@ -40,7 +39,6 @@ function useScopedRealtimeTables(
 
     const unsubscribe = sharedRealtimeManager.subscribe({
       organizationId: options.organizationId,
-      productScope: options.productScope || 'olhar-crm',
       userId: options.userId,
       conversationId: options.conversationId,
       tables: tablesKey.split(',') as RealtimeTableName[],
@@ -59,7 +57,6 @@ function useScopedRealtimeTables(
   }, [
     enabled,
     options.organizationId,
-    options.productScope,
     options.userId,
     options.conversationId,
     tablesKey,

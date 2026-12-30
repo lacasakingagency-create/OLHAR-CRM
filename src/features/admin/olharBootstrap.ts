@@ -12,7 +12,6 @@ export const OLHAR_BOOTSTRAP_OWNER_ID = '14577edd-81f4-4851-9ee4-867a5ff67a3f';
 export const OLHAR_BOOTSTRAP_ORG_CONFIG = {
   name: 'OLHAR CRM',
   slug: 'olhar-crm',
-  productScope: 'olhar-crm' as const,
   isPersonal: false,
 };
 
@@ -45,12 +44,10 @@ export function findExistingOlharOrganization(
 ): OrganizationSummary | null {
   return (
     organizations.find((org) => {
-      const scopeMatch = (org.productScope || 'olhar-crm') === OLHAR_BOOTSTRAP_ORG_CONFIG.productScope;
       const nonPersonal = !org.isPersonal;
       const normalizedName = (org.name || '').trim().toLowerCase();
       const normalizedSlug = (org.slug || '').trim().toLowerCase();
       return (
-        scopeMatch &&
         nonPersonal &&
         (normalizedName === OLHAR_BOOTSTRAP_ORG_CONFIG.name.toLowerCase() ||
           normalizedSlug === OLHAR_BOOTSTRAP_ORG_CONFIG.slug ||
@@ -71,7 +68,7 @@ export async function validateOlharOrganizationSetup(params: {
   const [orgRes, memberRes, profileRes, agentsRes, policyRes] = await Promise.all([
     client
       .from('organizations')
-      .select('id, name, slug, product_scope, is_personal, status, created_by')
+      .select('id, name, slug, is_personal, status, created_by')
       .eq('id', organizationId)
       .maybeSingle(),
     client
@@ -87,11 +84,11 @@ export async function validateOlharOrganizationSetup(params: {
       .maybeSingle(),
     client
       .from('ai_agents')
-      .select('id, organization_id, product_scope, slug')
+      .select('id, organization_id, slug')
       .eq('organization_id', organizationId),
     client
       .from('ai_execution_policies')
-      .select('id, organization_id, product_scope, is_default, allow_autonomous, allow_external_actions')
+      .select('id, organization_id, is_default, allow_autonomous, allow_external_actions')
       .eq('organization_id', organizationId)
       .eq('is_default', true),
   ]);
@@ -121,9 +118,6 @@ export async function validateOlharOrganizationSetup(params: {
 
   const agentsSameOrg =
     agents.length === 9 && agents.every((a) => String(a.organization_id || '') === organizationId);
-  const agentsSameScope =
-    agents.length > 0 && agents.every((a) => String(a.product_scope || '') === 'olhar-crm');
-  const agentsWithWrongScope = agents.filter((a) => String(a.product_scope || '') !== 'olhar-crm');
 
   return [
     {
@@ -138,11 +132,11 @@ export async function validateOlharOrganizationSetup(params: {
     },
     {
       id: 2,
-      label: 'product_scope = olhar-crm',
-      ok: !orgRes.error && String(orgRow?.product_scope || '') === 'olhar-crm',
+      label: 'Organização não pessoal (is_personal = false)',
+      ok: !orgRes.error && orgRow?.is_personal === false,
       detail: orgRes.error
         ? `Erro: ${orgRes.error.message}`
-        : `Valor encontrado: ${String(orgRow?.product_scope ?? 'vazio')}`,
+        : `Valor encontrado: ${String(orgRow?.is_personal ?? 'vazio')}`,
     },
     {
       id: 3,
@@ -204,28 +198,16 @@ export async function validateOlharOrganizationSetup(params: {
     },
     {
       id: 10,
-      label: 'Todos os agentes têm product_scope = olhar-crm',
-      ok: !agentsRes.error && agents.length > 0 && agentsSameScope,
-      detail: agentsRes.error
-        ? `Erro: ${agentsRes.error.message}`
-        : agents.length === 0
-          ? 'Sem agentes para verificar.'
-          : agentsSameScope
-            ? `${agents.length}/${agents.length} com product_scope=olhar-crm`
-            : `${agentsWithWrongScope.length} agente(s) com product_scope diferente`,
-    },
-    {
-      id: 11,
       label: 'Existe uma política padrão em ai_execution_policies',
       ok: !policyRes.error && policies.length === 1,
       detail: policyRes.error
         ? `Erro: ${policyRes.error.message}`
         : defaultPolicy
-          ? `${policies.length} política(s) padrão · ID=${String(defaultPolicy.id)} · scope=${String(defaultPolicy.product_scope || '')}`
+          ? `${policies.length} política(s) padrão · ID=${String(defaultPolicy.id)}`
           : 'Nenhuma política com is_default=true encontrada.',
     },
     {
-      id: 12,
+      id: 11,
       label: 'allow_autonomous = false',
       ok: !policyRes.error && Boolean(defaultPolicy) && defaultPolicy?.allow_autonomous === false,
       detail: policyRes.error
@@ -235,7 +217,7 @@ export async function validateOlharOrganizationSetup(params: {
           : 'Política padrão ausente.',
     },
     {
-      id: 13,
+      id: 12,
       label: 'allow_external_actions = false',
       ok: !policyRes.error && Boolean(defaultPolicy) && defaultPolicy?.allow_external_actions === false,
       detail: policyRes.error
@@ -333,7 +315,6 @@ export async function createAndValidateOlharOrganization(
     const { data, error } = await client.rpc('create_organization_with_owner', {
       p_name: OLHAR_BOOTSTRAP_ORG_CONFIG.name,
       p_slug: OLHAR_BOOTSTRAP_ORG_CONFIG.slug,
-      p_product_scope: OLHAR_BOOTSTRAP_ORG_CONFIG.productScope,
       p_is_personal: OLHAR_BOOTSTRAP_ORG_CONFIG.isPersonal,
     });
 
@@ -374,7 +355,6 @@ export async function createAndValidateOlharOrganization(
         id: organizationId,
         name: OLHAR_BOOTSTRAP_ORG_CONFIG.name,
         slug: OLHAR_BOOTSTRAP_ORG_CONFIG.slug,
-        productScope: OLHAR_BOOTSTRAP_ORG_CONFIG.productScope,
         role: 'owner' as const,
         isPersonal: false,
       };
