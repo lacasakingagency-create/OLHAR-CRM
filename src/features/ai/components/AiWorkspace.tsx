@@ -89,6 +89,14 @@ interface AiWorkspaceProps {
   activeView: ViewMode;
   isSupabaseClientConfigured: boolean;
   onApplyCrmMutations?: (mutations: CrmAiMutation[]) => void;
+  embeddedInBrain?: boolean;
+  controlledTab?: WorkspaceTab;
+  newChatNonce?: number;
+  prefillPrompt?: { id: number; text: string; agentId?: AgentId } | null;
+  onActiveAgentChange?: (
+    agent: { id: AgentId; name: string; specialty: string } | null,
+  ) => void;
+  onTabChange?: (next: WorkspaceTab) => void;
 }
 
 const DEFAULT_DB_TABLES = [
@@ -119,6 +127,12 @@ export function AiWorkspace({
   activeView,
   isSupabaseClientConfigured,
   onApplyCrmMutations,
+  embeddedInBrain = false,
+  controlledTab,
+  newChatNonce,
+  prefillPrompt,
+  onActiveAgentChange,
+  onTabChange,
 }: AiWorkspaceProps) {
   const organizationId =
     propOrganizationId ||
@@ -126,7 +140,12 @@ export function AiWorkspace({
     (isSupabaseClientConfigured ? '' : `user-${authUser.id}`);
   const userId = authUser.id;
 
-  const [tab, setTab] = useState<WorkspaceTab>('chat');
+  const [internalTab, setInternalTab] = useState<WorkspaceTab>(controlledTab || 'chat');
+  const tab = controlledTab ?? internalTab;
+  const setTab = (next: WorkspaceTab) => {
+    setInternalTab(next);
+    onTabChange?.(next);
+  };
   const [agents, setAgents] = useState<AgentWithRuntime[]>([]);
   const [providerOrigin, setProviderOrigin] = useState<
     ProviderOrigin | 'unavailable'
@@ -857,49 +876,98 @@ export function AiWorkspace({
     }
   };
 
+  useEffect(() => {
+    if (controlledTab) {
+      setInternalTab(controlledTab);
+    }
+  }, [controlledTab]);
+
+  useEffect(() => {
+    if (newChatNonce && newChatNonce > 0) {
+      setActiveConversationId(undefined);
+      setMessages([]);
+      setOptimisticUserMessage(null);
+      setPendingAttachments([]);
+      setTab('chat');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newChatNonce]);
+
+  useEffect(() => {
+    if (prefillPrompt && prefillPrompt.text) {
+      if (prefillPrompt.agentId) {
+        setActiveAgentId(prefillPrompt.agentId);
+      }
+      setInputText(prefillPrompt.text);
+      setTab('chat');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefillPrompt?.id]);
+
   const activeAgent = agents.find((a) => a.id === activeAgentId);
   const activeOrg = contextData?.activeContext;
   const supabaseActive =
     isSupabaseClientConfigured || Boolean(contextData?.supabaseServerConfigured);
 
+  useEffect(() => {
+    if (!onActiveAgentChange) return;
+    if (activeAgent) {
+      onActiveAgentChange({
+        id: activeAgent.id,
+        name: activeAgent.name,
+        specialty: activeAgent.specialty,
+      });
+    } else {
+      onActiveAgentChange(null);
+    }
+  }, [activeAgent, onActiveAgentChange]);
+
+  const WrapperTag = embeddedInBrain ? 'div' : 'main';
+
   return (
-    <main
+    <WrapperTag
       aria-label="Workspace Abizmar AI"
-      className="mx-auto max-w-[1440px] px-4 pt-4 pb-24 sm:px-6 md:pb-10"
+      className={
+        embeddedInBrain
+          ? 'w-full'
+          : 'mx-auto max-w-[1440px] px-4 pt-4 pb-24 sm:px-6 md:pb-10'
+      }
     >
-      {/* Cabeçalho Abizmar AI — apenas botões ampliados e centralizados */}
-      <section className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 sm:p-5 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
-        <div className="flex items-center justify-center">
-          <div
-            role="tablist"
-            aria-label="Secções do Abizmar AI"
-            className="flex flex-wrap items-center justify-center gap-2 rounded-xl bg-[#f4f49e] p-1.5 dark:bg-[#1a0e08]"
-          >
-            {(
-              [
-                { id: 'chat', label: 'Conversação' },
-                { id: 'agents', label: `9 Agentes (${agents.length})` },
-                { id: 'audit', label: `Auditoria (${auditLogs.length})` },
-              ] as { id: WorkspaceTab; label: string }[]
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === item.id}
-                onClick={() => setTab(item.id)}
-                className={`min-h-[48px] shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-7 py-2.5 text-sm font-bold tabular-nums transition-colors sm:text-base ${
-                  tab === item.id
-                    ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
-                    : 'text-[#6a381f]/80 hover:bg-[#ffffb3]/60 hover:text-[#6a381f] dark:text-[#ffffb3]/80 dark:hover:bg-[#2f1b0f] dark:hover:text-[#ffffb3]'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+      {/* Cabeçalho Abizmar AI — oculto quando incubado no ABIZMAR BRAIN */}
+      {!embeddedInBrain && (
+        <section className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 sm:p-5 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
+          <div className="flex items-center justify-center">
+            <div
+              role="tablist"
+              aria-label="Secções do Abizmar AI"
+              className="flex flex-wrap items-center justify-center gap-2 rounded-xl bg-[#f4f49e] p-1.5 dark:bg-[#1a0e08]"
+            >
+              {(
+                [
+                  { id: 'chat', label: 'Conversação' },
+                  { id: 'agents', label: `9 Agentes (${agents.length})` },
+                  { id: 'audit', label: `Auditoria (${auditLogs.length})` },
+                ] as { id: WorkspaceTab; label: string }[]
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === item.id}
+                  onClick={() => setTab(item.id)}
+                  className={`min-h-[48px] shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-7 py-2.5 text-sm font-bold tabular-nums transition-colors sm:text-base ${
+                    tab === item.id
+                      ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                      : 'text-[#6a381f]/80 hover:bg-[#ffffb3]/60 hover:text-[#6a381f] dark:text-[#ffffb3]/80 dark:hover:bg-[#2f1b0f] dark:hover:text-[#ffffb3]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {errorMsg && (
         <div
@@ -1745,6 +1813,6 @@ export function AiWorkspace({
           </div>
         </div>
       )}
-    </main>
+    </WrapperTag>
   );
 }

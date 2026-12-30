@@ -37,6 +37,7 @@ import {
   handlePostGoalsAction,
   handlePostPortalAction,
 } from './src/server/goals/goalsRouter.js';
+import { handlePostBoardAction } from './src/server/boards/boardsRouter.js';
 
 function sendApiResponse(res: express.Response, out: ApiResponseShape): void {
   if (out.headers) {
@@ -406,6 +407,18 @@ async function startServer() {
 
   app.post('/api/portal/action', async (req, res) => {
     const out = await handlePostPortalAction(req.body, { headers: req.headers });
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/boards/action', async (req, res) => {
+    const controller = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+    const out = await handlePostBoardAction(req.body, {
+      headers: req.headers,
+      signal: controller.signal,
+    });
     sendApiResponse(res, out);
   });
 

@@ -243,10 +243,12 @@ export interface LivePlatformSnapshot {
   };
   activeSection:
     | 'dashboard'
+    | 'brain'
     | 'funil'
     | 'hoje'
     | 'agenda'
     | 'lista'
+    | 'campanhas'
     | 'empresas'
     | 'comunicacao'
     | 'ai'

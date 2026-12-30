@@ -66,6 +66,7 @@ interface CommunicationCenterProps {
   authUser: AuthUser;
   organizationId?: string;
   leads: Lead[];
+  embeddedInBrain?: boolean;
 }
 
 const AGENT_NAMES: Record<AgentId, string> = {
@@ -92,6 +93,7 @@ export function CommunicationCenter({
   authUser,
   organizationId: propOrganizationId,
   leads,
+  embeddedInBrain = false,
 }: CommunicationCenterProps) {
   const organizationId =
     propOrganizationId ||
@@ -416,10 +418,16 @@ export function CommunicationCenter({
     return Array.from(map.values()).sort((a, b) => b.costUsd - a.costUsd);
   }, [snapshot]);
 
+  const WrapperTag = embeddedInBrain ? 'div' : 'main';
+
   return (
-    <main
+    <WrapperTag
       aria-label="Central de Comunicação"
-      className="mx-auto max-w-[1440px] px-4 pt-4 pb-24 sm:px-6 md:pb-10"
+      className={
+        embeddedInBrain
+          ? 'w-full'
+          : 'mx-auto max-w-[1440px] px-4 pt-4 pb-24 sm:px-6 md:pb-10'
+      }
     >
       {/* Cabeçalho e Isolamento de Produto */}
       <section className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 sm:p-5 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
@@ -2067,6 +2075,6 @@ export function CommunicationCenter({
           </section>
         </div>
       )}
-    </main>
+    </WrapperTag>
   );
 }

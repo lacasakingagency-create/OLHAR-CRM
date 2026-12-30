@@ -33,6 +33,7 @@ import {
   handlePostGoalsAction,
   handlePostPortalAction,
 } from '../goals/goalsRouter.js';
+import { handlePostBoardAction } from '../boards/boardsRouter.js';
 
 type HttpMethod = 'GET' | 'POST';
 type RouteQuery = Record<string, string | string[]>;
@@ -407,6 +408,13 @@ const API_ROUTES: Record<string, RouteDefinition> = {
     allowedMethods: 'POST',
     handle: ({ req, headers }) =>
       handlePostPortalAction(req.body, { headers }),
+  },
+
+  // --- ABIZMAR BOARD ---
+  '/api/boards/action': {
+    allowedMethods: 'POST',
+    handle: ({ req, headers, signal }) =>
+      handlePostBoardAction(req.body, { headers, signal }),
   },
 };
 

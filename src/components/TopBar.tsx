@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Bot,
+  Brain,
   Building2,
   Calendar,
   CalendarClock,
@@ -11,9 +12,11 @@ import {
   Globe,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   Menu,
   Phone,
   PhoneCall,
+  Plug,
   Plus,
   Settings,
   Target,
@@ -28,7 +31,7 @@ interface TopBarProps {
   view: ViewMode;
   onChangeView: (view: ViewMode) => void;
   onOpenNewLead: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (tab?: 'general' | 'integrations') => void;
   onOpenDialer: () => void;
   onLogout: () => void;
   onAvatarUpdated: (nextAvatarUrl: string | undefined) => void;
@@ -87,27 +90,23 @@ export function TopBar({
     { id: 'hoje', label: urgentCount > 0 ? `Hoje (${urgentCount})` : 'Hoje', icon: CalendarClock },
     { id: 'agenda', label: agendaCount > 0 ? `Agenda (${agendaCount})` : 'Agenda', icon: Calendar },
     { id: 'lista', label: 'Contactos', icon: Users },
+    { id: 'campanhas', label: 'Campanhas', icon: Megaphone },
     { id: 'empresas', label: 'Empresas / Filiais', icon: Building2 },
     { id: 'comunicacao', label: 'Comunicação', icon: PhoneCall },
     { id: 'ai', label: 'Agentes IA', icon: Bot },
     { id: 'metas', label: 'Metas e Faturamento', icon: Target },
     { id: 'relatorios', label: 'Relatórios', icon: FileBarChart2 },
     { id: 'portal', label: 'PORTAL', icon: Globe, show: isSuperAdmin },
-    { id: 'settings', label: 'Definições', icon: Settings },
   ];
 
-  const visibleNavItems = navItems.filter((item) => item.show !== false);
+  const visibleNavItems = navItems.filter(
+    (item) => item.show !== false && item.id !== 'ai' && item.id !== 'comunicacao',
+  );
 
-  // Botões centrais do header principal na ordem exata solicitada:
-  // PORTAL | Metas e Faturamento | Filial
-  const headerCenterIds: (ViewMode | 'settings')[] = ['portal', 'metas', 'empresas'];
-  const headerCenterItems = headerCenterIds
-    .map((id) => visibleNavItems.find((item) => item.id === id))
-    .filter((item): item is (typeof visibleNavItems)[number] => Boolean(item))
-    .map((item) => (item.id === 'empresas' ? { ...item, label: 'Filial' } : item));
-
-  const subheaderItems = visibleNavItems.filter(
-    (item) => !headerCenterIds.includes(item.id),
+  // Todos os módulos de navegação ficam centralizados no subheader;
+  // o header principal reserva o centro absoluto exclusivamente ao ABIZMAR BRAIN.
+  const subheaderItems = visibleNavItems.map((item) =>
+    item.id === 'empresas' ? { ...item, label: 'Filial' } : item,
   );
 
   const handleNavClick = (id: ViewMode | 'settings') => {
@@ -151,33 +150,41 @@ export function TopBar({
               </button>
             </div>
 
-            {/* Center Header Buttons: PORTAL | Metas e Faturamento | Filial */}
-            <nav
-              aria-label="Acesso principal"
-              className="hidden items-center justify-center gap-2 md:flex"
-            >
-              {headerCenterItems.map((item) => {
-                const Icon = item.icon;
-                const active = view === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleNavClick(item.id)}
-                    aria-current={active ? 'page' : undefined}
-                    aria-label={item.id === 'empresas' ? 'Empresas e Filiais' : item.label}
-                    className={`inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] ${
-                      active
-                        ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
-                        : 'text-[#6a381f]/90 hover:bg-[#efef94] hover:text-[#6a381f] dark:text-[#ffffb3]/90 dark:hover:bg-[#2f1b0f] dark:hover:text-[#ffffb3]'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
+            {/* Dead-Center Header Access: ABIZMAR BRAIN */}
+            <div className="flex items-center justify-center">
+              <button
+                type="button"
+                onClick={() => handleNavClick('brain')}
+                aria-current={
+                  view === 'brain' || view === 'ai' || view === 'comunicacao'
+                    ? 'page'
+                    : undefined
+                }
+                aria-label="Abrir ABIZMAR BRAIN — Central Inteligente"
+                className={`group relative inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2.5 overflow-hidden rounded-full border px-4 py-2 text-xs font-extrabold tracking-wide whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] sm:px-5 sm:text-sm dark:focus-visible:outline-[#ffffb3] ${
+                  view === 'brain' || view === 'ai' || view === 'comunicacao'
+                    ? 'border-[#6a381f] bg-[#6a381f] text-[#ffffb3] shadow-[0_6px_22px_rgba(106,56,31,0.35)] dark:border-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f] dark:shadow-[0_6px_22px_rgba(255,255,179,0.28)]'
+                    : 'border-[#6a381f]/35 bg-gradient-to-r from-[#f4f49e] via-[#ffffb3] to-[#f4f49e] text-[#6a381f] shadow-sm hover:border-[#6a381f]/65 dark:border-[#ffffb3]/35 dark:from-[#2f1b0f] dark:via-[#3a2213] dark:to-[#2f1b0f] dark:text-[#ffffb3] dark:hover:border-[#ffffb3]/65'
+                }`}
+              >
+                <span className="relative flex h-5 w-5 shrink-0 items-center justify-center">
+                  <Brain
+                    className="h-4.5 w-4.5 transition-transform duration-300 group-hover:scale-110"
+                    aria-hidden="true"
+                  />
+                </span>
+                <span className="hidden sm:inline">ABIZMAR BRAIN</span>
+                <span className="inline sm:hidden">BRAIN</span>
+                <span
+                  aria-hidden="true"
+                  title="Disponível"
+                  className="relative flex h-2.5 w-2.5 shrink-0"
+                >
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+                  <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                </span>
+              </button>
+            </div>
 
             {/* Primary CTA + Profile Button */}
             <div className="flex shrink-0 items-center justify-end gap-2.5">
@@ -263,12 +270,25 @@ export function TopBar({
                         role="menuitem"
                         onClick={() => {
                           setProfileOpen(false);
-                          onOpenSettings();
+                          onOpenSettings('general');
                         }}
                         className="flex min-h-[38px] w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
                       >
                         <Settings className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Definições e backup</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProfileOpen(false);
+                          onOpenSettings('integrations');
+                        }}
+                        className="flex min-h-[38px] w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+                      >
+                        <Plug className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Conectar ferramentas</span>
                       </button>
 
                       <button
@@ -330,7 +350,7 @@ export function TopBar({
           {[
             { id: 'dashboard' as ViewMode, label: 'Dash', icon: LayoutDashboard },
             { id: 'funil' as ViewMode, label: 'Funil', icon: Columns3 },
-            { id: 'hoje' as ViewMode, label: urgentCount > 0 ? `Hoje(${urgentCount})` : 'Hoje', icon: CalendarClock },
+            { id: 'brain' as ViewMode, label: 'BRAIN', icon: Brain },
             { id: 'metas' as ViewMode, label: 'Metas', icon: Target },
           ].map((m) => {
             const Icon = m.icon;

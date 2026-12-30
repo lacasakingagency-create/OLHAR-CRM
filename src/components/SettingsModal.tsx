@@ -1,20 +1,42 @@
-import { useEffect, useState } from 'react';
-import { LogOut, Plus, RefreshCw, Trash2, X } from 'lucide-react';
-import { AuthUser, CrmSettings } from '../types/crm';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Bot,
+  Calendar,
+  CheckCircle2,
+  ExternalLink,
+  LogOut,
+  Mail,
+  MessageCircle,
+  PhoneCall,
+  Plug,
+  Plus,
+  RefreshCw,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { AuthUser, CrmSettings, ViewMode } from '../types/crm';
 import {
   CURRENCY_OPTIONS,
   ExchangeRatesSnapshot,
   getConversionRate,
 } from '../utils/currencyConverter';
+import { fetchCommunicationState } from '../features/communication/services/communicationClient';
+import type { CommunicationIntegrationStatus } from '../features/communication/types/communication';
 
 interface SettingsModalProps {
   isOpen: boolean;
+  initialTab?: 'general' | 'integrations';
+  organizationId?: string;
   authUser: AuthUser | null;
   settings: CrmSettings;
   exchangeRates: ExchangeRatesSnapshot;
   refreshingRates: boolean;
   onRefreshRates: () => void;
   onClose: () => void;
+  onNavigateView?: (view: ViewMode) => void;
   onUpdateSettings: (
     next: CrmSettings,
     feedbackMessage?: string,
@@ -27,16 +49,23 @@ interface SettingsModalProps {
 
 export function SettingsModal({
   isOpen,
+  initialTab = 'general',
+  organizationId,
   authUser,
   settings,
   exchangeRates,
   refreshingRates,
   onRefreshRates,
   onClose,
+  onNavigateView,
   onUpdateSettings,
   onChangeCurrencyRealtime,
   onLogout,
 }: SettingsModalProps) {
+  const [activeTab, setActiveTab] = useState<'general' | 'integrations'>(initialTab);
+  const [integrationStatus, setIntegrationStatus] =
+    useState<CommunicationIntegrationStatus | null>(null);
+  const [checkingIntegrations, setCheckingIntegrations] = useState(false);
   const [sellerName, setSellerName] = useState(settings.sellerName);
   const [whatsappTemplate, setWhatsappTemplate] = useState(
     settings.whatsappTemplate,
@@ -50,8 +79,25 @@ export function SettingsModal({
   } | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const refreshIntegrationStatus = useCallback(async () => {
+    if (!organizationId || !authUser?.id) return;
+    setCheckingIntegrations(true);
+    try {
+      const snap = await fetchCommunicationState({
+        organizationId,
+        userId: authUser.id,
+      });
+      setIntegrationStatus(snap.integrationStatus || null);
+    } catch {
+      setIntegrationStatus(null);
+    } finally {
+      setCheckingIntegrations(false);
+    }
+  }, [organizationId, authUser?.id]);
+
   useEffect(() => {
     if (!isOpen) return;
+    setActiveTab(initialTab);
     setSellerName(settings.sellerName);
     setWhatsappTemplate(settings.whatsappTemplate);
     setCurrencySymbol(settings.currencySymbol);
@@ -59,8 +105,11 @@ export function SettingsModal({
     setNewProduct('');
     setProductStatus(null);
     setSaving(false);
+    if (initialTab === 'integrations') {
+      void refreshIntegrationStatus();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen]);
+  }, [isOpen, initialTab]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -195,6 +244,114 @@ export function SettingsModal({
     { hour: '2-digit', minute: '2-digit' },
   );
 
+  const toolCards: {
+    id: string;
+    name: string;
+    category: string;
+    description: string;
+    configured: boolean;
+    statusLabel: string;
+    icon: typeof MessageCircle;
+    actionLabel?: string;
+    actionView?: ViewMode;
+    detail?: string;
+  }[] = [
+    {
+      id: 'whatsapp',
+      name: 'WhatsApp Business Cloud API',
+      category: 'Mensagens & Atendimento',
+      description:
+        'Tokens, webhook central e números empresariais geridos exclusivamente no servidor.',
+      configured: Boolean(integrationStatus?.twilioWhatsappConfigured),
+      statusLabel: integrationStatus?.twilioWhatsappConfigured
+        ? 'Configurada'
+        : 'Não configurada',
+      icon: MessageCircle,
+      actionLabel: 'Abrir Comunicação',
+      actionView: 'comunicacao',
+      detail: integrationStatus?.configuredWhatsappNumber,
+    },
+    {
+      id: 'gmail',
+      name: 'Gmail (Google OAuth)',
+      category: 'Email Institucional',
+      description:
+        'Configuração central OAuth para sincronização de emails das escolas autorizadas.',
+      configured: false,
+      statusLabel: 'OAuth não concluído',
+      icon: Mail,
+    },
+    {
+      id: 'calendar',
+      name: 'Google Calendar (OAuth)',
+      category: 'Agenda & Visitas',
+      description:
+        'Sincronização opcional de visitas e reuniões; agenda interna do CRM ativa.',
+      configured: false,
+      statusLabel: 'Não conectado',
+      icon: Calendar,
+      actionLabel: 'Abrir Agenda',
+      actionView: 'agenda',
+    },
+    {
+      id: 'twilio_voice',
+      name: 'Telefonia (SIP / VoIP) da Twilio',
+      category: 'Voz & Chamadas',
+      description:
+        'Fornecedor de voz, receção/envio de chamadas e encaminhamento comercial.',
+      configured: Boolean(integrationStatus?.twilioVoiceConfigured),
+      statusLabel: integrationStatus?.twilioVoiceConfigured
+        ? 'Configurada'
+        : 'Não configurada',
+      icon: PhoneCall,
+      actionLabel: 'Abrir Comunicação',
+      actionView: 'comunicacao',
+      detail: integrationStatus?.configuredVoiceNumber,
+    },
+    {
+      id: 'gemini',
+      name: 'Google Gemini AI',
+      category: 'Inteligência Artificial',
+      description:
+        'Motor de IA via proxy seguro /api/ai sem exposição de chaves no navegador.',
+      configured: Boolean(integrationStatus?.geminiFallbackConfigured),
+      statusLabel: integrationStatus?.geminiFallbackConfigured
+        ? 'Configurado'
+        : 'Não configurado',
+      icon: Sparkles,
+      actionLabel: 'Abrir Agentes IA',
+      actionView: 'ai',
+    },
+    {
+      id: 'claude',
+      name: 'Anthropic Claude',
+      category: 'Inteligência Artificial',
+      description:
+        'Provedor alternativo opcional para redação e análise comercial no backend.',
+      configured: Boolean(integrationStatus?.claudeApiConfigured),
+      statusLabel: integrationStatus?.claudeApiConfigured
+        ? 'Configurado'
+        : 'Não configurado',
+      icon: Bot,
+      actionLabel: 'Abrir Agentes IA',
+      actionView: 'ai',
+    },
+    {
+      id: 'openai',
+      name: 'OpenAI',
+      category: 'Inteligência Artificial',
+      description:
+        'Provedor alternativo opcional via proxy seguro no backend.',
+      configured: Boolean(integrationStatus?.openaiApiConfigured),
+      statusLabel: integrationStatus?.openaiApiConfigured
+        ? 'Configurado'
+        : 'Não configurado',
+      icon: Bot,
+      actionLabel: 'Abrir Agentes IA',
+      actionView: 'ai',
+    },
+  ];
+
   return (
     <div
       role="dialog"
@@ -205,10 +362,14 @@ export function SettingsModal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[92dvh] w-full max-w-[560px] flex-col overflow-hidden rounded-t-2xl border border-[#6a381f]/25 bg-[#ffffb3] shadow-2xl md:rounded-2xl dark:border-[#ffffb3]/25 dark:bg-[#24140b]">
+      <div
+        className={`flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-[#6a381f]/25 bg-[#ffffb3] shadow-2xl transition-all md:rounded-2xl dark:border-[#ffffb3]/25 dark:bg-[#24140b] ${
+          activeTab === 'integrations' ? 'max-w-[780px]' : 'max-w-[580px]'
+        }`}
+      >
         <div className="flex items-center justify-between border-b border-[#6a381f]/20 px-5 py-4 dark:border-[#ffffb3]/20">
           <h2 className="font-display text-lg font-extrabold text-[#6a381f] dark:text-[#ffffb3]">
-            Definições do CRM
+            Definições do Perfil &amp; CRM
           </h2>
           <button
             type="button"
@@ -220,6 +381,151 @@ export function SettingsModal({
           </button>
         </div>
 
+        {/* Navigation Tabs inside Settings: Geral | Conectar ferramentas */}
+        <div
+          role="tablist"
+          aria-label="Secções das definições"
+          className="flex items-center gap-2 border-b border-[#6a381f]/15 bg-[#f9f8a4]/70 px-5 py-2.5 dark:border-[#ffffb3]/15 dark:bg-[#1a0e08]/70"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'general'}
+            onClick={() => setActiveTab('general')}
+            className={`inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg px-3.5 text-xs font-bold transition-colors ${
+              activeTab === 'general'
+                ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                : 'text-[#6a381f]/80 hover:bg-[#f4f49e] dark:text-[#ffffb3]/80 dark:hover:bg-[#2f1b0f]'
+            }`}
+          >
+            <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Definições gerais</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'integrations'}
+            onClick={() => {
+              setActiveTab('integrations');
+              void refreshIntegrationStatus();
+            }}
+            className={`inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg px-3.5 text-xs font-bold transition-colors ${
+              activeTab === 'integrations'
+                ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                : 'text-[#6a381f]/80 hover:bg-[#f4f49e] dark:text-[#ffffb3]/80 dark:hover:bg-[#2f1b0f]'
+            }`}
+          >
+            <Plug className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Conectar ferramentas</span>
+          </button>
+        </div>
+
+        {activeTab === 'integrations' ? (
+          <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 pb-[calc(20px+env(safe-area-inset-bottom,0px))]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#6a381f]/20 bg-[#f4f49e]/65 px-3.5 py-2.5 text-xs dark:border-[#ffffb3]/20 dark:bg-[#1a0e08]">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  Credenciais e tokens são geridos exclusivamente no servidor seguro (sem exposição de chaves no navegador).
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={checkingIntegrations}
+                onClick={() => {
+                  void refreshIntegrationStatus();
+                }}
+                className="inline-flex min-h-[32px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-2.5 text-[11px] font-bold hover:bg-[#eae88e] disabled:opacity-50 dark:border-[#ffffb3]/25 dark:bg-[#24140b] dark:hover:bg-[#2f1b0f]"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${checkingIntegrations ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>Verificar estado</span>
+              </button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              {toolCards.map((tool) => {
+                const Icon = tool.icon;
+                return (
+                  <article
+                    key={tool.id}
+                    className="flex flex-col justify-between rounded-xl border border-[#6a381f]/20 bg-[#f9f8a4]/65 p-4 dark:border-[#ffffb3]/20 dark:bg-[#1a0e08]"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#6a381f]/12 text-[#6a381f] dark:bg-[#ffffb3]/12 dark:text-[#ffffb3]">
+                            <Icon className="h-4.5 w-4.5" aria-hidden="true" />
+                          </span>
+                          <div>
+                            <h3 className="text-sm font-extrabold leading-tight text-[#6a381f] dark:text-[#ffffb3]">
+                              {tool.name}
+                            </h3>
+                            <p className="text-[11px] font-medium text-[#6a381f]/70 dark:text-[#ffffb3]/70">
+                              {tool.category}
+                            </p>
+                          </div>
+                        </div>
+
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                            tool.configured
+                              ? 'bg-[#E2F4EC] text-[#166534] dark:bg-[#14352A] dark:text-[#4CC38A]'
+                              : 'bg-[#FDEADF] text-[#9A3412] dark:bg-[#3A2316] dark:text-[#FED7AA]'
+                          }`}
+                        >
+                          {tool.configured && (
+                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                          )}
+                          {tool.statusLabel}
+                        </span>
+                      </div>
+
+                      <p className="mt-2.5 text-xs leading-relaxed text-[#6a381f]/85 dark:text-[#ffffb3]/85">
+                        {tool.description}
+                      </p>
+
+                      {tool.detail && (
+                        <p className="mt-1.5 font-mono-num text-[11px] font-semibold text-[#15803D] dark:text-[#4CC38A]">
+                          Número ativo: {tool.detail}
+                        </p>
+                      )}
+                    </div>
+
+                    {tool.actionView && onNavigateView && (
+                      <div className="mt-3 border-t border-[#6a381f]/12 pt-2.5 dark:border-[#ffffb3]/12">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onNavigateView(tool.actionView!);
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-bold text-[#6a381f] underline-offset-2 hover:underline dark:text-[#ffffb3]"
+                        >
+                          <span>{tool.actionLabel}</span>
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-end border-t border-[#6a381f]/15 pt-3 dark:border-[#ffffb3]/15">
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[40px] cursor-pointer rounded-lg bg-[#6a381f] px-5 text-xs font-bold text-[#ffffb3] hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f]"
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        ) : (
         <form
           onSubmit={handleSave}
           className="flex-1 space-y-5 overflow-y-auto px-5 py-4 pb-[calc(20px+env(safe-area-inset-bottom,0px))]"
@@ -412,6 +718,7 @@ export function SettingsModal({
             </div>
           </div>
         </form>
+        )}
       </div>
     </div>
   );

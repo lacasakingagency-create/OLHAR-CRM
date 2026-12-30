@@ -19,7 +19,8 @@ export type RealtimeTableName =
   | 'communication_messages'
   | 'communication_calls'
   | 'communication_handoffs'
-  | 'autonomous_missions';
+  | 'autonomous_missions'
+  | 'abizmar_boards';
 
 export type RealtimeEventType = 'INSERT' | 'UPDATE' | 'DELETE';
 

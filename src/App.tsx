@@ -14,15 +14,15 @@ import { Toolbar } from './components/Toolbar';
 import { TopBar } from './components/TopBar';
 import { loadStoredAvatar } from './components/ProfileAvatarModal';
 import { TelefoniaIntegradaDrawer } from './components/TelefoniaIntegradaDrawer';
+import { CampanhasView } from './components/CampanhasView';
 import { DEFAULT_SETTINGS, STAGES } from './data/initialData';
 import {
   BootstrapExecutionResult,
   findExistingOlharOrganization,
   isBootstrapOwner,
 } from './features/admin/olharBootstrap';
-import { AiWorkspace } from './features/ai/components/AiWorkspace';
+import { AbizmarBrainWorkspace } from './components/AbizmarBrainWorkspace';
 import { CrmAiMutation } from './features/ai/types/ai';
-import { CommunicationCenter } from './features/communication/components/CommunicationCenter';
 import { EnterpriseCenter } from './features/enterprise/components/EnterpriseCenter';
 import { fetchEnterpriseStructure } from './features/enterprise/services/enterpriseClient';
 import { GoalsAndBillingCenter } from './features/goals/components/GoalsAndBillingCenter';
@@ -100,6 +100,7 @@ export default function App() {
   const [newLeadOpen, setNewLeadOpen] = useState(false);
   const [newLeadStage, setNewLeadStage] = useState<Stage>('Novo lead');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'integrations'>('general');
   const [dialerOpen, setDialerOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [crmLoading, setCrmLoading] = useState(false);
@@ -1313,7 +1314,10 @@ export default function App() {
         view={view}
         onChangeView={setView}
         onOpenNewLead={() => handleOpenNewLead('Novo lead')}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={(tab) => {
+          setSettingsInitialTab(tab || 'general');
+          setSettingsOpen(true);
+        }}
         onOpenDialer={() => setDialerOpen(true)}
         onLogout={handleLogout}
         onAvatarUpdated={(nextAvatarUrl) => {
@@ -1476,25 +1480,39 @@ export default function App() {
         />
       )}
 
-      {view === 'comunicacao' && (
-        <CommunicationCenter
+      {(view === 'brain' || view === 'ai' || view === 'comunicacao') && (
+        <AbizmarBrainWorkspace
           authUser={authUser}
-          organizationId={activeOrg?.id}
-          leads={leads}
-        />
-      )}
-
-      {view === 'ai' && (
-        <AiWorkspace
-          authUser={authUser}
-          organizationId={activeOrg?.id}
+          activeOrg={activeOrg}
           leads={leads}
           settings={settings}
-          activeView={view}
+          enterpriseStructure={enterpriseStructure}
           isSupabaseClientConfigured={isSupabaseConfigured}
+          initialSection={
+            view === 'comunicacao'
+              ? 'communication'
+              : view === 'ai'
+                ? 'agents'
+                : 'chat'
+          }
+          onSelectLead={setSelectedLeadId}
+          onCreateLead={handleCreateLead}
           onApplyCrmMutations={(mutations) => {
             void handleApplyCrmMutations(mutations);
           }}
+          onOpenConnectTools={() => {
+            setSettingsInitialTab('integrations');
+            setSettingsOpen(true);
+          }}
+          onNavigateView={setView}
+        />
+      )}
+
+      {view === 'campanhas' && (
+        <CampanhasView
+          leads={leads}
+          settings={settings}
+          storageScope={activeOrg?.id || authUser.id}
         />
       )}
 
@@ -1569,6 +1587,8 @@ export default function App() {
 
       <SettingsModal
         isOpen={settingsOpen}
+        initialTab={settingsInitialTab}
+        organizationId={activeOrg?.id}
         authUser={authUser}
         settings={settings}
         exchangeRates={exchangeRates}
@@ -1577,6 +1597,7 @@ export default function App() {
           void handleRefreshRates();
         }}
         onClose={() => setSettingsOpen(false)}
+        onNavigateView={setView}
         onUpdateSettings={(next, feedbackMessage) =>
           persistSettingsImmediately(next, feedbackMessage)
         }
@@ -1589,6 +1610,7 @@ export default function App() {
       <TelefoniaIntegradaDrawer
         isOpen={dialerOpen}
         onClose={() => setDialerOpen(false)}
+        onRequestOpen={() => setDialerOpen(true)}
         leads={leads}
         storageScope={activeOrg?.id || authUser.id}
         onLogCallToCrm={async (leadId, result, callNote) => {

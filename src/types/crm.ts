@@ -115,10 +115,12 @@ export interface CrmAppointment {
 
 export type ViewMode =
   | 'dashboard'
+  | 'brain'
   | 'funil'
   | 'hoje'
   | 'agenda'
   | 'lista'
+  | 'campanhas'
   | 'empresas'
   | 'comunicacao'
   | 'ai'
