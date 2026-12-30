@@ -100,11 +100,11 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     <div className="flex min-h-dvh flex-col items-center justify-center bg-[#f4f49e] px-4 py-8 text-[#6a381f] dark:bg-[#1a0e08] dark:text-[#ffffb3]">
       <div className="w-full max-w-[400px]">
         <div className="mb-6 flex justify-center">
-          <div className="inline-flex items-center justify-center rounded-2xl border border-[#6a381f]/25 bg-[#a88154] px-6 py-3 shadow-sm dark:border-[#ffffb3]/25 dark:bg-[#a88154]">
+          <div className="inline-flex items-center justify-center rounded-2xl border border-[#6a381f]/25 bg-[#a88154] px-5 py-3 shadow-sm dark:border-[#ffffb3]/25 dark:bg-[#a88154]">
             <img
-              src="/assets/aistudio/Logo_THEONE_com_seta_ascendente_162b4670.png"
-              alt="The One"
-              className="h-20 w-auto object-contain sm:h-24"
+              src="/assets/aistudio/Log_tipo_abizmar_com_estrela_e__rbita_25ac3cca.png"
+              alt="Abizmar"
+              className="h-16 w-auto object-contain sm:h-20"
             />
           </div>
         </div>
@@ -119,7 +119,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 </h1>
               </div>
               <p className="text-xs leading-relaxed text-[#6a381f]/85 dark:text-[#ffffb3]/85">
-                O The One utiliza exclusivamente PostgreSQL e Supabase Auth
+                O Abizmar utiliza exclusivamente PostgreSQL e Supabase Auth
                 como fonte única de verdade. Não existe autenticação ou base de
                 dados local simulada.
               </p>

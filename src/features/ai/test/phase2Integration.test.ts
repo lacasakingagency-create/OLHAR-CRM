@@ -271,7 +271,7 @@ test('P2-1. Orquestrador trata pedidos ambíguos, contraditórios e isolamento d
     { repo, provider: partialFailProvider },
   );
   assert.equal(partialRes.assistantMessage.status, 'completed');
-  assert.match(partialRes.assistantMessage.content, /The One Vendas/);
+  assert.match(partialRes.assistantMessage.content, /Abizmar Vendas/);
   assert.match(
     partialRes.assistantMessage.content,
     /Especialista indispon[ií]vel nesta execu[çc][aã]o/,

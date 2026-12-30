@@ -12,6 +12,8 @@ import { TodayAgendaView } from './components/TodayAgendaView';
 import { TodaySummary } from './components/TodaySummary';
 import { Toolbar } from './components/Toolbar';
 import { TopBar } from './components/TopBar';
+import { loadStoredAvatar } from './components/ProfileAvatarModal';
+import { TelefoniaIntegradaDrawer } from './components/TelefoniaIntegradaDrawer';
 import { DEFAULT_SETTINGS, STAGES } from './data/initialData';
 import {
   BootstrapExecutionResult,
@@ -98,6 +100,7 @@ export default function App() {
   const [newLeadOpen, setNewLeadOpen] = useState(false);
   const [newLeadStage, setNewLeadStage] = useState<Stage>('Novo lead');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [dialerOpen, setDialerOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [crmLoading, setCrmLoading] = useState(false);
   const [crmError, setCrmError] = useState<string | null>(null);
@@ -142,12 +145,17 @@ export default function App() {
     supabase.auth.getSession().then(({ data }) => {
       const u = data.session?.user;
       if (u) {
+        const metaAvatar =
+          typeof u.user_metadata?.avatar_url === 'string' && u.user_metadata.avatar_url.trim().length > 0
+            ? u.user_metadata.avatar_url
+            : undefined;
         setAuthUser({
           id: u.id,
           name:
             (u.user_metadata?.full_name as string) ||
             (u.email ? u.email.split('@')[0] : 'Utilizador'),
           identifier: u.email || u.id,
+          avatarUrl: metaAvatar || loadStoredAvatar(u.id),
           createdAt: Date.now(),
         });
       }
@@ -156,12 +164,17 @@ export default function App() {
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
       const u = session?.user;
       if (u) {
+        const metaAvatar =
+          typeof u.user_metadata?.avatar_url === 'string' && u.user_metadata.avatar_url.trim().length > 0
+            ? u.user_metadata.avatar_url
+            : undefined;
         setAuthUser({
           id: u.id,
           name:
             (u.user_metadata?.full_name as string) ||
             (u.email ? u.email.split('@')[0] : 'Utilizador'),
           identifier: u.email || u.id,
+          avatarUrl: metaAvatar || loadStoredAvatar(u.id),
           createdAt: Date.now(),
         });
       } else {
@@ -1126,7 +1139,10 @@ export default function App() {
   };
 
   const handleAuthenticated = (user: AuthUser) => {
-    setAuthUser(user);
+    setAuthUser({
+      ...user,
+      avatarUrl: user.avatarUrl || loadStoredAvatar(user.id),
+    });
     if (user.name) {
       setSettings((prev) => ({ ...prev, sellerName: user.name }));
     }
@@ -1173,8 +1189,8 @@ export default function App() {
       await syncRemoteCrmState(authUser.id, result.organizationId);
       setToast(
         result.alreadyExists
-          ? 'Organização The One selecionada como organização ativa.'
-          : 'Organização The One criada e selecionada como organização ativa.',
+          ? 'Organização Abizmar selecionada como organização ativa.'
+          : 'Organização Abizmar criada e selecionada como organização ativa.',
       );
     } else if (result.error) {
       setToast(result.error);
@@ -1298,7 +1314,11 @@ export default function App() {
         onChangeView={setView}
         onOpenNewLead={() => handleOpenNewLead('Novo lead')}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenDialer={() => setDialerOpen(true)}
         onLogout={handleLogout}
+        onAvatarUpdated={(nextAvatarUrl) => {
+          setAuthUser((prev) => (prev ? { ...prev, avatarUrl: nextAvatarUrl } : prev));
+        }}
         authUser={authUser}
         urgentCount={urgentCount}
         agendaCount={agendaCount}
@@ -1493,6 +1513,11 @@ export default function App() {
           authUser={authUser}
           organizationId={activeOrg?.id}
           settings={settings}
+          exchangeRates={exchangeRates}
+          refreshingRates={refreshingRates}
+          onRefreshRates={() => {
+            void handleRefreshRates();
+          }}
         />
       )}
 
@@ -1559,6 +1584,17 @@ export default function App() {
           handleChangeCurrencyRealtime(nextCurrency)
         }
         onLogout={handleLogout}
+      />
+
+      <TelefoniaIntegradaDrawer
+        isOpen={dialerOpen}
+        onClose={() => setDialerOpen(false)}
+        leads={leads}
+        storageScope={activeOrg?.id || authUser.id}
+        onLogCallToCrm={async (leadId, result, callNote) => {
+          const res = await handleLogContact(leadId, 'Chamada', result, callNote, null);
+          return { ok: res.ok, error: res.error };
+        }}
       />
 
       {toast && (

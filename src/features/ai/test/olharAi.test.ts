@@ -124,8 +124,8 @@ test('3. Colaboração entre 2 agentes (Vendas + Atendimento) via Orquestrador',
   assert.ok(res.assistantMessage.participatingAgents.includes('olhar-sales'));
   assert.ok(res.assistantMessage.participatingAgents.includes('olhar-support'));
   assert.equal(res.assistantMessage.specialistOutputs?.length, 2);
-  assert.match(res.assistantMessage.content, /The One Vendas/);
-  assert.match(res.assistantMessage.content, /The One Atendimento/);
+  assert.match(res.assistantMessage.content, /Abizmar Vendas/);
+  assert.match(res.assistantMessage.content, /Abizmar Atendimento/);
 });
 
 test('4. Colaboração entre 3+ agentes (Vendas + Marketing + Financeiro + Gestão)', async () => {
@@ -548,12 +548,12 @@ test('12. Canal de voz persiste inputChannel, audita execução e valida rotas d
 });
 
 test('13. Limpeza e segmentação de texto Markdown para leitura em voz natural', () => {
-  const raw = '### The One Vendas\n- **Prioridade**: 2 leads | Seguimento imediato.\n```ts\nconst x = 1;\n```';
+  const raw = '### Abizmar Vendas\n- **Prioridade**: 2 leads | Seguimento imediato.\n```ts\nconst x = 1;\n```';
   const cleaned = cleanMarkdownForSpeech(raw);
   assert.ok(!cleaned.includes('###'));
   assert.ok(!cleaned.includes('**'));
   assert.ok(!cleaned.includes('const x'));
-  assert.match(cleaned, /The One Vendas/);
+  assert.match(cleaned, /Abizmar Vendas/);
 
   const longText = `${'Frase comercial curta para leitura clara. '.repeat(8)}`;
   const chunks = splitTextIntoSpeechChunks(longText, 120);

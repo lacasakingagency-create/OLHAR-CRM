@@ -24,6 +24,7 @@ export interface AuthUser {
   id: string;
   name: string;
   identifier: string;
+  avatarUrl?: string;
   createdAt: number;
   activeOrganizationId?: string;
 }

@@ -39,7 +39,7 @@ export function evaluateAgentExecutionPolicy(params: {
     return {
       allowed: false,
       code: 'POLICY_CHAT_DISABLED',
-      reason: 'O chat The One AI está desativado nas políticas desta organização.',
+      reason: 'O chat Abizmar AI está desativado nas políticas desta organização.',
     };
   }
 
@@ -47,7 +47,7 @@ export function evaluateAgentExecutionPolicy(params: {
     return {
       allowed: false,
       code: 'ROLE_DENIED',
-      reason: 'Utilizadores com papel "viewer" têm acesso apenas de leitura ao CRM e não podem acionar agentes The One AI.',
+      reason: 'Utilizadores com papel "viewer" têm acesso apenas de leitura ao CRM e não podem acionar agentes Abizmar AI.',
     };
   }
 
@@ -81,7 +81,7 @@ export function evaluateAgentExecutionPolicy(params: {
       allowed: false,
       code: 'EXTERNAL_ACTION_BLOCKED',
       reason:
-        'Ação externa automática bloqueada: nesta fase o The One AI apenas analisa dados e prepara rascunhos/guiões em modo manual ou assistido, sem enviar emails, WhatsApp ou realizar chamadas automaticamente.',
+        'Ação externa automática bloqueada: nesta fase o Abizmar AI apenas analisa dados e prepara rascunhos/guiões em modo manual ou assistido, sem enviar emails, WhatsApp ou realizar chamadas automaticamente.',
     };
   }
 
@@ -90,7 +90,7 @@ export function evaluateAgentExecutionPolicy(params: {
       allowed: false,
       code: 'EXTERNAL_ACTION_BLOCKED',
       reason:
-        'Operação recusada: o The One Financeiro e os restantes agentes não estão autorizados a alterar registos contabilísticos ou financeiros.',
+        'Operação recusada: o Abizmar Financeiro e os restantes agentes não estão autorizados a alterar registos contabilísticos ou financeiros.',
     };
   }
 

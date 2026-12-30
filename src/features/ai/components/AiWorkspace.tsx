@@ -395,7 +395,7 @@ export function AiWorkspace({
     platformSnapshotRef.current = platformSnapshot;
   }, [platformSnapshot]);
 
-  // Sincronização em tempo real do estado completo da plataforma para o servidor The One AI
+  // Sincronização em tempo real do estado completo da plataforma para o servidor Abizmar AI
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void syncAiPlatformSnapshot({
@@ -432,7 +432,7 @@ export function AiWorkspace({
         setErrorMsg(
           err instanceof Error
             ? err.message
-            : 'Falha ao carregar o workspace The One AI.',
+            : 'Falha ao carregar o workspace Abizmar AI.',
         );
       } finally {
         setLoadingInit(false);
@@ -848,7 +848,7 @@ export function AiWorkspace({
         setErrorMsg(
           err instanceof Error
             ? err.message
-            : 'Erro ao processar mensagem no The One AI.',
+            : 'Erro ao processar mensagem no Abizmar AI.',
         );
       }
     } finally {
@@ -864,15 +864,15 @@ export function AiWorkspace({
 
   return (
     <main
-      aria-label="Workspace The One AI"
+      aria-label="Workspace Abizmar AI"
       className="mx-auto max-w-[1440px] px-4 pt-4 pb-24 sm:px-6 md:pb-10"
     >
-      {/* Cabeçalho The One AI — apenas botões ampliados e centralizados */}
+      {/* Cabeçalho Abizmar AI — apenas botões ampliados e centralizados */}
       <section className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 sm:p-5 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
         <div className="flex items-center justify-center">
           <div
             role="tablist"
-            aria-label="Secções do The One AI"
+            aria-label="Secções do Abizmar AI"
             className="flex flex-wrap items-center justify-center gap-2 rounded-xl bg-[#f4f49e] p-1.5 dark:bg-[#1a0e08]"
           >
             {(
@@ -913,7 +913,7 @@ export function AiWorkspace({
 
       {loadingInit ? (
         <div className="mt-4 rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-8 text-center text-sm text-[#6a381f]/75 dark:border-[#ffffb3]/20 dark:bg-[#24140b] dark:text-[#ffffb3]/75">
-          A inicializar os nove agentes The One AI em tempo real...
+          A inicializar os nove agentes Abizmar AI em tempo real...
         </div>
       ) : tab === 'agents' ? (
         <section aria-label="Painel dos nove agentes" className="mt-4">
@@ -993,7 +993,7 @@ export function AiWorkspace({
                   Estrutura da Base de Dados ({supabaseActive ? 'Supabase PostgreSQL Ativo' : 'Schema SQL Preparado'})
                 </h3>
                 <p className="mt-1 text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
-                  Tabelas conhecidas pelo The One AI para consulta e rastreio de CRM, contactos, agenda e agentes:
+                  Tabelas conhecidas pelo Abizmar AI para consulta e rastreio de CRM, contactos, agenda e agentes:
                 </p>
                 <p className="mt-2 font-mono-num text-xs leading-relaxed text-[#6a381f] dark:text-[#ffffb3]">
                   {contextData.supabaseReadyTables.join(' · ')}
@@ -1073,7 +1073,7 @@ export function AiWorkspace({
           {/* Painel de Chat ou Modo Voz */}
           {voiceModeOpen ? (
             <VoiceModePanel
-              agentName={activeAgent?.name || 'The One Orquestrador'}
+              agentName={activeAgent?.name || 'Abizmar Orquestrador'}
               agentSpecialty={activeAgent?.specialty || 'Coordenação'}
               organizationId={organizationId}
               userId={userId}
@@ -1185,7 +1185,7 @@ export function AiWorkspace({
                   </label>
                   <select
                     id="ai-language-select"
-                    aria-label="Idioma do The One AI"
+                    aria-label="Idioma do Abizmar AI"
                     value={selectedLanguage}
                     onChange={(e) =>
                       setSelectedLanguage(e.target.value as AiLanguage)
@@ -1237,7 +1237,7 @@ export function AiWorkspace({
                       aria-hidden="true"
                     />
                     <h2 className="font-display mt-3 text-base font-bold text-[#6a381f] dark:text-[#ffffb3]">
-                      {activeAgent?.name || 'The One Orquestrador'}
+                      {activeAgent?.name || 'Abizmar Orquestrador'}
                     </h2>
                     <p className="mt-1 max-w-lg text-xs leading-relaxed text-[#6a381f]/75 dark:text-[#ffffb3]/75">
                       {activeAgent?.description}
@@ -1461,7 +1461,7 @@ export function AiWorkspace({
                               aria-hidden="true"
                             />
                             <span>
-                              The One AI a analisar a plataforma e a base de dados...
+                              Abizmar AI a analisar a plataforma e a base de dados...
                             </span>
                           </span>
                         </div>
@@ -1642,8 +1642,8 @@ export function AiWorkspace({
                         void handleSend(e);
                       }
                     }}
-                    placeholder={`Escreva, anexe ou fale com ${activeAgent?.name || 'The One AI'}...`}
-                    aria-label="Mensagem para o The One AI"
+                    placeholder={`Escreva, anexe ou fale com ${activeAgent?.name || 'Abizmar AI'}...`}
+                    aria-label="Mensagem para o Abizmar AI"
                     className="min-w-[200px] flex-1 rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 py-2 text-sm text-[#6a381f] placeholder:text-[#6a381f]/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3] dark:placeholder:text-[#ffffb3]/45"
                   />
 

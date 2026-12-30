@@ -69,15 +69,15 @@ interface CommunicationCenterProps {
 }
 
 const AGENT_NAMES: Record<AgentId, string> = {
-  'olhar-orchestrator': 'The One Orquestrador',
-  'olhar-sales': 'The One Vendas',
-  'olhar-marketing': 'The One Marketing',
-  'olhar-support': 'The One Atendimento',
-  'olhar-finance': 'The One Financeiro',
-  'olhar-intelligence': 'The One Inteligência',
-  'olhar-management': 'The One Gestão',
-  'olhar-prospecting': 'The One Prospecção',
-  'olhar-automation': 'The One Automação',
+  'olhar-orchestrator': 'Abizmar Orquestrador',
+  'olhar-sales': 'Abizmar Vendas',
+  'olhar-marketing': 'Abizmar Marketing',
+  'olhar-support': 'Abizmar Atendimento',
+  'olhar-finance': 'Abizmar Financeiro',
+  'olhar-intelligence': 'Abizmar Inteligência',
+  'olhar-management': 'Abizmar Gestão',
+  'olhar-prospecting': 'Abizmar Prospecção',
+  'olhar-automation': 'Abizmar Automação',
 };
 
 const LANGUAGE_LABELS: { id: CommLanguage; label: string }[] = [
@@ -646,7 +646,7 @@ export function CommunicationCenter({
               </h2>
               {filteredConversations.length === 0 ? (
                 <p className="mt-2 text-xs text-[#6a381f]/70 dark:text-[#ffffb3]/70">
-                  Nenhuma conversa WhatsApp registada para The One.
+                  Nenhuma conversa WhatsApp registada para Abizmar.
                 </p>
               ) : (
                 <ul className="mt-3 space-y-2">
@@ -1757,7 +1757,7 @@ export function CommunicationCenter({
           <div className="space-y-4">
             <section className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 text-xs dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
               <h2 className="font-display text-sm font-bold text-[#6a381f] dark:text-[#ffffb3]">
-                Orçamento diário & número de transferência humana (The One)
+                Orçamento diário & número de transferência humana (Abizmar)
               </h2>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
                 <div>
@@ -2003,12 +2003,12 @@ export function CommunicationCenter({
                       isActive: true,
                     });
                     setChnPhone('');
-                    setFeedback({ type: 'ok', text: `Número associado exclusivamente a The One.` });
+                    setFeedback({ type: 'ok', text: `Número associado exclusivamente a Abizmar.` });
                   })
                 }
                 className="mt-2 min-h-[34px] cursor-pointer rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-3 text-xs font-semibold text-[#6a381f] disabled:opacity-50 dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
               >
-                Associar número Twilio a The One
+                Associar número Twilio a Abizmar
               </button>
             </section>
           </div>
@@ -2021,7 +2021,7 @@ export function CommunicationCenter({
           <section className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-sm font-bold text-[#6a381f] dark:text-[#ffffb3]">
-                Consumo e custos estimados por agente (The One)
+                Consumo e custos estimados por agente (Abizmar)
               </h2>
               <span className="font-mono-num inline-flex items-center gap-1 text-xs font-semibold text-[#6a381f]/80 dark:text-[#ffffb3]/80">
                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />

@@ -279,7 +279,7 @@ export class AiCommunicationEngine {
 
     const crmText = crmContext.found
       ? [
-          `Cliente identificado no CRM (The One):`,
+          `Cliente identificado no CRM (Abizmar):`,
           `- Nome da empresa/lead: ${crmContext.clientName}`,
           `- Contacto: ${crmContext.contactName}`,
           `- Etapa: ${crmContext.stage} | Produto/Serviço: ${crmContext.product}`,
@@ -294,7 +294,7 @@ export class AiCommunicationEngine {
         ]
           .filter(Boolean)
           .join('\n')
-      : `Contacto (${params.clientPhoneE164}, "${params.clientName}") ainda não cadastrado no funil CRM do The One.`;
+      : `Contacto (${params.clientPhoneE164}, "${params.clientName}") ainda não cadastrado no funil CRM do Abizmar.`;
 
     const channelRules =
       params.channelType === 'voice'
@@ -302,7 +302,7 @@ export class AiCommunicationEngine {
         : 'Canal: WhatsApp Business. Responde de forma objetiva, clara e útil em 1 a 4 frases. Nunca inventes preços, prazos ou dados inexistentes no CRM.';
 
     const systemPrompt = [
-      `És ${agentDef?.name || params.agentConfig.agentId} do departamento "${params.agentConfig.department}" (The One).`,
+      `És ${agentDef?.name || params.agentConfig.agentId} do departamento "${params.agentConfig.department}" (Abizmar).`,
       `Personalidade: ${params.agentConfig.personality}`,
       `Idioma obrigatório: ${langDesc}.`,
       channelRules,
@@ -343,8 +343,8 @@ export class AiCommunicationEngine {
       deterministicBuilder: () => {
         if (params.agentConfig.language.startsWith('en')) {
           return crmContext.found
-            ? `Hello ${crmContext.contactName || params.clientName}, thank you for contacting The One. Regarding ${crmContext.product} (${crmContext.stage}), how can I assist you today?`
-            : `Hello ${params.clientName}, thank you for reaching out to The One. How can we help your company today?`;
+            ? `Hello ${crmContext.contactName || params.clientName}, thank you for contacting Abizmar. Regarding ${crmContext.product} (${crmContext.stage}), how can I assist you today?`
+            : `Hello ${params.clientName}, thank you for reaching out to Abizmar. How can we help your company today?`;
         }
         return crmContext.found
           ? `Olá ${crmContext.contactName || params.clientName}, obrigado pelo contacto. Sobre ${crmContext.product} (etapa ${crmContext.stage}), como posso ajudar neste momento?`
@@ -1456,11 +1456,11 @@ export class AiCommunicationEngine {
     const greeting =
       agentConfig.language.startsWith('en')
         ? crmMatch
-          ? `Hello ${callerName}, welcome to The One. I can see your file for ${crmMatch.lead.product}. How can I help you today?`
-          : `Hello ${callerName}, welcome to The One. How can I assist you today?`
+          ? `Hello ${callerName}, welcome to Abizmar. I can see your file for ${crmMatch.lead.product}. How can I help you today?`
+          : `Hello ${callerName}, welcome to Abizmar. How can I assist you today?`
         : crmMatch
-          ? `Olá ${callerName}, bem-vindo ao atendimento do The One. Vejo aqui o vosso processo de ${crmMatch.lead.product}. Como posso ajudar hoje?`
-          : `Olá ${callerName}, bem-vindo ao atendimento do The One. Em que posso ajudar hoje?`;
+          ? `Olá ${callerName}, bem-vindo ao atendimento do Abizmar. Vejo aqui o vosso processo de ${crmMatch.lead.product}. Como posso ajudar hoje?`
+          : `Olá ${callerName}, bem-vindo ao atendimento do Abizmar. Em que posso ajudar hoje?`;
 
     this.store.saveCall({
       ...call,
@@ -1936,7 +1936,7 @@ export class AiCommunicationEngine {
       `Cliente: ${conv?.contactName || 'Desconhecido'} (${conv?.contactPhoneE164 || 'sem número'})`,
       `Motivo: ${params.triggerReason}`,
       crmContext?.found
-        ? `CRM (The One): ${crmContext.clientName} · Etapa ${crmContext.stage} · ${crmContext.product}`
+        ? `CRM (Abizmar): ${crmContext.clientName} · Etapa ${crmContext.stage} · ${crmContext.product}`
         : 'CRM: contacto ainda não associado a lead.',
       recentText ? `Últimas mensagens: ${recentText}` : '',
     ]

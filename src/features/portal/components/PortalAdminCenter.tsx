@@ -69,7 +69,7 @@ export function PortalAdminCenter({
             <span>PORTAL</span>
           </h1>
           <p className="mt-0.5 text-sm text-[#6a381f]/75 dark:text-[#ffffb3]/75">
-            Administração global do The One CRM — exclusivo para superadministradores autorizados.
+            Administração global do Abizmar CRM — exclusivo para superadministradores autorizados.
           </p>
         </div>
 

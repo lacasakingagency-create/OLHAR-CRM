@@ -18,7 +18,7 @@ import type { AiPersistenceRepository } from './supabaseContracts.js';
 const HOUR_MS = 3600 * 1000;
 
 /**
- * Repositório em tempo real para o workspace ativo do utilizador no The One.
+ * Repositório em tempo real para o workspace ativo do utilizador no Abizmar.
  * Mantém estado vivo sincronizado diretamente da plataforma (Funil, Hoje, Agenda,
  * Lista, Definições e estado da base de dados) sem dados fictícios "[TESTE]".
  */
@@ -54,8 +54,8 @@ export class LiveWorkspaceRepository implements AiPersistenceRepository {
     const created: IsolatedOrgContext = {
       organizationId,
       organizationName: snap?.crmSettings?.sellerName
-        ? `The One — ${snap.crmSettings.sellerName}`
-        : 'The One',
+        ? `Abizmar — ${snap.crmSettings.sellerName}`
+        : 'Abizmar',
       userId,
       userName: snap?.user?.name || userId,
       role: 'owner',
@@ -88,8 +88,8 @@ export class LiveWorkspaceRepository implements AiPersistenceRepository {
     this.workspaces.set(organizationId, {
       organizationId,
       organizationName: snapshot.crmSettings?.sellerName
-        ? `The One — ${snapshot.crmSettings.sellerName}`
-        : 'The One',
+        ? `Abizmar — ${snapshot.crmSettings.sellerName}`
+        : 'Abizmar',
       userId,
       userName: snapshot.user?.name || userId,
       role: 'owner',

@@ -159,12 +159,12 @@ export class GeminiServerProvider implements AiModelProvider {
     const systemInstruction = [
       input.systemPrompt,
       'Diretrizes obrigatórias:',
-      '- Responde sempre com base nos dados reais fornecidos no contexto abaixo da plataforma The One e da base de dados.',
+      '- Responde sempre com base nos dados reais fornecidos no contexto abaixo da plataforma Abizmar e da base de dados.',
       '- Nunca inventes leads, valores, datas, métricas de campanhas ou registos inexistentes.',
       '- Quando faltarem dados ou registos (ex.: despesas ou campanhas externas), informa claramente o que existe e o que está em falta.',
       '- Sê direto, prático e claro, estruturando com tópicos objetivos quando ajudar.',
       '',
-      '=== CONTEXTO EM TEMPO REAL DA PLATAFORMA THE ONE E BASE DE DADOS ===',
+      '=== CONTEXTO EM TEMPO REAL DA PLATAFORMA ABIZMAR E BASE DE DADOS ===',
       input.contextSummary,
       historyBlock,
     ]
@@ -369,7 +369,7 @@ export class OpenAiServerProvider implements AiModelProvider {
           messages: [
             {
               role: 'system',
-              content: `${input.systemPrompt}\n\nContexto em tempo real da plataforma The One e base de dados:\n${input.contextSummary}`,
+              content: `${input.systemPrompt}\n\nContexto em tempo real da plataforma Abizmar e base de dados:\n${input.contextSummary}`,
             },
             ...input.conversationHistory.slice(-8),
             {
@@ -479,7 +479,7 @@ export class ClaudeServerProvider implements AiModelProvider {
         }
       }
 
-      const systemPrompt = `${input.systemPrompt}\n\nContexto em tempo real da plataforma The One e base de dados:\n${input.contextSummary}`;
+      const systemPrompt = `${input.systemPrompt}\n\nContexto em tempo real da plataforma Abizmar e base de dados:\n${input.contextSummary}`;
       const historyMessages = input.conversationHistory.slice(-8).map((m) => ({
         role: m.role,
         content: m.content,

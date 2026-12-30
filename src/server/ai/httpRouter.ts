@@ -462,7 +462,7 @@ export async function handlePostChat(
       body: {
         error:
           parsed.error.issues[0]?.message ||
-          'Payload inválido para execução The One AI.',
+          'Payload inválido para execução Abizmar AI.',
       },
     };
   }

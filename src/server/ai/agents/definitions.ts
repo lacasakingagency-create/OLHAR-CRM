@@ -3,7 +3,7 @@ import type { AgentDefinition, AgentId } from '../../../features/ai/types/ai.js'
 export const OLHAR_AGENTS: ReadonlyArray<AgentDefinition> = [
   {
     id: 'olhar-orchestrator',
-    name: 'The One Orquestrador',
+    name: 'Abizmar Orquestrador',
     shortName: 'Orquestrador',
     specialty: 'Coordenação Central Multi-Agente',
     description:
@@ -32,7 +32,7 @@ export const OLHAR_AGENTS: ReadonlyArray<AgentDefinition> = [
   },
   {
     id: 'olhar-sales',
-    name: 'The One Vendas',
+    name: 'Abizmar Vendas',
     shortName: 'Vendas',
     specialty: 'Conversão e Negociação Comercial',
     description:
@@ -56,7 +56,7 @@ export const OLHAR_AGENTS: ReadonlyArray<AgentDefinition> = [
   },
   {
     id: 'olhar-marketing',
-    name: 'The One Marketing',
+    name: 'Abizmar Marketing',
     shortName: 'Marketing',
     specialty: 'Aquisição, Campanhas e Copywriting',
     description:
@@ -79,7 +79,7 @@ export const OLHAR_AGENTS: ReadonlyArray<AgentDefinition> = [
   },
   {
     id: 'olhar-support',
-    name: 'The One Atendimento',
+    name: 'Abizmar Atendimento',
     shortName: 'Atendimento',
     specialty: 'Respostas, Triagem e Suporte ao Cliente',
     description:
@@ -101,7 +101,7 @@ export const OLHAR_AGENTS: ReadonlyArray<AgentDefinition> = [
   },
   {
     id: 'olhar-finance',
-    name: 'The One Financeiro',
+    name: 'Abizmar Financeiro',
     shortName: 'Financeiro',
     specialty: 'Faturamento, Receitas e Indicadores Comerciais',
     description:
@@ -125,7 +125,7 @@ export const OLHAR_AGENTS: ReadonlyArray<AgentDefinition> = [
   },
   {
     id: 'olhar-intelligence',
-    name: 'The One Inteligência',
+    name: 'Abizmar Inteligência',
     shortName: 'Inteligência',
     specialty: 'Análise Estratégica e Padrões do CRM',
     description:
@@ -148,7 +148,7 @@ export const OLHAR_AGENTS: ReadonlyArray<AgentDefinition> = [
   },
   {
     id: 'olhar-management',
-    name: 'The One Gestão',
+    name: 'Abizmar Gestão',
     shortName: 'Gestão',
     specialty: 'Produtividade, Atrasos e Coordenação Operacional',
     description:
@@ -171,7 +171,7 @@ export const OLHAR_AGENTS: ReadonlyArray<AgentDefinition> = [
   },
   {
     id: 'olhar-prospecting',
-    name: 'The One Prospecção',
+    name: 'Abizmar Prospecção',
     shortName: 'Prospecção',
     specialty: 'Abordagem, Cadências e Qualificação',
     description:
@@ -193,7 +193,7 @@ export const OLHAR_AGENTS: ReadonlyArray<AgentDefinition> = [
   },
   {
     id: 'olhar-automation',
-    name: 'The One Automação',
+    name: 'Abizmar Automação',
     shortName: 'Automação',
     specialty: 'Desenho de Workflows e Pré-condições',
     description:

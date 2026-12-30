@@ -430,7 +430,7 @@ async function startServer() {
   }
 
   const httpServer = app.listen(port, '0.0.0.0', () => {
-    console.log(`The One + AI Communication server listening on port ${port}`);
+    console.log(`Abizmar + AI Communication server listening on port ${port}`);
   });
   attachVoiceMediaStreamServer(httpServer);
 }

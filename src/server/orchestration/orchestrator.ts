@@ -185,7 +185,7 @@ export function detectPromptContradictions(message: string): string[] {
     )
   ) {
     conflicts.push(
-      'Instrução incompatível com a governação de dados: o The One AI não fabrica métricas ou receitas fictícias.',
+      'Instrução incompatível com a governação de dados: o Abizmar AI não fabrica métricas ou receitas fictícias.',
     );
   }
 

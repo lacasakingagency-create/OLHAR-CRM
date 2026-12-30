@@ -262,7 +262,7 @@ export function exportReportToPdf(dataset: ReportDataset): void {
   doc.rect(0, 0, doc.internal.pageSize.getWidth(), 22, 'F');
   doc.setTextColor(255, 255, 179); // #FFFFB3
   doc.setFontSize(14);
-  doc.text(`The One CRM — ${dataset.title}`, 14, 14);
+  doc.text(`Abizmar CRM — ${dataset.title}`, 14, 14);
 
   doc.setTextColor(60, 40, 28);
   doc.setFontSize(9);
@@ -287,12 +287,12 @@ export function exportReportToPdf(dataset: ReportDataset): void {
     },
   });
 
-  doc.save(`theone_${dataset.id}_${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(`abizmar_${dataset.id}_${new Date().toISOString().slice(0, 10)}.pdf`);
 }
 
 export function exportReportToExcel(dataset: ReportDataset): void {
   const aoa = [
-    [`The One CRM — ${dataset.title}`],
+    [`Abizmar CRM — ${dataset.title}`],
     [dataset.subtitle],
     [`Gerado em: ${new Date().toLocaleString('pt-PT')}`],
     [],
@@ -304,7 +304,7 @@ export function exportReportToExcel(dataset: ReportDataset): void {
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, dataset.title.slice(0, 31));
-  XLSX.writeFile(wb, `theone_${dataset.id}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  XLSX.writeFile(wb, `abizmar_${dataset.id}_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 export const ALL_REPORTS_CATALOG: { id: ReportId; label: string; description: string }[] = [

@@ -42,6 +42,15 @@ import type {
 } from '../../../types/goals';
 import { formatCurrency } from '../../../utils/crmHelpers';
 import {
+  CURRENCY_OPTIONS,
+  convertCurrencyValue,
+  currencySymbolToIso,
+  fetchLiveExchangeRates,
+  getConversionRate,
+  loadCachedExchangeRates,
+  type ExchangeRatesSnapshot,
+} from '../../../utils/currencyConverter';
+import {
   fetchGoalHistory,
   fetchGoalsState,
   postGoalsAction,
@@ -71,6 +80,9 @@ interface GoalsAndBillingCenterProps {
   authUser: AuthUser;
   organizationId?: string;
   settings: CrmSettings;
+  exchangeRates?: ExchangeRatesSnapshot;
+  refreshingRates?: boolean;
+  onRefreshRates?: () => void;
 }
 
 const PAYMENT_STATUS_LABELS: Record<RevenuePaymentStatus, string> = {
@@ -98,10 +110,14 @@ export function GoalsAndBillingCenter({
   authUser,
   organizationId,
   settings,
+  exchangeRates: externalExchangeRates,
+  refreshingRates: externalRefreshingRates,
+  onRefreshRates,
 }: GoalsAndBillingCenterProps) {
   const now = new Date();
   const defaultStart = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
   const defaultEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+  const defaultCurrencyIso = currencySymbolToIso(settings.currencySymbol);
 
   const [section, setSection] = useState<GoalsSection>('overview');
   const [loading, setLoading] = useState(false);
@@ -109,6 +125,42 @@ export function GoalsAndBillingCenter({
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
   const [state, setState] = useState<GoalsStateResponse | null>(null);
   const [history, setHistory] = useState<GoalHistoryEntry[]>([]);
+
+  // Real-time FX rates (synced from App or fetched locally)
+  const [localRates, setLocalRates] = useState<ExchangeRatesSnapshot>(() =>
+    externalExchangeRates || loadCachedExchangeRates(),
+  );
+  const [localRefreshingFx, setLocalRefreshingFx] = useState(false);
+  const [fxConversionNote, setFxConversionNote] = useState<string | null>(null);
+
+  const activeRates = externalExchangeRates || localRates;
+  const isRefreshingFx = Boolean(externalRefreshingRates || localRefreshingFx);
+
+  const refreshFxRates = useCallback(async () => {
+    if (onRefreshRates) {
+      onRefreshRates();
+    }
+    setLocalRefreshingFx(true);
+    try {
+      const live = await fetchLiveExchangeRates();
+      setLocalRates(live);
+      return live;
+    } finally {
+      setLocalRefreshingFx(false);
+    }
+  }, [onRefreshRates]);
+
+  useEffect(() => {
+    if (externalExchangeRates) {
+      setLocalRates(externalExchangeRates);
+    }
+  }, [externalExchangeRates]);
+
+  useEffect(() => {
+    if (Date.now() - activeRates.updatedAt > 5 * 60_000 || activeRates.source !== 'live') {
+      void refreshFxRates();
+    }
+  }, []);
 
   // Filters
   const [periodStart, setPeriodStart] = useState(defaultStart);
@@ -123,6 +175,88 @@ export function GoalsAndBillingCenter({
   const [goalModal, setGoalModal] = useState<Partial<SalesGoal> | null>(null);
   const [revModal, setRevModal] = useState<Partial<CommercialRevenue> | null>(null);
   const [ruleModal, setRuleModal] = useState<Partial<CommissionRule> | null>(null);
+
+  const handleRevCurrencyChange = async (nextIsoRaw: string) => {
+    if (!revModal) return;
+    const prevIso = currencySymbolToIso(revModal.currencyCode || defaultCurrencyIso);
+    const nextIso = currencySymbolToIso(nextIsoRaw);
+    if (prevIso === nextIso) return;
+
+    let rates = activeRates;
+    if (Date.now() - rates.updatedAt > 60_000 || rates.source !== 'live') {
+      rates = await refreshFxRates();
+    }
+
+    const rate = getConversionRate(prevIso, nextIso, rates);
+    setRevModal((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        currencyCode: nextIso,
+        opportunityAmount:
+          convertCurrencyValue(Number(prev.opportunityAmount || 0), prevIso, nextIso, rates) ?? 0,
+        closedAmount:
+          convertCurrencyValue(Number(prev.closedAmount || 0), prevIso, nextIso, rates) ?? 0,
+        invoicedAmount:
+          convertCurrencyValue(Number(prev.invoicedAmount || 0), prevIso, nextIso, rates) ?? 0,
+        receivedAmount:
+          convertCurrencyValue(Number(prev.receivedAmount || 0), prevIso, nextIso, rates) ?? 0,
+        pendingAmount:
+          convertCurrencyValue(Number(prev.pendingAmount || 0), prevIso, nextIso, rates) ?? 0,
+      };
+    });
+    setFxConversionNote(
+      `Convertido em tempo real: 1 ${prevIso} = ${rate.toFixed(4)} ${nextIso} (${rates.providerName}).`,
+    );
+  };
+
+  const handleGoalCurrencyChange = async (nextIsoRaw: string) => {
+    if (!goalModal) return;
+    const prevIso = currencySymbolToIso(goalModal.currencyCode || defaultCurrencyIso);
+    const nextIso = currencySymbolToIso(nextIsoRaw);
+    if (prevIso === nextIso) return;
+
+    let rates = activeRates;
+    if (Date.now() - rates.updatedAt > 60_000 || rates.source !== 'live') {
+      rates = await refreshFxRates();
+    }
+
+    const rate = getConversionRate(prevIso, nextIso, rates);
+    setGoalModal((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        currencyCode: nextIso,
+        targetAmount:
+          convertCurrencyValue(Number(prev.targetAmount || 0), prevIso, nextIso, rates) ?? 0,
+      };
+    });
+    setFxConversionNote(
+      `Convertido em tempo real: 1 ${prevIso} = ${rate.toFixed(4)} ${nextIso} (${rates.providerName}).`,
+    );
+  };
+
+  const handleRuleCurrencyChange = async (nextIsoRaw: string) => {
+    if (!ruleModal) return;
+    const prevIso = currencySymbolToIso(ruleModal.currencyCode || defaultCurrencyIso);
+    const nextIso = currencySymbolToIso(nextIsoRaw);
+    if (prevIso === nextIso) return;
+
+    let rates = activeRates;
+    if (Date.now() - rates.updatedAt > 60_000 || rates.source !== 'live') {
+      rates = await refreshFxRates();
+    }
+
+    setRuleModal((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        currencyCode: nextIso,
+        fixedAmount:
+          convertCurrencyValue(Number(prev.fixedAmount || 0), prevIso, nextIso, rates) ?? 0,
+      };
+    });
+  };
 
   // Alert preferences draft
   const [prefsDraft, setPrefsDraft] = useState<Partial<GoalAlertPreference>>({
@@ -560,21 +694,22 @@ export function GoalsAndBillingCenter({
           <div className="flex justify-end">
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                setFxConversionNote(null);
                 setGoalModal({
                   name: '',
                   description: '',
                   goalKind: section === 'financial_goals' ? 'financial' : 'commercial',
                   scopeType: 'organization',
                   targetAmount: 0,
-                  currencyCode: 'AOA',
+                  currencyCode: defaultCurrencyIso,
                   periodicity: 'monthly',
                   startDate: periodStart,
                   endDate: periodEnd,
                   status: 'active',
                   trackingIndicators: [],
-                })
-              }
+                });
+              }}
               className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#6a381f] px-4 text-xs font-semibold text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]"
             >
               <Plus className="h-4 w-4" />
@@ -607,7 +742,7 @@ export function GoalsAndBillingCenter({
                       <td className="px-4 py-3 text-right font-mono-num font-bold">{formatCurrency(g.targetAmount, g.currencyCode)}</td>
                       <td className="px-4 py-3 uppercase">{g.status}</td>
                       <td className="px-4 py-3 text-right space-x-3">
-                        <button type="button" onClick={() => setGoalModal(g)} className="cursor-pointer font-semibold underline">Editar</button>
+                        <button type="button" onClick={() => { setFxConversionNote(null); setGoalModal(g); }} className="cursor-pointer font-semibold underline">Editar</button>
                         <button type="button" onClick={() => void handleArchiveGoal(g.id)} className="inline-flex cursor-pointer items-center gap-1 font-semibold text-[#9A3412] underline dark:text-[#FB923C]">
                           <Archive className="h-3 w-3" /> Arquivar
                         </button>
@@ -738,11 +873,12 @@ export function GoalsAndBillingCenter({
             </p>
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                setFxConversionNote(null);
                 setRevModal({
                   title: '',
                   paymentStatus: 'closed',
-                  currencyCode: 'AOA',
+                  currencyCode: defaultCurrencyIso,
                   saleDate: new Date().toISOString().slice(0, 10),
                   opportunityAmount: 0,
                   closedAmount: 0,
@@ -750,8 +886,8 @@ export function GoalsAndBillingCenter({
                   receivedAmount: 0,
                   pendingAmount: 0,
                   isFiscalInvoice: false,
-                })
-              }
+                });
+              }}
               className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#6a381f] px-4 text-xs font-semibold text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]"
             >
               <Plus className="h-4 w-4" />
@@ -788,7 +924,7 @@ export function GoalsAndBillingCenter({
                       <td className="px-4 py-3 text-right font-mono-num">{formatCurrency(r.pendingAmount, r.currencyCode)}</td>
                       <td className="px-4 py-3">{r.isFiscalInvoice ? 'Fiscal' : 'Comercial (não fiscal)'}</td>
                       <td className="px-4 py-3 text-right">
-                        <button type="button" onClick={() => setRevModal(r)} className="cursor-pointer font-semibold underline">Editar</button>
+                        <button type="button" onClick={() => { setFxConversionNote(null); setRevModal(r); }} className="cursor-pointer font-semibold underline">Editar</button>
                       </td>
                     </tr>
                   ))
@@ -821,7 +957,7 @@ export function GoalsAndBillingCenter({
                     ratePercent: 5,
                     fixedAmount: 0,
                     minGoalPercent: 100,
-                    currencyCode: 'AOA',
+                    currencyCode: defaultCurrencyIso,
                     isActive: true,
                   })
                 }
@@ -925,7 +1061,7 @@ export function GoalsAndBillingCenter({
 
           {aiReply && (
             <div className="rounded-xl border border-[#6a381f]/25 bg-[#eeee88]/70 p-4 text-xs leading-relaxed whitespace-pre-wrap dark:border-[#ffffb3]/25 dark:bg-[#2f1b0f]">
-              <p className="mb-1 font-display text-sm font-bold">Parecer do Assistente The One AI</p>
+              <p className="mb-1 font-display text-sm font-bold">Parecer do Assistente Abizmar AI</p>
               {aiReply}
             </div>
           )}
@@ -1017,8 +1153,28 @@ export function GoalsAndBillingCenter({
               <select value={goalModal.periodicity || 'monthly'} onChange={(e) => setGoalModal((p) => ({ ...p, periodicity: e.target.value as GoalPeriodicity }))} className="min-h-[38px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]">
                 {Object.entries(PERIODICITY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
-              <input required type="number" min="0" step="0.01" placeholder="Valor objetivo *" value={goalModal.targetAmount ?? ''} onChange={(e) => setGoalModal((p) => ({ ...p, targetAmount: Number(e.target.value) }))} className="min-h-[38px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 font-mono-num text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
-              <input type="text" placeholder="Moeda (ex: AOA)" value={goalModal.currencyCode || 'AOA'} onChange={(e) => setGoalModal((p) => ({ ...p, currencyCode: e.target.value }))} className="min-h-[38px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold opacity-75">
+                  Valor objetivo ({currencySymbolToIso(goalModal.currencyCode || defaultCurrencyIso)}) *
+                </span>
+                <input required type="number" min="0" step="0.01" placeholder="Valor objetivo *" value={goalModal.targetAmount ?? ''} onChange={(e) => setGoalModal((p) => ({ ...p, targetAmount: Number(e.target.value) }))} className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 font-mono-num text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold opacity-75">Moeda (conversão em tempo real)</span>
+                <select
+                  value={currencySymbolToIso(goalModal.currencyCode || defaultCurrencyIso)}
+                  onChange={(e) => {
+                    void handleGoalCurrencyChange(e.target.value);
+                  }}
+                  className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 text-xs font-semibold dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]"
+                >
+                  {CURRENCY_OPTIONS.map((opt) => (
+                    <option key={opt.isoCode} value={opt.isoCode}>
+                      {opt.isoCode} — {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <input required type="date" value={goalModal.startDate || defaultStart} onChange={(e) => setGoalModal((p) => ({ ...p, startDate: e.target.value }))} className="min-h-[38px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 font-mono-num text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
               <input required type="date" value={goalModal.endDate || defaultEnd} onChange={(e) => setGoalModal((p) => ({ ...p, endDate: e.target.value }))} className="min-h-[38px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 font-mono-num text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
               <select value={goalModal.branchId || ''} onChange={(e) => setGoalModal((p) => ({ ...p, branchId: e.target.value || null }))} className="min-h-[38px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]">
@@ -1030,6 +1186,11 @@ export function GoalsAndBillingCenter({
                 {(state?.members || []).map((mb) => <option key={mb.userId} value={mb.userId}>{mb.displayName}</option>)}
               </select>
             </div>
+            {fxConversionNote && (
+              <p className="rounded-lg border border-[#6a381f]/20 bg-[#eeee88]/70 px-3 py-1.5 text-[11px] font-medium dark:border-[#ffffb3]/20 dark:bg-[#2f1b0f]">
+                {fxConversionNote}
+              </p>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setGoalModal(null)} className="min-h-[38px] cursor-pointer rounded-lg border border-[#6a381f]/25 px-4 text-xs font-semibold">Cancelar</button>
               <button type="submit" disabled={saving} className="min-h-[38px] cursor-pointer rounded-lg bg-[#6a381f] px-4 text-xs font-semibold text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]">Guardar</button>
@@ -1047,18 +1208,83 @@ export function GoalsAndBillingCenter({
               <button type="button" onClick={() => setRevModal(null)} className="cursor-pointer"><X className="h-5 w-5" /></button>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <input required placeholder="Título / Cliente *" value={revModal.title || ''} onChange={(e) => setRevModal((p) => ({ ...p, title: e.target.value }))} className="min-h-[38px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 text-xs sm:col-span-2 dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
-              <select value={revModal.paymentStatus || 'closed'} onChange={(e) => setRevModal((p) => ({ ...p, paymentStatus: e.target.value as RevenuePaymentStatus }))} className="min-h-[38px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]">
-                {Object.entries(PAYMENT_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-              </select>
-              <input required type="date" value={revModal.saleDate || new Date().toISOString().slice(0, 10)} onChange={(e) => setRevModal((p) => ({ ...p, saleDate: e.target.value }))} className="min-h-[38px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 font-mono-num text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
-              <input type="number" min="0" step="0.01" placeholder="Valor fechado" value={revModal.closedAmount ?? 0} onChange={(e) => setRevModal((p) => ({ ...p, closedAmount: Number(e.target.value) }))} className="min-h-[38px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 font-mono-num text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
-              <input type="number" min="0" step="0.01" placeholder="Valor recebido" value={revModal.receivedAmount ?? 0} onChange={(e) => setRevModal((p) => ({ ...p, receivedAmount: Number(e.target.value) }))} className="min-h-[38px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 font-mono-num text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
-              <input type="number" min="0" step="0.01" placeholder="Valor pendente" value={revModal.pendingAmount ?? 0} onChange={(e) => setRevModal((p) => ({ ...p, pendingAmount: Number(e.target.value) }))} className="min-h-[38px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 font-mono-num text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
-              <select value={revModal.branchId || ''} onChange={(e) => setRevModal((p) => ({ ...p, branchId: e.target.value || null }))} className="min-h-[38px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]">
-                <option value="">Filial: Global</option>
-                {(state?.branches || []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
+              <label className="block space-y-1 sm:col-span-2">
+                <span className="text-[11px] font-semibold opacity-75">Título / Cliente *</span>
+                <input required placeholder="Título / Cliente *" value={revModal.title || ''} onChange={(e) => setRevModal((p) => ({ ...p, title: e.target.value }))} className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold opacity-75">Estado do pagamento</span>
+                <select value={revModal.paymentStatus || 'closed'} onChange={(e) => setRevModal((p) => ({ ...p, paymentStatus: e.target.value as RevenuePaymentStatus }))} className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]">
+                  {Object.entries(PAYMENT_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold opacity-75">Data da venda *</span>
+                <input required type="date" value={revModal.saleDate || new Date().toISOString().slice(0, 10)} onChange={(e) => setRevModal((p) => ({ ...p, saleDate: e.target.value }))} className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 font-mono-num text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
+              </label>
+              <div className="rounded-xl border border-[#6a381f]/20 bg-[#f4f49e]/50 p-3 sm:col-span-2 dark:border-[#ffffb3]/20 dark:bg-[#1a0e08]/70">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex flex-1 flex-col gap-1">
+                    <span className="text-[11px] font-semibold opacity-80">
+                      Moeda (converte os valores em tempo real)
+                    </span>
+                    <select
+                      aria-label="Selecionar moeda do faturamento"
+                      value={currencySymbolToIso(revModal.currencyCode || defaultCurrencyIso)}
+                      onChange={(e) => {
+                        void handleRevCurrencyChange(e.target.value);
+                      }}
+                      className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 text-xs font-semibold dark:border-[#ffffb3]/25 dark:bg-[#24140b]"
+                    >
+                      {CURRENCY_OPTIONS.map((opt) => (
+                        <option key={opt.isoCode} value={opt.isoCode}>
+                          {opt.isoCode} — {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void refreshFxRates();
+                    }}
+                    disabled={isRefreshingFx}
+                    className="mt-4 inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 text-xs font-semibold hover:bg-[#eae88e] disabled:opacity-50 dark:border-[#ffffb3]/25 dark:bg-[#24140b] dark:hover:bg-[#2f1b0f]"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingFx ? 'animate-spin' : ''}`} />
+                    <span>Atualizar câmbio</span>
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[11px] opacity-75">
+                  {fxConversionNote ||
+                    `Câmbio ativo: ${activeRates.providerName} · Ao mudar de moeda, os valores abaixo convertem-se automaticamente.`}
+                </p>
+              </div>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold opacity-75">
+                  Valor fechado ({currencySymbolToIso(revModal.currencyCode || defaultCurrencyIso)})
+                </span>
+                <input type="number" min="0" step="0.01" placeholder="Valor fechado" value={revModal.closedAmount ?? 0} onChange={(e) => setRevModal((p) => ({ ...p, closedAmount: Number(e.target.value) }))} className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 font-mono-num text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold opacity-75">
+                  Valor recebido ({currencySymbolToIso(revModal.currencyCode || defaultCurrencyIso)})
+                </span>
+                <input type="number" min="0" step="0.01" placeholder="Valor recebido" value={revModal.receivedAmount ?? 0} onChange={(e) => setRevModal((p) => ({ ...p, receivedAmount: Number(e.target.value) }))} className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 font-mono-num text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold opacity-75">
+                  Valor pendente ({currencySymbolToIso(revModal.currencyCode || defaultCurrencyIso)})
+                </span>
+                <input type="number" min="0" step="0.01" placeholder="Valor pendente" value={revModal.pendingAmount ?? 0} onChange={(e) => setRevModal((p) => ({ ...p, pendingAmount: Number(e.target.value) }))} className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 font-mono-num text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-semibold opacity-75">Filial</span>
+                <select value={revModal.branchId || ''} onChange={(e) => setRevModal((p) => ({ ...p, branchId: e.target.value || null }))} className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]">
+                  <option value="">Filial: Global</option>
+                  {(state?.branches || []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+              </label>
               <label className="flex items-center gap-2 text-xs sm:col-span-2">
                 <input type="checkbox" checked={Boolean(revModal.isFiscalInvoice)} onChange={(e) => setRevModal((p) => ({ ...p, isFiscalInvoice: e.target.checked }))} />
                 <span>É fatura fiscal certificada (desmarque se for apenas registo comercial interno)</span>
@@ -1090,7 +1316,21 @@ export function GoalsAndBillingCenter({
             {ruleModal.ruleType === 'percentage' ? (
               <input type="number" min="0" max="100" step="0.1" placeholder="Taxa (%)" value={ruleModal.ratePercent ?? 5} onChange={(e) => setRuleModal((p) => ({ ...p, ratePercent: Number(e.target.value) }))} className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 font-mono-num text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
             ) : (
-              <input type="number" min="0" step="0.01" placeholder="Valor fixo" value={ruleModal.fixedAmount ?? 0} onChange={(e) => setRuleModal((p) => ({ ...p, fixedAmount: Number(e.target.value) }))} className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 font-mono-num text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
+              <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+                <input type="number" min="0" step="0.01" placeholder="Valor fixo" value={ruleModal.fixedAmount ?? 0} onChange={(e) => setRuleModal((p) => ({ ...p, fixedAmount: Number(e.target.value) }))} className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 font-mono-num text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]" />
+                <select
+                  aria-label="Moeda da comissão"
+                  value={currencySymbolToIso(ruleModal.currencyCode || defaultCurrencyIso)}
+                  onChange={(e) => {
+                    void handleRuleCurrencyChange(e.target.value);
+                  }}
+                  className="min-h-[38px] rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/40 px-3 text-xs font-semibold dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]"
+                >
+                  {CURRENCY_OPTIONS.map((opt) => (
+                    <option key={opt.isoCode} value={opt.isoCode}>{opt.isoCode}</option>
+                  ))}
+                </select>
+              </div>
             )}
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setRuleModal(null)} className="min-h-[38px] cursor-pointer rounded-lg border border-[#6a381f]/25 px-4 text-xs font-semibold">Cancelar</button>

@@ -835,7 +835,7 @@ export async function handleGetPortalOverview(
     return {
       status: 403,
       body: {
-        error: 'Acesso restrito aos superadministradores autorizados do THEONE.',
+        error: 'Acesso restrito aos superadministradores autorizados do Abizmar.',
         code: 'PORTAL_SUPERADMIN_REQUIRED',
       },
     };
@@ -972,7 +972,7 @@ export async function handlePostPortalAction(
     }
   }
   if (!isSuperAdmin) {
-    return { status: 403, body: { error: 'Apenas superadministradores do THEONE podem alterar módulos globais.' } };
+    return { status: 403, body: { error: 'Apenas superadministradores do Abizmar podem alterar módulos globais.' } };
   }
   if (!client) {
     return { status: 503, body: { error: 'Supabase servidor não configurado.' } };

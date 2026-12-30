@@ -105,7 +105,7 @@ export function attachVoiceMediaStreamServer(
                 output_audio_format: 'g711_ulaw',
                 voice: 'alloy',
                 modalities: ['text', 'audio'],
-                instructions: `És um agente de atendimento da plataforma The One. Comunica em ${langText} com clareza, simpatia e frases curtas. Usa a ferramenta lookup_crm_client para consultar dados do cliente no CRM sempre que necessário, e transfer_to_human caso o cliente peça atendimento humano ou haja reclamação grave.`,
+                instructions: `És um agente de atendimento da plataforma Abizmar. Comunica em ${langText} com clareza, simpatia e frases curtas. Usa a ferramenta lookup_crm_client para consultar dados do cliente no CRM sempre que necessário, e transfer_to_human caso o cliente peça atendimento humano ou haja reclamação grave.`,
                 tools: [
                   {
                     type: 'function',

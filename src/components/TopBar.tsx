@@ -4,6 +4,7 @@ import {
   Building2,
   Calendar,
   CalendarClock,
+  Camera,
   ChevronDown,
   Columns3,
   FileBarChart2,
@@ -11,6 +12,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Phone,
   PhoneCall,
   Plus,
   Settings,
@@ -20,13 +22,16 @@ import {
   X,
 } from 'lucide-react';
 import { AuthUser, ViewMode } from '../types/crm';
+import { ProfileAvatarModal } from './ProfileAvatarModal';
 
 interface TopBarProps {
   view: ViewMode;
   onChangeView: (view: ViewMode) => void;
   onOpenNewLead: () => void;
   onOpenSettings: () => void;
+  onOpenDialer: () => void;
   onLogout: () => void;
+  onAvatarUpdated: (nextAvatarUrl: string | undefined) => void;
   authUser: AuthUser;
   urgentCount: number;
   agendaCount: number;
@@ -38,13 +43,16 @@ export function TopBar({
   onChangeView,
   onOpenNewLead,
   onOpenSettings,
+  onOpenDialer,
   onLogout,
+  onAvatarUpdated,
   authUser,
   urgentCount,
   agendaCount,
   isSuperAdmin = false,
 }: TopBarProps) {
   const [profileOpen, setProfileOpen] = useState(false);
+  const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
 
@@ -116,19 +124,30 @@ export function TopBar({
       <div className="sticky top-0 z-30">
         <header className="border-b border-[#6a381f]/20 bg-[#ffffb3]/95 backdrop-blur-md dark:border-[#ffffb3]/20 dark:bg-[#24140b]/95">
           <div className="mx-auto flex h-16 max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-6 md:grid md:grid-cols-[1fr_auto_1fr]">
-            {/* Brand Logo */}
-            <div className="flex items-center justify-start">
+            {/* Brand Logo + Telefone */}
+            <div className="flex items-center justify-start gap-2.5">
               <button
                 type="button"
                 onClick={() => onChangeView('dashboard')}
-                aria-label="The One — Ir para o Dashboard"
-                className="inline-flex shrink-0 cursor-pointer items-center rounded-lg border border-[#6a381f]/25 bg-[#a88154] px-2 py-0.5 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#a88154]"
+                aria-label="Abizmar — Ir para o Dashboard"
+                className="inline-flex shrink-0 cursor-pointer items-center rounded-lg border border-[#6a381f]/25 bg-[#a88154] px-2.5 py-1 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#a88154]"
               >
                 <img
-                  src="/assets/aistudio/Logo_THEONE_com_seta_ascendente_162b4670.png"
-                  alt="The One"
+                  src="/assets/aistudio/Log_tipo_abizmar_com_estrela_e__rbita_25ac3cca.png"
+                  alt="Abizmar"
                   className="h-8 w-auto object-contain sm:h-9"
                 />
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenDialer}
+                aria-label="Abrir Telefonia Integrada"
+                title="Telefonia Integrada"
+                className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-3 py-2 text-xs font-semibold text-[#6a381f] transition-colors duration-150 hover:bg-[#eae88e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+              >
+                <Phone className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="hidden lg:inline">Telefone</span>
               </button>
             </div>
 
@@ -178,9 +197,19 @@ export function TopBar({
                   aria-expanded={profileOpen}
                   aria-label="Perfil do utilizador"
                   onClick={() => setProfileOpen(!profileOpen)}
-                  className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] px-3 py-2 text-xs font-semibold text-[#6a381f] transition-colors duration-150 hover:bg-[#eae88e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
+                  className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg border border-[#6a381f]/25 bg-[#f4f49e] py-1 pr-2.5 pl-1.5 text-xs font-semibold text-[#6a381f] transition-colors duration-150 hover:bg-[#eae88e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
                 >
-                  <User className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  {authUser.avatarUrl ? (
+                    <img
+                      src={authUser.avatarUrl}
+                      alt={authUser.name}
+                      className="h-7 w-7 shrink-0 rounded-full border border-[#6a381f]/25 object-cover dark:border-[#ffffb3]/30"
+                    />
+                  ) : (
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#6a381f]/15 text-[#6a381f] dark:bg-[#ffffb3]/15 dark:text-[#ffffb3]">
+                      <User className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    </span>
+                  )}
                   <span className="hidden max-w-[120px] truncate lg:inline">
                     {authUser.name}
                   </span>
@@ -191,18 +220,44 @@ export function TopBar({
                   <div
                     role="menu"
                     aria-label="Menu de perfil"
-                    className="absolute right-0 mt-2 w-60 rounded-xl border border-[#6a381f]/25 bg-[#ffffb3] p-2 shadow-xl dark:border-[#ffffb3]/25 dark:bg-[#24140b]"
+                    className="absolute right-0 mt-2 w-64 rounded-xl border border-[#6a381f]/25 bg-[#ffffb3] p-2 shadow-xl dark:border-[#ffffb3]/25 dark:bg-[#24140b]"
                   >
-                    <div className="border-b border-[#6a381f]/15 px-3 py-2 dark:border-[#ffffb3]/15">
-                      <p className="truncate text-sm font-bold text-[#6a381f] dark:text-[#ffffb3]">
-                        {authUser.name}
-                      </p>
-                      <p className="truncate text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
-                        {authUser.identifier}
-                      </p>
+                    <div className="flex items-center gap-2.5 border-b border-[#6a381f]/15 px-3 py-2.5 dark:border-[#ffffb3]/15">
+                      {authUser.avatarUrl ? (
+                        <img
+                          src={authUser.avatarUrl}
+                          alt={authUser.name}
+                          className="h-10 w-10 shrink-0 rounded-full border border-[#6a381f]/25 object-cover dark:border-[#ffffb3]/30"
+                        />
+                      ) : (
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#6a381f]/15 text-[#6a381f] dark:bg-[#ffffb3]/15 dark:text-[#ffffb3]">
+                          <User className="h-5 w-5" aria-hidden="true" />
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-[#6a381f] dark:text-[#ffffb3]">
+                          {authUser.name}
+                        </p>
+                        <p className="truncate text-xs text-[#6a381f]/75 dark:text-[#ffffb3]/75">
+                          {authUser.identifier}
+                        </p>
+                      </div>
                     </div>
 
                     <div className="mt-1 space-y-1">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setProfileOpen(false);
+                          setAvatarModalOpen(true);
+                        }}
+                        className="flex min-h-[38px] w-full cursor-pointer items-center gap-2 rounded-lg px-3 text-left text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+                      >
+                        <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Alterar foto de perfil (Avatar)</span>
+                      </button>
+
                       <button
                         type="button"
                         role="menuitem"
@@ -315,7 +370,7 @@ export function TopBar({
         >
           <div className="w-full rounded-t-2xl border-t border-[#6a381f]/25 bg-[#ffffb3] p-4 pb-[calc(18px+env(safe-area-inset-bottom,0px))] dark:border-[#ffffb3]/25 dark:bg-[#24140b]">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="font-display text-base font-bold">Menu The One</h2>
+              <h2 className="font-display text-base font-bold">Menu Abizmar</h2>
               <button type="button" onClick={() => setMobileMoreOpen(false)} className="cursor-pointer p-1">
                 <X className="h-5 w-5" />
               </button>
@@ -344,6 +399,13 @@ export function TopBar({
           </div>
         </div>
       )}
+
+      <ProfileAvatarModal
+        isOpen={avatarModalOpen}
+        authUser={authUser}
+        onClose={() => setAvatarModalOpen(false)}
+        onAvatarSaved={(nextAvatarUrl) => onAvatarUpdated(nextAvatarUrl)}
+      />
     </>
   );
 }

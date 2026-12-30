@@ -46,7 +46,7 @@ export function OlharOrgBootstrapBanner({
 
   return (
     <section
-      aria-label="Inicialização administrativa The One"
+      aria-label="Inicialização administrativa Abizmar"
       className="mx-auto max-w-[1440px] px-4 pt-3 sm:px-6"
     >
       <div className="rounded-2xl border border-[#6a381f]/30 bg-[#ffffb3] p-4 text-[#6a381f] shadow-sm dark:border-[#ffffb3]/25 dark:bg-[#2a170d] dark:text-[#ffffb3] sm:p-5">
@@ -55,7 +55,7 @@ export function OlharOrgBootstrapBanner({
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-4 w-4 shrink-0" />
               <h2 className="text-sm font-extrabold tracking-tight">
-                Inicialização Administrativa Temporária — The One
+                Inicialização Administrativa Temporária — Abizmar
               </h2>
             </div>
             <p className="text-xs opacity-85">
@@ -110,7 +110,7 @@ export function OlharOrgBootstrapBanner({
               ) : (
                 <>
                   <Building2 className="h-4 w-4" />
-                  Criar organização The One
+                  Criar organização Abizmar
                 </>
               )}
             </button>
@@ -140,9 +140,9 @@ export function OlharOrgBootstrapBanner({
                   <p className="font-bold">
                     {result.ok
                       ? result.alreadyExists
-                        ? 'Organização The One já existe e foi confirmada no Supabase.'
-                        : 'Organização The One criada e validada com sucesso no Supabase.'
-                      : result.error || 'Falha ao inicializar a organização The One.'}
+                        ? 'Organização Abizmar já existe e foi confirmada no Supabase.'
+                        : 'Organização Abizmar criada e validada com sucesso no Supabase.'
+                      : result.error || 'Falha ao inicializar a organização Abizmar.'}
                   </p>
                   {result.organizationId && (
                     <p className="font-mono text-[11px]">
