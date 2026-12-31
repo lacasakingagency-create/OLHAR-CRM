@@ -9,10 +9,14 @@ import {
   RefreshCw,
   ShieldCheck,
   Trash2,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import type { AuthUser, CrmSettings, Lead, OrganizationMemberRecord } from '../../../types/crm';
+import type { EffectivePermissions } from '../../../types/rbac';
+import { hasPermission } from '../../rbac/rbacEngine';
+import { TeamManagementPanel } from '../../team/components/TeamManagementPanel';
 import type {
   Branch,
   Company,
@@ -39,6 +43,7 @@ type EnterpriseTab =
   | 'branches'
   | 'departments'
   | 'teams'
+  | 'team_users'
   | 'assignments'
   | 'performance'
   | 'audit';
@@ -48,6 +53,7 @@ interface EnterpriseCenterProps {
   organizationId?: string;
   leads: Lead[];
   settings: CrmSettings;
+  effectivePermissions?: EffectivePermissions | null;
   onStructureChanged?: (snapshot: EnterpriseStructureSnapshot) => void;
 }
 
@@ -63,9 +69,11 @@ export function EnterpriseCenter({
   organizationId,
   leads,
   settings,
+  effectivePermissions,
   onStructureChanged,
 }: EnterpriseCenterProps) {
   const [tab, setTab] = useState<EnterpriseTab>('companies');
+  const [openInviteSignal, setOpenInviteSignal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
   const [members, setMembers] = useState<OrganizationMemberRecord[]>([]);
@@ -319,11 +327,23 @@ export function EnterpriseCenter({
     }
   };
 
+  const canInviteUsers = effectivePermissions
+    ? hasPermission(effectivePermissions, 'team', 'create') ||
+      hasPermission(effectivePermissions, 'team', 'manage')
+    : true;
+
+  const canViewTeamTab = effectivePermissions
+    ? hasPermission(effectivePermissions, 'team', 'view') || canInviteUsers
+    : true;
+
   const tabs: { id: EnterpriseTab; label: string; icon: typeof Building2; count?: number }[] = [
     { id: 'companies', label: 'Empresas', icon: Building2, count: structure.companies.length },
     { id: 'branches', label: 'Filiais', icon: GitBranch, count: structure.branches.length },
     { id: 'departments', label: 'Departamentos', icon: Layers, count: structure.departments.length },
     { id: 'teams', label: 'Equipas', icon: Users, count: structure.teams.length },
+    ...(canViewTeamTab
+      ? [{ id: 'team_users' as EnterpriseTab, label: 'Equipa e Utilizadores', icon: UserPlus, count: members.length }]
+      : []),
     { id: 'assignments', label: 'Atribuições', icon: ShieldCheck, count: structure.assignments.length },
     { id: 'performance', label: 'Desempenho', icon: Activity },
     { id: 'audit', label: 'Auditoria', icon: History, count: structure.auditLogs.length },
@@ -343,15 +363,30 @@ export function EnterpriseCenter({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void loadData()}
-          disabled={loading}
-          className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3.5 text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] disabled:opacity-60 dark:border-[#ffffb3]/25 dark:bg-[#24140b] dark:text-[#ffffb3]"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
-          <span>Atualizar</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {canInviteUsers && organizationId && (
+            <button
+              type="button"
+              onClick={() => {
+                setTab('team_users');
+                setOpenInviteSignal((n) => n + 1);
+              }}
+              className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#6a381f] px-4 text-xs font-bold text-[#ffffb3] shadow-sm hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f]"
+            >
+              <UserPlus className="h-4 w-4" aria-hidden="true" />
+              <span>+ Convidar utilizador</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadData()}
+            disabled={loading}
+            className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3.5 text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] disabled:opacity-60 dark:border-[#ffffb3]/25 dark:bg-[#24140b] dark:text-[#ffffb3]"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <span>Atualizar</span>
+          </button>
+        </div>
       </div>
 
       {/* Schema warning */}
@@ -411,6 +446,21 @@ export function EnterpriseCenter({
           );
         })}
       </div>
+
+      {/* Tab: Team & Users (Invites + RBAC) */}
+      {tab === 'team_users' && organizationId && (
+        <section>
+          <TeamManagementPanel
+            organizationId={organizationId}
+            actorPermissions={effectivePermissions}
+            branches={structure.branches}
+            departments={structure.departments}
+            teams={structure.teams}
+            openInviteSignal={openInviteSignal}
+            onTeamChanged={() => void loadData()}
+          />
+        </section>
+      )}
 
       {/* Tab: Companies */}
       {tab === 'companies' && (

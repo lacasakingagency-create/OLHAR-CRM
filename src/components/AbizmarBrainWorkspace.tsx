@@ -34,6 +34,8 @@ import type {
   ViewMode,
 } from '../types/crm';
 import type { EnterpriseStructureSnapshot } from '../types/enterprise';
+import type { EffectivePermissions } from '../types/rbac';
+import { canViewBrainSection } from '../features/rbac/rbacEngine';
 import type { AgentId, CrmAiMutation } from '../features/ai/types/ai';
 import { AiWorkspace } from '../features/ai/components/AiWorkspace';
 import { CommunicationCenter } from '../features/communication/components/CommunicationCenter';
@@ -71,6 +73,7 @@ interface AbizmarBrainWorkspaceProps {
   onApplyCrmMutations?: (mutations: CrmAiMutation[]) => void;
   onOpenConnectTools: () => void;
   onNavigateView: (view: ViewMode) => void;
+  effectivePermissions?: EffectivePermissions | null;
 }
 
 const BRAIN_NAV_ITEMS: {
@@ -175,6 +178,7 @@ export function AbizmarBrainWorkspace({
   onApplyCrmMutations,
   onOpenConnectTools,
   onNavigateView,
+  effectivePermissions = null,
 }: AbizmarBrainWorkspaceProps) {
   const organizationId =
     activeOrg?.id ||
@@ -344,7 +348,11 @@ export function AbizmarBrainWorkspace({
 
         {/* Navigation List */}
         <nav aria-label="Navegação ABIZMAR BRAIN" className="space-y-1">
-          {BRAIN_NAV_ITEMS.map((item) => {
+          {BRAIN_NAV_ITEMS.filter(
+            (item) =>
+              !effectivePermissions ||
+              canViewBrainSection(effectivePermissions, item.id),
+          ).map((item) => {
             const Icon = item.icon;
             const isPrimaryNewChat = item.id === 'chat';
             const isActive =

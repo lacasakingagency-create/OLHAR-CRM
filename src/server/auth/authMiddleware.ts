@@ -342,7 +342,7 @@ export function buildAuthenticatedCorsHeaders(
   return {
     'Access-Control-Allow-Origin': originHeader,
     Vary: 'Origin',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With',
   };
 }

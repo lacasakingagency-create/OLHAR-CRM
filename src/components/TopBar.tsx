@@ -25,6 +25,8 @@ import {
   X,
 } from 'lucide-react';
 import { AuthUser, ViewMode } from '../types/crm';
+import type { EffectivePermissions } from '../types/rbac';
+import { canViewNavItem, hasPermission } from '../features/rbac/rbacEngine';
 import { ProfileAvatarModal } from './ProfileAvatarModal';
 
 interface TopBarProps {
@@ -39,6 +41,7 @@ interface TopBarProps {
   urgentCount: number;
   agendaCount: number;
   isSuperAdmin?: boolean;
+  effectivePermissions?: EffectivePermissions | null;
 }
 
 export function TopBar({
@@ -53,6 +56,7 @@ export function TopBar({
   urgentCount,
   agendaCount,
   isSuperAdmin = false,
+  effectivePermissions = null,
 }: TopBarProps) {
   const [profileOpen, setProfileOpen] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
@@ -100,8 +104,17 @@ export function TopBar({
   ];
 
   const visibleNavItems = navItems.filter(
-    (item) => item.show !== false && item.id !== 'ai' && item.id !== 'comunicacao',
+    (item) =>
+      item.show !== false &&
+      item.id !== 'ai' &&
+      item.id !== 'comunicacao' &&
+      (!effectivePermissions ||
+        item.id === 'portal' ||
+        item.id === 'settings' ||
+        canViewNavItem(effectivePermissions, item.id)),
   );
+  const canCreateLead = !effectivePermissions || hasPermission(effectivePermissions, 'crm', 'create');
+  const canViewBrain = !effectivePermissions || canViewNavItem(effectivePermissions, 'brain');
 
   // Todos os módulos de navegação ficam centralizados no subheader;
   // o header principal reserva o centro para BRAIN (e PORTAL ao lado para Super Admin).
@@ -156,6 +169,7 @@ export function TopBar({
 
             {/* Dead-Center Header Access: BRAIN (+ PORTAL for Super Admin) */}
             <div className="flex items-center justify-center gap-2">
+              {canViewBrain && (
               <button
                 type="button"
                 onClick={() => handleNavClick('brain')}
@@ -187,6 +201,7 @@ export function TopBar({
                   <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
                 </span>
               </button>
+              )}
 
               {isSuperAdmin && (
                 <button
@@ -208,14 +223,16 @@ export function TopBar({
 
             {/* Primary CTA + Profile Button */}
             <div className="flex shrink-0 items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={onOpenNewLead}
-                className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#6a381f] px-3.5 py-2 text-xs font-semibold text-[#ffffb3] transition-colors duration-150 hover:bg-[#532a16] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:bg-[#ffffb3] dark:text-[#6a381f] dark:hover:bg-[#f4f49e]"
-              >
-                <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">Novo lead</span>
-              </button>
+              {canCreateLead && (
+                <button
+                  type="button"
+                  onClick={onOpenNewLead}
+                  className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#6a381f] px-3.5 py-2 text-xs font-semibold text-[#ffffb3] transition-colors duration-150 hover:bg-[#532a16] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:bg-[#ffffb3] dark:text-[#6a381f] dark:hover:bg-[#f4f49e]"
+                >
+                  <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">Novo lead</span>
+                </button>
+              )}
 
               <div ref={profileRef} className="relative">
                 <button

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AgendaView } from './components/AgendaView';
 import { AuthScreen } from './components/AuthScreen';
 import { WelcomeScreen } from './components/WelcomeScreen';
+import { InviteAcceptScreen } from './components/InviteAcceptScreen';
 import { SubscriptionOnboardingScreen } from './components/SubscriptionOnboardingScreen';
 import { SubscriptionAccessBlockedScreen } from './components/SubscriptionAccessBlockedScreen';
 import { DashboardView } from './components/DashboardView';
@@ -40,6 +41,9 @@ import {
 } from './features/goals/services/goalsClient';
 import { PortalAdminCenter } from './features/portal/components/PortalAdminCenter';
 import { fetchSubscriptionState } from './features/subscriptions/subscriptionClient';
+import { fetchMyPermissions } from './features/team/services/teamClient';
+import { resolveEffectivePermissions } from './features/rbac/rbacEngine';
+import type { EffectivePermissions } from './types/rbac';
 import type { SubscriptionStatePayload } from './types/subscriptions';
 import type { EnterpriseStructureSnapshot } from './types/enterprise';
 import {
@@ -101,6 +105,13 @@ const LEGACY_LOCAL_KEYS = [
 
 export default function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [inviteToken, setInviteToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('invite');
+    return raw && raw.trim().length >= 10 ? raw.trim() : null;
+  });
+  const [effectivePermissions, setEffectivePermissions] =
+    useState<EffectivePermissions | null>(null);
   const [showWelcome, setShowWelcome] = useState(false);
   const [subscriptionState, setSubscriptionState] =
     useState<SubscriptionStatePayload | null>(null);
@@ -390,6 +401,23 @@ export default function App() {
       void fetchEnterpriseStructure(activeOrg.id).then((snap) => {
         if (mounted) setEnterpriseStructure(snap);
       });
+      void fetchMyPermissions(activeOrg.id).then((res) => {
+        if (!mounted) return;
+        if (res.ok && res.data?.permissions) {
+          setEffectivePermissions(res.data.permissions);
+        } else if (authUser?.id) {
+          setEffectivePermissions(
+            resolveEffectivePermissions({
+              organizationId: activeOrg.id,
+              userId: authUser.id,
+              rawRole: activeOrg.role || 'owner',
+              isSuperAdmin: isBootstrapOwner(authUser.id),
+            }),
+          );
+        }
+      });
+    } else {
+      setEffectivePermissions(null);
     }
     return () => {
       mounted = false;
@@ -1429,6 +1457,29 @@ export default function App() {
     }
   };
 
+  if (inviteToken) {
+    const clearInviteParam = () => {
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('invite');
+        window.history.replaceState({}, '', url.pathname + (url.search ? url.search : '') + url.hash);
+      }
+      setInviteToken(null);
+    };
+    return (
+      <InviteAcceptScreen
+        token={inviteToken}
+        onAccepted={() => {
+          clearInviteParam();
+          if (typeof window !== 'undefined') {
+            window.location.reload();
+          }
+        }}
+        onDismiss={clearInviteParam}
+      />
+    );
+  }
+
   if (!authUser) {
     return <AuthScreen onAuthenticated={handleAuthenticated} />;
   }
@@ -1534,6 +1585,7 @@ export default function App() {
         urgentCount={urgentCount}
         agendaCount={agendaCount}
         isSuperAdmin={isVerifiedSuperAdmin}
+        effectivePermissions={isVerifiedSuperAdmin ? null : effectivePermissions}
       />
 
       {showOlharBootstrapBanner && authUser && (
@@ -1726,6 +1778,7 @@ export default function App() {
             setSettingsOpen(true);
           }}
           onNavigateView={setView}
+          effectivePermissions={isVerifiedSuperAdmin ? null : effectivePermissions}
         />
       )}
 
@@ -1750,6 +1803,7 @@ export default function App() {
           organizationId={activeOrg?.id}
           leads={leads}
           settings={settings}
+          effectivePermissions={isVerifiedSuperAdmin ? null : effectivePermissions}
           onStructureChanged={setEnterpriseStructure}
         />
       )}
@@ -1840,6 +1894,7 @@ export default function App() {
         onLogout={handleLogout}
         isSuperAdmin={isVerifiedSuperAdmin}
         detectedLocale={detectedLocale}
+        effectivePermissions={isVerifiedSuperAdmin ? null : effectivePermissions}
       />
 
       <TelefoniaIntegradaDrawer

@@ -23,6 +23,8 @@ import {
   X,
 } from 'lucide-react';
 import { AuthUser, CrmSettings, ViewMode } from '../types/crm';
+import type { EffectivePermissions } from '../types/rbac';
+import { hasPermission } from '../features/rbac/rbacEngine';
 import {
   CURRENCY_OPTIONS,
   type DetectedLocaleCurrency,
@@ -65,6 +67,7 @@ interface SettingsModalProps {
   onLogout: () => void;
   isSuperAdmin?: boolean;
   detectedLocale?: DetectedLocaleCurrency | null;
+  effectivePermissions?: EffectivePermissions | null;
 }
 
 export function SettingsModal({
@@ -84,10 +87,14 @@ export function SettingsModal({
   onLogout,
   isSuperAdmin = false,
   detectedLocale = null,
+  effectivePermissions = null,
 }: SettingsModalProps) {
+  const canViewBilling =
+    !isSuperAdmin &&
+    (!effectivePermissions || hasPermission(effectivePermissions, 'billing', 'view'));
   const storageScope = organizationId || authUser?.id || 'default';
   const [activeTab, setActiveTab] = useState<'general' | 'integrations' | 'billing'>(
-    isSuperAdmin && initialTab === 'billing' ? 'general' : initialTab,
+    !canViewBilling && initialTab === 'billing' ? 'general' : initialTab,
   );
   const [integrationStatus, setIntegrationStatus] =
     useState<CommunicationIntegrationStatus | null>(null);
@@ -125,7 +132,7 @@ export function SettingsModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    setActiveTab(isSuperAdmin && initialTab === 'billing' ? 'general' : initialTab);
+    setActiveTab(!canViewBilling && initialTab === 'billing' ? 'general' : initialTab);
     setActiveToolModalId(initialToolId || null);
     setToolConnections(loadToolConnections(storageScope));
     setSellerName(settings.sellerName);
@@ -139,7 +146,7 @@ export function SettingsModal({
       void refreshIntegrationStatus();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, initialTab, initialToolId, storageScope, isSuperAdmin]);
+  }, [isOpen, initialTab, initialToolId, storageScope, canViewBilling]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -367,7 +374,7 @@ export function SettingsModal({
             <span>Conectar ferramentas</span>
           </button>
 
-          {!isSuperAdmin && (
+          {canViewBilling && (
             <button
               type="button"
               role="tab"
@@ -385,7 +392,7 @@ export function SettingsModal({
           )}
         </div>
 
-        {!isSuperAdmin && activeTab === 'billing' ? (
+        {canViewBilling && activeTab === 'billing' ? (
           <SubscriptionBillingTab
             organizationId={organizationId}
             userId={authUser?.id}

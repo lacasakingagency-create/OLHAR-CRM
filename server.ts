@@ -54,6 +54,23 @@ import {
   handlePostPaymentCenterAction,
   handlePostUnifiedPaymentWebhook,
 } from './src/server/payments/paymentCenterRouter.js';
+import {
+  handleAcceptInvitation,
+  handleCancelInvitation,
+  handleCreateInvitation,
+  handleCreatePermissionTemplate,
+  handleDeleteCustomRole,
+  handleDeletePermissionTemplate,
+  handleGetMyPermissions,
+  handleGetTeamState,
+  handleRemoveMember,
+  handleResendInvitation,
+  handleUpdateMember,
+  handleUpdateMemberStatus,
+  handleUpsertCustomRole,
+  handleValidateInvitationToken,
+} from './src/server/team/teamRouter.js';
+import { requireOrgPermission } from './src/server/team/teamAuth.js';
 
 const SUBSCRIPTION_GATED_API_PATHS = new Set<string>([
   '/ai/context',
@@ -286,6 +303,20 @@ async function startServer() {
   });
 
   app.post('/api/communication/send', async (req, res) => {
+    const requestedOrgId =
+      req.body && typeof req.body.organizationId === 'string'
+        ? req.body.organizationId
+        : undefined;
+    const perm = await requireOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: requestedOrgId,
+      module: 'communication',
+      action: 'create',
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const out = await handlePostCommunicationSend(req.body, {
       headers: req.headers,
     });
@@ -448,6 +479,20 @@ async function startServer() {
   });
 
   app.post('/api/goals/action', async (req, res) => {
+    const requestedOrgId =
+      req.body && typeof req.body.organizationId === 'string'
+        ? req.body.organizationId
+        : undefined;
+    const perm = await requireOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: requestedOrgId,
+      module: 'goals',
+      action: 'edit',
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const out = await handlePostGoalsAction(req.body, { headers: req.headers });
     sendApiResponse(res, out);
   });
@@ -473,6 +518,20 @@ async function startServer() {
   });
 
   app.post('/api/boards/action', async (req, res) => {
+    const requestedOrgId =
+      req.body && typeof req.body.organizationId === 'string'
+        ? req.body.organizationId
+        : undefined;
+    const perm = await requireOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: requestedOrgId,
+      module: 'board',
+      action: 'view',
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const controller = new AbortController();
     res.on('close', () => {
       if (!res.writableEnded) controller.abort();
@@ -626,6 +685,141 @@ async function startServer() {
 
   app.post('/api/portal/payment-center/action', async (req, res) => {
     const out = await handlePostPaymentCenterAction(req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  // --- Equipa, Convites, Funções e Permissões (RBAC) ---
+  app.get('/api/team/me-permissions', async (req, res) => {
+    const out = await handleGetMyPermissions(
+      {
+        organizationId:
+          typeof req.query.organizationId === 'string'
+            ? req.query.organizationId
+            : undefined,
+      },
+      { headers: req.headers },
+    );
+    sendApiResponse(res, out);
+  });
+
+  app.get('/api/team/state', async (req, res) => {
+    const out = await handleGetTeamState(
+      {
+        organizationId:
+          typeof req.query.organizationId === 'string'
+            ? req.query.organizationId
+            : undefined,
+      },
+      { headers: req.headers },
+    );
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/team/invitations', async (req, res) => {
+    const out = await handleCreateInvitation(req.body, {
+      headers: req.headers,
+      baseUrl: resolveRequestBaseUrl(req),
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/team/invitations/:id/resend', async (req, res) => {
+    const out = await handleResendInvitation(req.params.id, req.body, {
+      headers: req.headers,
+      baseUrl: resolveRequestBaseUrl(req),
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/team/invitations/:id/cancel', async (req, res) => {
+    const out = await handleCancelInvitation(req.params.id, req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.get('/api/invitations/validate', async (req, res) => {
+    const token = typeof req.query.token === 'string' ? req.query.token : '';
+    const out = await handleValidateInvitationToken(token, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/invitations/accept', async (req, res) => {
+    const out = await handleAcceptInvitation(req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/team/members/:userId/update', async (req, res) => {
+    const out = await handleUpdateMember(req.params.userId, req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/team/members/:userId/status', async (req, res) => {
+    const out = await handleUpdateMemberStatus(req.params.userId, req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.delete('/api/team/members/:userId', async (req, res) => {
+    const orgId =
+      typeof req.query.organizationId === 'string'
+        ? req.query.organizationId
+        : req.body && typeof req.body.organizationId === 'string'
+          ? req.body.organizationId
+          : undefined;
+    const out = await handleRemoveMember(req.params.userId, orgId, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/team/roles', async (req, res) => {
+    const out = await handleUpsertCustomRole(null, req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.put('/api/team/roles/:id', async (req, res) => {
+    const out = await handleUpsertCustomRole(req.params.id, req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.delete('/api/team/roles/:id', async (req, res) => {
+    const orgId =
+      typeof req.query.organizationId === 'string'
+        ? req.query.organizationId
+        : undefined;
+    const out = await handleDeleteCustomRole(req.params.id, orgId, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/team/templates', async (req, res) => {
+    const out = await handleCreatePermissionTemplate(req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.delete('/api/team/templates/:id', async (req, res) => {
+    const orgId =
+      typeof req.query.organizationId === 'string'
+        ? req.query.organizationId
+        : undefined;
+    const out = await handleDeletePermissionTemplate(req.params.id, orgId, {
       headers: req.headers,
     });
     sendApiResponse(res, out);
