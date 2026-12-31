@@ -1,10 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Building2,
   CalendarClock,
   CheckCircle2,
   FileBarChart2,
+  Globe,
   RefreshCw,
   Target,
   TrendingUp,
@@ -27,6 +28,13 @@ import type {
   TrialStatusSummary,
 } from '../types/subscriptions';
 import { formatCurrency, isTerminalStage } from '../utils/crmHelpers';
+import {
+  CURRENCY_OPTIONS,
+  convertCurrencyValue,
+  currencySymbolToIso,
+  type DetectedLocaleCurrency,
+  type ExchangeRatesSnapshot,
+} from '../utils/currencyConverter';
 import { TrialStatusBanner } from './TrialStatusBanner';
 
 interface DashboardViewProps {
@@ -48,6 +56,9 @@ interface DashboardViewProps {
   subscription?: OrganizationSubscription | null;
   trialStatus?: TrialStatusSummary | null;
   onOpenBilling?: () => void;
+  isSuperAdmin?: boolean;
+  exchangeRates?: ExchangeRatesSnapshot;
+  detectedLocale?: DetectedLocaleCurrency | null;
 }
 
 export function DashboardView({
@@ -69,7 +80,34 @@ export function DashboardView({
   subscription = null,
   trialStatus = null,
   onOpenBilling,
+  isSuperAdmin = false,
+  exchangeRates,
+  detectedLocale = null,
 }: DashboardViewProps) {
+  const [displayCurrencyChoice, setDisplayCurrencyChoice] = useState<'auto' | string>('auto');
+
+  const activeCurrencySymbol =
+    displayCurrencyChoice === 'auto'
+      ? detectedLocale?.currencySymbol || settings.currencySymbol
+      : displayCurrencyChoice;
+
+  const isCurrencyConverted =
+    Boolean(exchangeRates) &&
+    currencySymbolToIso(activeCurrencySymbol) !==
+      currencySymbolToIso(settings.currencySymbol);
+
+  const fmt = (amount: number): string => {
+    if (!exchangeRates || !isCurrencyConverted) {
+      return formatCurrency(amount, activeCurrencySymbol);
+    }
+    const converted = convertCurrencyValue(
+      amount,
+      settings.currencySymbol,
+      activeCurrencySymbol,
+      exchangeRates,
+    );
+    return formatCurrency(converted ?? amount, activeCurrencySymbol);
+  };
   const stats = useMemo(() => {
     const active = leads.filter((l) => !isTerminalStage(l.stage));
     const won = leads.filter((l) => l.stage === 'Ganho');
@@ -131,11 +169,12 @@ export function DashboardView({
 
   return (
     <main className="mx-auto max-w-[1440px] space-y-6 px-4 py-6 pb-24 sm:px-6 md:pb-8">
-      {subscription && trialStatus && onOpenBilling && (
+      {!isSuperAdmin && subscription && trialStatus && onOpenBilling && (
         <TrialStatusBanner
           subscription={subscription}
           trialStatus={trialStatus}
           onManageSubscription={onOpenBilling}
+          isSuperAdmin={isSuperAdmin}
         />
       )}
 
@@ -148,15 +187,53 @@ export function DashboardView({
             Visão integrada de vendas, pipeline, estrutura empresarial e metas comerciais em tempo real.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigate('metas')}
-          className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#6a381f] px-4 text-xs font-semibold text-[#ffffb3] hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f]"
-        >
-          <Target className="h-4 w-4" aria-hidden="true" />
-          <span>Abrir Metas e Faturamento</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-2.5 text-xs font-semibold text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#24140b] dark:text-[#ffffb3]"
+            title={
+              detectedLocale
+                ? `País detetado automaticamente: ${detectedLocale.countryName} (${detectedLocale.currencyCode})`
+                : 'Moeda exibida no Dashboard'
+            }
+          >
+            <Globe className="h-3.5 w-3.5 shrink-0 opacity-75" aria-hidden="true" />
+            <select
+              aria-label="Moeda de exibição do Dashboard"
+              value={displayCurrencyChoice}
+              onChange={(e) => setDisplayCurrencyChoice(e.target.value)}
+              className="cursor-pointer bg-transparent text-xs font-bold outline-none dark:bg-[#24140b]"
+            >
+              <option value="auto">
+                Auto ({detectedLocale ? `${detectedLocale.countryCode} · ${detectedLocale.currencySymbol}` : settings.currencySymbol})
+              </option>
+              {CURRENCY_OPTIONS.map((opt) => (
+                <option key={opt.symbol} value={opt.symbol}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('metas')}
+            className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#6a381f] px-4 text-xs font-semibold text-[#ffffb3] hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f]"
+          >
+            <Target className="h-4 w-4" aria-hidden="true" />
+            <span>Abrir Metas e Faturamento</span>
+          </button>
+        </div>
       </div>
+
+      {isCurrencyConverted && (
+        <p className="-mt-3 text-[11px] font-medium text-[#6a381f]/75 dark:text-[#ffffb3]/75">
+          Valores convertidos em tempo real de <strong>{settings.currencySymbol}</strong> para{' '}
+          <strong>{activeCurrencySymbol}</strong>
+          {displayCurrencyChoice === 'auto' && detectedLocale
+            ? ` (país detetado: ${detectedLocale.countryName})`
+            : ''}
+          .
+        </p>
+      )}
 
       {/* Barra de Progresso de Meta de Faturamento (dados reais da base de dados) */}
       <section
@@ -218,14 +295,14 @@ export function DashboardView({
                   <div
                     className="h-full bg-[#15803D] transition-all duration-300 dark:bg-[#4CC38A]"
                     style={{ width: `${goalProgress.barReceivedWidth}%` }}
-                    title={`Já pago / recebido: ${formatCurrency(goalProgress.received, settings.currencySymbol)}`}
+                    title={`Já pago / recebido: ${fmt(goalProgress.received)}`}
                   />
                 )}
                 {goalProgress.barPendingWidth > 0 && (
                   <div
                     className="h-full bg-[#B45309] transition-all duration-300 dark:bg-[#F59E0B]"
                     style={{ width: `${goalProgress.barPendingWidth}%` }}
-                    title={`Fechado / a receber: ${formatCurrency(goalProgress.awaitingFromClosed, settings.currencySymbol)}`}
+                    title={`Fechado / a receber: ${fmt(goalProgress.awaitingFromClosed)}`}
                   />
                 )}
               </>
@@ -256,23 +333,23 @@ export function DashboardView({
           <div>
             <p className="text-[11px] font-semibold uppercase opacity-70">Meta Total</p>
             <p className="mt-1 font-mono-num text-lg font-extrabold text-[#6a381f] dark:text-[#ffffb3]">
-              {formatCurrency(goalProgress.target, settings.currencySymbol)}
+              {fmt(goalProgress.target)}
             </p>
           </div>
           <div>
             <p className="text-[11px] font-semibold uppercase opacity-70">Já Pago / Recebido</p>
             <p className="mt-1 font-mono-num text-lg font-extrabold text-[#15803D] dark:text-[#4CC38A]">
-              {formatCurrency(goalProgress.received, settings.currencySymbol)}
+              {fmt(goalProgress.received)}
             </p>
           </div>
           <div>
             <p className="text-[11px] font-semibold uppercase opacity-70">A Receber / Pendente</p>
             <p className="mt-1 font-mono-num text-lg font-extrabold text-[#B45309] dark:text-[#FBBF24]">
-              {formatCurrency(goalProgress.pending, settings.currencySymbol)}
+              {fmt(goalProgress.pending)}
             </p>
             {goalProgress.overdue > 0 && (
               <p className="mt-0.5 text-[11px] font-semibold text-[#9A3412] dark:text-[#FB923C]">
-                Vencido: {formatCurrency(goalProgress.overdue, settings.currencySymbol)}
+                Vencido: {fmt(goalProgress.overdue)}
               </p>
             )}
           </div>
@@ -281,7 +358,7 @@ export function DashboardView({
             <p className="mt-1 font-mono-num text-lg font-extrabold text-[#6a381f] dark:text-[#ffffb3]">
               {goalProgress.target > 0 && goalProgress.remaining === 0
                 ? 'Meta atingida'
-                : formatCurrency(goalProgress.remaining, settings.currencySymbol)}
+                : fmt(goalProgress.remaining)}
             </p>
           </div>
         </div>
@@ -334,7 +411,7 @@ export function DashboardView({
             <TrendingUp className="h-4 w-4" />
           </div>
           <p className="mt-2 font-mono-num text-2xl font-extrabold">
-            {formatCurrency(stats.pipelineValue, settings.currencySymbol)}
+            {fmt(stats.pipelineValue)}
           </p>
           <p className="mt-1 text-[11px] opacity-75">
             Oportunidades em aberto (não é receita recebida)
@@ -347,7 +424,7 @@ export function DashboardView({
             <CheckCircle2 className="h-4 w-4" />
           </div>
           <p className="mt-2 font-mono-num text-2xl font-extrabold">
-            {formatCurrency(stats.wonValue, settings.currencySymbol)}
+            {fmt(stats.wonValue)}
           </p>
           <p className="mt-1 text-[11px] opacity-75">
             {stats.wonCount} negócio(s) fechado(s)
@@ -440,9 +517,9 @@ export function DashboardView({
           {goalsMetrics && (
             <div className="rounded-lg border border-[#6a381f]/15 bg-[#eeee88]/60 p-3 text-xs dark:border-[#ffffb3]/15 dark:bg-[#2f1b0f]">
               <p className="font-bold">Resumo Financeiro Comercial</p>
-              <p className="mt-1">Recebido: <strong className="font-mono-num">{formatCurrency(goalsMetrics.receivedRevenue, settings.currencySymbol)}</strong></p>
-              <p>Pendente: <strong className="font-mono-num">{formatCurrency(goalsMetrics.pendingRevenue, settings.currencySymbol)}</strong></p>
-              <p>Vencido: <strong className="font-mono-num">{formatCurrency(goalsMetrics.overdueRevenue, settings.currencySymbol)}</strong></p>
+              <p className="mt-1">Recebido: <strong className="font-mono-num">{fmt(goalsMetrics.receivedRevenue)}</strong></p>
+              <p>Pendente: <strong className="font-mono-num">{fmt(goalsMetrics.pendingRevenue)}</strong></p>
+              <p>Vencido: <strong className="font-mono-num">{fmt(goalsMetrics.overdueRevenue)}</strong></p>
             </div>
           )}
         </section>

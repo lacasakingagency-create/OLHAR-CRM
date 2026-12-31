@@ -25,6 +25,7 @@ import {
 import { AuthUser, CrmSettings, ViewMode } from '../types/crm';
 import {
   CURRENCY_OPTIONS,
+  type DetectedLocaleCurrency,
   ExchangeRatesSnapshot,
   getConversionRate,
 } from '../utils/currencyConverter';
@@ -62,6 +63,8 @@ interface SettingsModalProps {
     nextCurrency: string,
   ) => Promise<{ ok: boolean; error?: string }>;
   onLogout: () => void;
+  isSuperAdmin?: boolean;
+  detectedLocale?: DetectedLocaleCurrency | null;
 }
 
 export function SettingsModal({
@@ -79,9 +82,13 @@ export function SettingsModal({
   onUpdateSettings,
   onChangeCurrencyRealtime,
   onLogout,
+  isSuperAdmin = false,
+  detectedLocale = null,
 }: SettingsModalProps) {
   const storageScope = organizationId || authUser?.id || 'default';
-  const [activeTab, setActiveTab] = useState<'general' | 'integrations' | 'billing'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'general' | 'integrations' | 'billing'>(
+    isSuperAdmin && initialTab === 'billing' ? 'general' : initialTab,
+  );
   const [integrationStatus, setIntegrationStatus] =
     useState<CommunicationIntegrationStatus | null>(null);
   const [toolConnections, setToolConnections] = useState<ToolConnectionsMap>({});
@@ -118,7 +125,7 @@ export function SettingsModal({
 
   useEffect(() => {
     if (!isOpen) return;
-    setActiveTab(initialTab);
+    setActiveTab(isSuperAdmin && initialTab === 'billing' ? 'general' : initialTab);
     setActiveToolModalId(initialToolId || null);
     setToolConnections(loadToolConnections(storageScope));
     setSellerName(settings.sellerName);
@@ -132,7 +139,7 @@ export function SettingsModal({
       void refreshIntegrationStatus();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, initialTab, initialToolId, storageScope]);
+  }, [isOpen, initialTab, initialToolId, storageScope, isSuperAdmin]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -360,27 +367,31 @@ export function SettingsModal({
             <span>Conectar ferramentas</span>
           </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'billing'}
-            onClick={() => setActiveTab('billing')}
-            className={`inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg px-3.5 text-xs font-bold transition-colors ${
-              activeTab === 'billing'
-                ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
-                : 'text-[#6a381f]/80 hover:bg-[#f4f49e] dark:text-[#ffffb3]/80 dark:hover:bg-[#2f1b0f]'
-            }`}
-          >
-            <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Subscrição e faturação</span>
-          </button>
+          {!isSuperAdmin && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'billing'}
+              onClick={() => setActiveTab('billing')}
+              className={`inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg px-3.5 text-xs font-bold transition-colors ${
+                activeTab === 'billing'
+                  ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                  : 'text-[#6a381f]/80 hover:bg-[#f4f49e] dark:text-[#ffffb3]/80 dark:hover:bg-[#2f1b0f]'
+              }`}
+            >
+              <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Subscrição e faturação</span>
+            </button>
+          )}
         </div>
 
-        {activeTab === 'billing' ? (
+        {!isSuperAdmin && activeTab === 'billing' ? (
           <SubscriptionBillingTab
             organizationId={organizationId}
             userId={authUser?.id}
             onClose={onClose}
+            exchangeRates={exchangeRates}
+            detectedLocale={detectedLocale}
           />
         ) : activeTab === 'integrations' ? (
           <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 pb-[calc(20px+env(safe-area-inset-bottom,0px))]">

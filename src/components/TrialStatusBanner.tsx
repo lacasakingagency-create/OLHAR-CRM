@@ -8,14 +8,16 @@ interface TrialStatusBannerProps {
   subscription: OrganizationSubscription | null;
   trialStatus: TrialStatusSummary;
   onManageSubscription: () => void;
+  isSuperAdmin?: boolean;
 }
 
 export function TrialStatusBanner({
   subscription,
   trialStatus,
   onManageSubscription,
+  isSuperAdmin = false,
 }: TrialStatusBannerProps) {
-  if (!subscription) return null;
+  if (isSuperAdmin || !subscription) return null;
 
   if (trialStatus.isExpired) {
     return (

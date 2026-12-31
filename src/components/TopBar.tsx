@@ -104,10 +104,12 @@ export function TopBar({
   );
 
   // Todos os módulos de navegação ficam centralizados no subheader;
-  // o header principal reserva o centro absoluto exclusivamente ao ABIZMAR BRAIN.
-  const subheaderItems = visibleNavItems.map((item) =>
-    item.id === 'empresas' ? { ...item, label: 'Filial' } : item,
-  );
+  // o header principal reserva o centro para BRAIN (e PORTAL ao lado para Super Admin).
+  const subheaderItems = visibleNavItems
+    .filter((item) => item.id !== 'portal')
+    .map((item) =>
+      item.id === 'empresas' ? { ...item, label: 'Filial' } : item,
+    );
 
   const handleNavClick = (id: ViewMode | 'settings') => {
     setMobileMoreOpen(false);
@@ -152,8 +154,8 @@ export function TopBar({
               </button>
             </div>
 
-            {/* Dead-Center Header Access: ABIZMAR BRAIN */}
-            <div className="flex items-center justify-center">
+            {/* Dead-Center Header Access: BRAIN (+ PORTAL for Super Admin) */}
+            <div className="flex items-center justify-center gap-2">
               <button
                 type="button"
                 onClick={() => handleNavClick('brain')}
@@ -162,7 +164,7 @@ export function TopBar({
                     ? 'page'
                     : undefined
                 }
-                aria-label="Abrir ABIZMAR BRAIN — Central Inteligente"
+                aria-label="Abrir BRAIN — Central Inteligente"
                 className={`group relative inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2.5 overflow-hidden rounded-full border px-4 py-2 text-xs font-extrabold tracking-wide whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] sm:px-5 sm:text-sm dark:focus-visible:outline-[#ffffb3] ${
                   view === 'brain' || view === 'ai' || view === 'comunicacao'
                     ? 'border-[#6a381f] bg-[#6a381f] text-[#ffffb3] shadow-[0_6px_22px_rgba(106,56,31,0.35)] dark:border-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f] dark:shadow-[0_6px_22px_rgba(255,255,179,0.28)]'
@@ -175,8 +177,7 @@ export function TopBar({
                     aria-hidden="true"
                   />
                 </span>
-                <span className="hidden sm:inline">ABIZMAR BRAIN</span>
-                <span className="inline sm:hidden">BRAIN</span>
+                <span>BRAIN</span>
                 <span
                   aria-hidden="true"
                   title="Disponível"
@@ -186,6 +187,23 @@ export function TopBar({
                   <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
                 </span>
               </button>
+
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => handleNavClick('portal')}
+                  aria-current={view === 'portal' ? 'page' : undefined}
+                  aria-label="Abrir PORTAL Super Admin"
+                  className={`inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-extrabold tracking-wide whitespace-nowrap transition-all duration-200 hover:-translate-y-[1px] hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] sm:px-4 sm:text-sm dark:focus-visible:outline-[#ffffb3] ${
+                    view === 'portal'
+                      ? 'border-[#6a381f] bg-[#6a381f] text-[#ffffb3] shadow-[0_6px_22px_rgba(106,56,31,0.35)] dark:border-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f] dark:shadow-[0_6px_22px_rgba(255,255,179,0.28)]'
+                      : 'border-[#6a381f]/35 bg-[#f4f49e] text-[#6a381f] shadow-sm hover:border-[#6a381f]/65 hover:bg-[#eae88e] dark:border-[#ffffb3]/35 dark:bg-[#1a0e08] dark:text-[#ffffb3] dark:hover:border-[#ffffb3]/65 dark:hover:bg-[#2f1b0f]'
+                  }`}
+                >
+                  <Globe className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">PORTAL</span>
+                </button>
+              )}
             </div>
 
             {/* Primary CTA + Profile Button */}

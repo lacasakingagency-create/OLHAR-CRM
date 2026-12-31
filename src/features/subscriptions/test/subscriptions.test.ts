@@ -21,6 +21,12 @@ import {
   handlePostSubscriptionAction,
 } from '../../../server/subscriptions/subscriptionsRouter.js';
 import type { OrganizationSubscription } from '../../../types/subscriptions.js';
+import {
+  convertCurrencyValue,
+  countryCodeToCurrency,
+  currencyIsoToSymbol,
+  type ExchangeRatesSnapshot,
+} from '../../../utils/currencyConverter.js';
 
 function makeSub(overrides: Partial<OrganizationSubscription> = {}): OrganizationSubscription {
   const now = new Date('2026-01-01T00:00:00.000Z');
@@ -418,3 +424,41 @@ describe('ABIZMAR Subscriptions — Webhook, API Gate & Portal Security', () => 
     }
   });
 });
+
+describe('ABIZMAR Real-time Country & Currency Adaptation', () => {
+  const sampleRates: ExchangeRatesSnapshot = {
+    base: 'USD',
+    rates: {
+      USD: 1,
+      AOA: 915,
+      EUR: 0.92,
+      BRL: 5.75,
+      GBP: 0.79,
+    },
+    updatedAt: Date.now(),
+    source: 'live',
+    providerName: 'Test Snapshot',
+  };
+
+  it('maps country codes to expected supported billing currencies and symbols', () => {
+    assert.equal(countryCodeToCurrency('AO'), 'AOA');
+    assert.equal(currencyIsoToSymbol('AOA'), 'Kz');
+    assert.equal(countryCodeToCurrency('PT'), 'EUR');
+    assert.equal(currencyIsoToSymbol('EUR'), '€');
+    assert.equal(countryCodeToCurrency('BR'), 'BRL');
+    assert.equal(currencyIsoToSymbol('BRL'), 'R$');
+    assert.equal(countryCodeToCurrency('GB'), 'GBP');
+    assert.equal(currencyIsoToSymbol('GBP'), '£');
+    assert.equal(countryCodeToCurrency('US'), 'USD');
+    assert.equal(currencyIsoToSymbol('USD'), 'USD');
+  });
+
+  it('converts 100 USD configured by Super Admin into local currencies accurately', () => {
+    assert.equal(convertCurrencyValue(100, 'USD', 'AOA', sampleRates), 91500);
+    assert.equal(convertCurrencyValue(100, 'USD', 'EUR', sampleRates), 92);
+    assert.equal(convertCurrencyValue(100, 'USD', 'BRL', sampleRates), 575);
+    assert.equal(convertCurrencyValue(100, 'USD', 'GBP', sampleRates), 79);
+    assert.equal(convertCurrencyValue(100, 'USD', 'USD', sampleRates), 100);
+  });
+});
+

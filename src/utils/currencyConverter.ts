@@ -30,15 +30,226 @@ const REFERENCE_RATES_USD: ExchangeRatesSnapshot['rates'] = {
   GBP: 0.79,
 };
 
-export function currencySymbolToIso(
-  symbol: string,
-): 'AOA' | 'EUR' | 'BRL' | 'USD' | 'GBP' {
+export type SupportedIsoCurrency = 'AOA' | 'EUR' | 'BRL' | 'USD' | 'GBP';
+
+export interface DetectedLocaleCurrency {
+  countryCode: string;
+  countryName: string;
+  currencyCode: SupportedIsoCurrency;
+  currencySymbol: string;
+  source: 'geo-ip' | 'timezone' | 'locale' | 'default';
+}
+
+const EUROZONE_COUNTRIES = new Set([
+  'PT', 'ES', 'FR', 'DE', 'IT', 'NL', 'BE', 'IE', 'AT', 'FI',
+  'GR', 'LU', 'SK', 'SI', 'EE', 'LV', 'LT', 'CY', 'MT', 'HR',
+]);
+
+const COUNTRY_NAMES_PT: Record<string, string> = {
+  AO: 'Angola',
+  BR: 'Brasil',
+  PT: 'Portugal',
+  ES: 'Espanha',
+  FR: 'França',
+  DE: 'Alemanha',
+  IT: 'Itália',
+  NL: 'Países Baixos',
+  BE: 'Bélgica',
+  IE: 'Irlanda',
+  AT: 'Áustria',
+  FI: 'Finlândia',
+  GR: 'Grécia',
+  LU: 'Luxemburgo',
+  GB: 'Reino Unido',
+  UK: 'Reino Unido',
+  US: 'Estados Unidos',
+  CA: 'Canadá',
+  MZ: 'Moçambique',
+  CV: 'Cabo Verde',
+  ST: 'São Tomé e Príncipe',
+  GW: 'Guiné-Bissau',
+};
+
+const TIMEZONE_TO_COUNTRY: Record<string, string> = {
+  'Africa/Luanda': 'AO',
+  'Europe/Lisbon': 'PT',
+  'Atlantic/Madeira': 'PT',
+  'Atlantic/Azores': 'PT',
+  'Europe/Madrid': 'ES',
+  'Atlantic/Canary': 'ES',
+  'Europe/Paris': 'FR',
+  'Europe/Berlin': 'DE',
+  'Europe/Rome': 'IT',
+  'Europe/Amsterdam': 'NL',
+  'Europe/Brussels': 'BE',
+  'Europe/Dublin': 'IE',
+  'Europe/Vienna': 'AT',
+  'Europe/Helsinki': 'FI',
+  'Europe/Athens': 'GR',
+  'Europe/Luxembourg': 'LU',
+  'Europe/London': 'GB',
+  'America/Sao_Paulo': 'BR',
+  'America/Fortaleza': 'BR',
+  'America/Manaus': 'BR',
+  'America/Belem': 'BR',
+  'America/Recife': 'BR',
+  'America/Bahia': 'BR',
+  'America/Cuiaba': 'BR',
+  'America/Porto_Velho': 'BR',
+  'America/Rio_Branco': 'BR',
+  'America/Boa_Vista': 'BR',
+  'America/Noronha': 'BR',
+  'America/Maceio': 'BR',
+  'America/Campo_Grande': 'BR',
+  'America/New_York': 'US',
+  'America/Chicago': 'US',
+  'America/Denver': 'US',
+  'America/Los_Angeles': 'US',
+  'America/Phoenix': 'US',
+  'America/Anchorage': 'US',
+  'Pacific/Honolulu': 'US',
+};
+
+export function currencySymbolToIso(symbol: string): SupportedIsoCurrency {
   const s = (symbol || '').trim().toUpperCase();
   if (s === '€' || s === 'EUR') return 'EUR';
   if (s === 'R$' || s === 'BRL') return 'BRL';
   if (s === 'USD' || s === '$') return 'USD';
   if (s === '£' || s === 'GBP') return 'GBP';
   return 'AOA';
+}
+
+export function currencyIsoToSymbol(isoCode: string): string {
+  const iso = (isoCode || '').trim().toUpperCase();
+  if (iso === 'EUR' || iso === '€') return '€';
+  if (iso === 'BRL' || iso === 'R$') return 'R$';
+  if (iso === 'USD' || iso === '$') return 'USD';
+  if (iso === 'GBP' || iso === '£') return '£';
+  return 'Kz';
+}
+
+export function countryCodeToCurrency(countryCode?: string): SupportedIsoCurrency {
+  const code = (countryCode || '').trim().toUpperCase();
+  if (code === 'AO') return 'AOA';
+  if (code === 'BR') return 'BRL';
+  if (code === 'GB' || code === 'UK') return 'GBP';
+  if (EUROZONE_COUNTRIES.has(code)) return 'EUR';
+  return 'USD';
+}
+
+export function getCountryNamePt(countryCode?: string): string {
+  const code = (countryCode || '').trim().toUpperCase();
+  return COUNTRY_NAMES_PT[code] || code || 'Internacional';
+}
+
+export function detectLocalCurrencySync(): DetectedLocaleCurrency {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    const tzCountry = TIMEZONE_TO_COUNTRY[tz];
+    if (tzCountry) {
+      const currencyCode = countryCodeToCurrency(tzCountry);
+      return {
+        countryCode: tzCountry,
+        countryName: getCountryNamePt(tzCountry),
+        currencyCode,
+        currencySymbol: currencyIsoToSymbol(currencyCode),
+        source: 'timezone',
+      };
+    }
+
+    if (typeof navigator !== 'undefined') {
+      const candidates = [
+        ...(Array.isArray(navigator.languages) ? navigator.languages : []),
+        navigator.language,
+      ].filter(Boolean);
+      for (const lang of candidates) {
+        const parts = lang.split(/[-_]/);
+        const region = parts.length >= 2 ? parts[1].toUpperCase() : '';
+        if (region && region.length === 2) {
+          const currencyCode = countryCodeToCurrency(region);
+          return {
+            countryCode: region,
+            countryName: getCountryNamePt(region),
+            currencyCode,
+            currencySymbol: currencyIsoToSymbol(currencyCode),
+            source: 'locale',
+          };
+        }
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+
+  return {
+    countryCode: 'US',
+    countryName: 'Internacional',
+    currencyCode: 'USD',
+    currencySymbol: 'USD',
+    source: 'default',
+  };
+}
+
+export async function detectCountryAndCurrency(): Promise<DetectedLocaleCurrency> {
+  const fallback = detectLocalCurrencySync();
+  if (typeof fetch !== 'function') return fallback;
+
+  // 1. Primary public geo-IP lookup (no API key required, HTTPS + CORS)
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
+    const res = await fetch('https://ipwho.is/', { signal: controller.signal });
+    clearTimeout(timeout);
+    if (res.ok) {
+      const data = (await res.json()) as {
+        success?: boolean;
+        country_code?: string;
+        country?: string;
+      };
+      const code = (data?.country_code || '').trim().toUpperCase();
+      if (data?.success !== false && /^[A-Z]{2}$/.test(code)) {
+        const currencyCode = countryCodeToCurrency(code);
+        return {
+          countryCode: code,
+          countryName: COUNTRY_NAMES_PT[code] || data?.country || code,
+          currencyCode,
+          currencySymbol: currencyIsoToSymbol(currencyCode),
+          source: 'geo-ip',
+        };
+      }
+    }
+  } catch {
+    // Try secondary provider
+  }
+
+  // 2. Secondary public geo-IP lookup
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
+    const res = await fetch('https://ipapi.co/json/', { signal: controller.signal });
+    clearTimeout(timeout);
+    if (res.ok) {
+      const data = (await res.json()) as {
+        country_code?: string;
+        country_name?: string;
+      };
+      const code = (data?.country_code || '').trim().toUpperCase();
+      if (/^[A-Z]{2}$/.test(code)) {
+        const currencyCode = countryCodeToCurrency(code);
+        return {
+          countryCode: code,
+          countryName: COUNTRY_NAMES_PT[code] || data?.country_name || code,
+          currencyCode,
+          currencySymbol: currencyIsoToSymbol(currencyCode),
+          source: 'geo-ip',
+        };
+      }
+    }
+  } catch {
+    // Fallback to timezone/locale detection
+  }
+
+  return fallback;
 }
 
 export function loadCachedExchangeRates(): ExchangeRatesSnapshot {

@@ -36,12 +36,23 @@ import type {
   SubscriptionPlanConfig,
   SupportedBillingCurrency,
 } from '../types/subscriptions';
+import {
+  convertCurrencyValue,
+  detectCountryAndCurrency,
+  detectLocalCurrencySync,
+  fetchLiveExchangeRates,
+  loadCachedExchangeRates,
+  type DetectedLocaleCurrency,
+  type ExchangeRatesSnapshot,
+} from '../utils/currencyConverter';
 
 interface SubscriptionOnboardingScreenProps {
   organizationId: string;
   userName?: string;
   onComplete: (subscription: OrganizationSubscription) => void;
   onLogout?: () => void;
+  exchangeRates?: ExchangeRatesSnapshot;
+  detectedLocale?: DetectedLocaleCurrency | null;
 }
 
 type CheckoutStep = 'plan' | 'billing' | 'seats' | 'summary' | 'payment';
@@ -114,6 +125,8 @@ export function SubscriptionOnboardingScreen({
   userName,
   onComplete,
   onLogout,
+  exchangeRates: externalRates,
+  detectedLocale: externalLocale,
 }: SubscriptionOnboardingScreenProps) {
   const [step, setStep] = useState<CheckoutStep>('plan');
   const [plans, setPlans] = useState<SubscriptionPlanConfig[]>([]);
@@ -121,10 +134,23 @@ export function SubscriptionOnboardingScreen({
   const [gateways, setGateways] = useState<PaymentGatewayStatus[]>([]);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
 
+  const [internalRates, setInternalRates] = useState<ExchangeRatesSnapshot>(
+    () => externalRates || loadCachedExchangeRates(),
+  );
+  const [internalLocale, setInternalLocale] = useState<DetectedLocaleCurrency>(
+    () => externalLocale || detectLocalCurrencySync(),
+  );
+  const [currencyUserSelected, setCurrencyUserSelected] = useState(false);
+
+  const activeRates = externalRates || internalRates;
+  const activeLocale = externalLocale || internalLocale;
+
   const [selectedPlanCode, setSelectedPlanCode] = useState<PlanCode>('ADVANCED');
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('annual');
   const [additionalSeats, setAdditionalSeats] = useState(0);
-  const [currencyCode, setCurrencyCode] = useState<SupportedBillingCurrency>('EUR');
+  const [currencyCode, setCurrencyCode] = useState<SupportedBillingCurrency>(
+    () => (externalLocale || detectLocalCurrencySync()).currencyCode,
+  );
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodType>('none_trial');
   const [bankReference, setBankReference] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -137,14 +163,31 @@ export function SubscriptionOnboardingScreen({
       setPlans(res.plans);
       setBankAccounts(res.bankAccounts);
       setGateways(res.gateways);
-      const firstCurrency = res.plans[0]?.currencyCode;
-      if (firstCurrency) setCurrencyCode(firstCurrency);
       setLoadingCatalog(false);
     });
+    if (!externalRates) {
+      void fetchLiveExchangeRates().then((rates) => {
+        if (mounted) setInternalRates(rates);
+      });
+    }
+    if (!externalLocale) {
+      void detectCountryAndCurrency().then((loc) => {
+        if (!mounted) return;
+        setInternalLocale(loc);
+        setCurrencyCode((prev) => (currencyUserSelected ? prev : loc.currencyCode));
+      });
+    }
     return () => {
       mounted = false;
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalRates, externalLocale]);
+
+  useEffect(() => {
+    if (externalLocale && !currencyUserSelected) {
+      setCurrencyCode(externalLocale.currencyCode);
+    }
+  }, [externalLocale, currencyUserSelected]);
 
   const selectedPlan = useMemo(
     () => plans.find((p) => p.code === selectedPlanCode) || plans[0],
@@ -160,6 +203,27 @@ export function SubscriptionOnboardingScreen({
       currencyOverride: currencyCode,
     });
   }, [selectedPlan, billingCycle, additionalSeats, currencyCode]);
+
+  const convertFromPlan = (
+    amount: number,
+    planCurrency: SupportedBillingCurrency,
+    targetCurrency: SupportedBillingCurrency = currencyCode,
+  ): number => {
+    if (planCurrency === targetCurrency) return amount;
+    return (
+      convertCurrencyValue(amount, planCurrency, targetCurrency, activeRates) ??
+      amount
+    );
+  };
+
+  const formatConvertedPlanAmount = (
+    amount: number,
+    planCurrency: SupportedBillingCurrency,
+    configured: boolean,
+  ): string => {
+    if (!configured) return 'Preço oficial a definir no Portal';
+    return formatBillingMoney(convertFromPlan(amount, planCurrency), currencyCode, true);
+  };
 
   const selectedBankAccount = useMemo(
     () => bankAccounts.find((b) => b.currencyCode === currencyCode) || bankAccounts[0],
@@ -308,6 +372,39 @@ export function SubscriptionOnboardingScreen({
               </span>
             </div>
 
+            {/* Real-time Country & Local Currency Selector */}
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#6a381f]/15 bg-[#f4f49e]/45 px-3.5 py-2.5 text-xs dark:border-[#ffffb3]/15 dark:bg-[#1a0e08]">
+              <div>
+                <span className="font-bold">
+                  Moeda local ({activeLocale.countryName}):
+                </span>{' '}
+                <span className="opacity-80">
+                  {currencyCode !== selectedPlan.currencyCode
+                    ? `Valores convertidos em tempo real de ${selectedPlan.currencyCode} para ${currencyCode}.`
+                    : `Exibição na moeda oficial configurada (${selectedPlan.currencyCode}).`}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {SUPPORTED_BILLING_CURRENCIES.map((c) => (
+                  <button
+                    key={c.code}
+                    type="button"
+                    onClick={() => {
+                      setCurrencyUserSelected(true);
+                      setCurrencyCode(c.code);
+                    }}
+                    className={`min-h-[30px] cursor-pointer rounded-lg border px-2.5 text-[11px] font-bold transition-colors ${
+                      currencyCode === c.code
+                        ? 'border-[#6a381f] bg-[#6a381f] text-[#ffffb3] dark:border-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                        : 'border-[#6a381f]/20 bg-[#ffffb3] hover:bg-[#eae88e] dark:border-[#ffffb3]/20 dark:bg-[#24140b]'
+                    }`}
+                  >
+                    {c.flagLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             {/* STEP 1: PLAN SELECTION (EXCLUSIVELY PRO & ADVANCED) */}
             {step === 'plan' && (
               <div className="space-y-6">
@@ -352,9 +449,14 @@ export function SubscriptionOnboardingScreen({
                           <div className="mt-4 border-y border-[#6a381f]/15 py-3 dark:border-[#ffffb3]/15">
                             <p className="font-mono-num text-xl font-extrabold sm:text-2xl">
                               {cycleQuote.isPriceConfigured
-                                ? `${formatBillingMoney(cycleQuote.monthlyReferencePrice, plan.currencyCode, true)} / mês`
+                                ? `${formatConvertedPlanAmount(cycleQuote.monthlyReferencePrice, plan.currencyCode, true)} / mês`
                                 : 'Preço oficial a definir no Portal'}
                             </p>
+                            {cycleQuote.isPriceConfigured && currencyCode !== plan.currencyCode && (
+                              <p className="mt-0.5 font-mono-num text-[11px] opacity-70">
+                                Ref. oficial: {formatBillingMoney(cycleQuote.monthlyReferencePrice, plan.currencyCode, true)} / mês
+                              </p>
+                            )}
                             <p className="mt-0.5 text-xs font-semibold opacity-75">
                               {plan.includedSeats} utilizadores incluídos · 30 dias gratuitos
                             </p>
@@ -431,9 +533,14 @@ export function SubscriptionOnboardingScreen({
                       <span className="font-display text-lg font-extrabold">MENSAL</span>
                       <p className="mt-2 font-mono-num text-xl font-extrabold">
                         {selectedPlan.isPriceConfigured && selectedPlan.monthlyPrice > 0
-                          ? `${formatBillingMoney(selectedPlan.monthlyPrice, selectedPlan.currencyCode, true)} / mês`
+                          ? `${formatConvertedPlanAmount(selectedPlan.monthlyPrice, selectedPlan.currencyCode, true)} / mês`
                           : 'Valor mensal oficial no Portal'}
                       </p>
+                      {selectedPlan.isPriceConfigured && selectedPlan.monthlyPrice > 0 && currencyCode !== selectedPlan.currencyCode && (
+                        <p className="font-mono-num text-[11px] opacity-70">
+                          Ref. oficial: {formatBillingMoney(selectedPlan.monthlyPrice, selectedPlan.currencyCode, true)} / mês
+                        </p>
+                      )}
                       <ul className="mt-3 space-y-1.5 text-xs opacity-85">
                         <li className="flex items-center gap-2">
                           <Check className="h-3.5 w-3.5" /> Pagamento mensal após 30 dias gratuitos
@@ -465,9 +572,14 @@ export function SubscriptionOnboardingScreen({
                       <span className="font-display text-lg font-extrabold">ANUAL</span>
                       <p className="mt-1 font-mono-num text-xl font-extrabold">
                         {selectedPlan.isPriceConfigured && selectedPlan.monthlyPrice > 0
-                          ? `${formatBillingMoney(selectedPlan.monthlyPrice * selectedPlan.annualMonthsMultiplier, selectedPlan.currencyCode, true)} / ano`
+                          ? `${formatConvertedPlanAmount(selectedPlan.monthlyPrice * selectedPlan.annualMonthsMultiplier, selectedPlan.currencyCode, true)} / ano`
                           : '10 × mensalidade oficial (2 meses grátis)'}
                       </p>
+                      {selectedPlan.isPriceConfigured && selectedPlan.monthlyPrice > 0 && currencyCode !== selectedPlan.currencyCode && (
+                        <p className="font-mono-num text-[11px] opacity-70">
+                          Ref. oficial: {formatBillingMoney(selectedPlan.monthlyPrice * selectedPlan.annualMonthsMultiplier, selectedPlan.currencyCode, true)} / ano
+                        </p>
+                      )}
                       <ul className="mt-3 space-y-1.5 text-xs opacity-85">
                         <li className="flex items-center gap-2">
                           <Check className="h-3.5 w-3.5" /> Dois meses gratuitos incluídos
@@ -512,9 +624,14 @@ export function SubscriptionOnboardingScreen({
                         <p className="text-sm font-bold">Quantidade adicional</p>
                         <p className="text-[11px] opacity-75">
                           {quote.isPriceConfigured
-                            ? `${formatBillingMoney(quote.additionalSeatUnitPrice, selectedPlan.currencyCode, true)} por licença / ${billingCycle === 'annual' ? 'ano' : 'mês'}`
+                            ? `${formatConvertedPlanAmount(quote.additionalSeatUnitPrice, selectedPlan.currencyCode, true)} por licença / ${billingCycle === 'annual' ? 'ano' : 'mês'}`
                             : 'Preço adicional definido no Portal Super Admin'}
                         </p>
+                        {quote.isPriceConfigured && currencyCode !== selectedPlan.currencyCode && (
+                          <p className="font-mono-num text-[10px] opacity-65">
+                            Ref. oficial: {formatBillingMoney(quote.additionalSeatUnitPrice, selectedPlan.currencyCode, true)}
+                          </p>
+                        )}
                       </div>
                       <div className="flex items-center gap-2">
                         <button
@@ -583,14 +700,14 @@ export function SubscriptionOnboardingScreen({
                     <div className="flex justify-between">
                       <span className="opacity-75">Preço mensal de referência</span>
                       <span className="font-mono-num font-semibold">
-                        {formatBillingMoney(quote.monthlyReferencePrice, selectedPlan.currencyCode, quote.isPriceConfigured)}
+                        {formatConvertedPlanAmount(quote.monthlyReferencePrice, selectedPlan.currencyCode, quote.isPriceConfigured)}
                       </span>
                     </div>
                     {quote.billingCycle === 'annual' && quote.isPriceConfigured && (
                       <div className="flex justify-between text-[#15803D] dark:text-[#4CC38A]">
                         <span>Desconto anual ({quote.effectiveDiscountPercent}%)</span>
                         <span className="font-mono-num font-bold">
-                          -{formatBillingMoney(quote.annualDiscountAmount, selectedPlan.currencyCode, true)}
+                          -{formatConvertedPlanAmount(quote.annualDiscountAmount, selectedPlan.currencyCode, true)}
                         </span>
                       </div>
                     )}
@@ -607,18 +724,26 @@ export function SubscriptionOnboardingScreen({
                     <div className="flex justify-between">
                       <span className="opacity-75">Licenças adicionais (subtotal)</span>
                       <span className="font-mono-num font-semibold">
-                        {formatBillingMoney(quote.additionalSeatsSubtotal, selectedPlan.currencyCode, quote.isPriceConfigured)}
+                        {formatConvertedPlanAmount(quote.additionalSeatsSubtotal, selectedPlan.currencyCode, quote.isPriceConfigured)}
                       </span>
                     </div>
                     <div className="flex justify-between border-t border-[#6a381f]/20 pt-2.5 text-base font-extrabold dark:border-[#ffffb3]/20">
-                      <span>TOTAL {quote.billingCycle === 'annual' ? 'ANUAL' : 'MENSAL'}</span>
+                      <span>TOTAL {quote.billingCycle === 'annual' ? 'ANUAL' : 'MENSAL'} ({currencyCode})</span>
                       <span className="font-mono-num">
-                        {formatBillingMoney(quote.totalCycleAmount, selectedPlan.currencyCode, quote.isPriceConfigured)}
+                        {formatConvertedPlanAmount(quote.totalCycleAmount, selectedPlan.currencyCode, quote.isPriceConfigured)}
                       </span>
                     </div>
+                    {quote.isPriceConfigured && currencyCode !== selectedPlan.currencyCode && (
+                      <div className="flex justify-between text-[11px] opacity-75">
+                        <span>Referência oficial configurada ({selectedPlan.currencyCode})</span>
+                        <span className="font-mono-num font-semibold">
+                          {formatBillingMoney(quote.totalCycleAmount, selectedPlan.currencyCode, true)}
+                        </span>
+                      </div>
+                    )}
                     <div className="flex justify-between rounded-xl bg-[#E2F4EC] px-3 py-2 text-xs font-extrabold text-[#166534] dark:bg-[#14352A] dark:text-[#4CC38A]">
                       <span>VALOR COBRADO DURANTE O TESTE (30 DIAS)</span>
-                      <span className="font-mono-num">0 {selectedPlan.currencyCode}</span>
+                      <span className="font-mono-num">0 {currencyCode}</span>
                     </div>
                   </div>
 
@@ -672,6 +797,23 @@ export function SubscriptionOnboardingScreen({
                   </p>
                 </div>
 
+                {/* Total due after trial in local currency */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#6a381f]/20 bg-[#f4f49e]/60 px-4 py-3 text-xs dark:border-[#ffffb3]/20 dark:bg-[#1a0e08]">
+                  <div>
+                    <p className="font-bold">
+                      Após 30 dias gratuitos — Plano {quote.planCode} ({quote.billingCycle === 'annual' ? 'Anual' : 'Mensal'})
+                    </p>
+                    {quote.isPriceConfigured && currencyCode !== selectedPlan.currencyCode && (
+                      <p className="opacity-75">
+                        Valor oficial configurado: {formatBillingMoney(quote.totalCycleAmount, selectedPlan.currencyCode, true)}
+                      </p>
+                    )}
+                  </div>
+                  <p className="font-mono-num text-base font-extrabold">
+                    {formatConvertedPlanAmount(quote.totalCycleAmount, selectedPlan.currencyCode, quote.isPriceConfigured)}
+                  </p>
+                </div>
+
                 {/* Currency Selector */}
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-bold opacity-75">Moeda:</span>
@@ -679,7 +821,10 @@ export function SubscriptionOnboardingScreen({
                     <button
                       key={c.code}
                       type="button"
-                      onClick={() => setCurrencyCode(c.code)}
+                      onClick={() => {
+                        setCurrencyUserSelected(true);
+                        setCurrencyCode(c.code);
+                      }}
                       className={`min-h-[34px] cursor-pointer rounded-lg border px-3 text-xs font-bold transition-colors ${
                         currencyCode === c.code
                           ? 'border-[#6a381f] bg-[#6a381f] text-[#ffffb3] dark:border-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'

@@ -84,6 +84,9 @@ import {
 } from './utils/crmHelpers';
 import {
   convertCurrencyValue,
+  detectCountryAndCurrency,
+  detectLocalCurrencySync,
+  type DetectedLocaleCurrency,
   ExchangeRatesSnapshot,
   fetchLiveExchangeRates,
   loadCachedExchangeRates,
@@ -141,6 +144,9 @@ export default function App() {
   const [crmError, setCrmError] = useState<string | null>(null);
   const [exchangeRates, setExchangeRates] = useState<ExchangeRatesSnapshot>(
     loadCachedExchangeRates,
+  );
+  const [detectedLocale, setDetectedLocale] = useState<DetectedLocaleCurrency>(
+    detectLocalCurrencySync,
   );
   const [refreshingRates, setRefreshingRates] = useState(false);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
@@ -463,14 +469,19 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [selectedLeadId, newLeadOpen, settingsOpen]);
 
-  // Fetch live exchange rates on mount and every 5 minutes
+  // Fetch live exchange rates & detect user country/currency on mount
   useEffect(() => {
     let active = true;
     const loadFx = async () => {
       const live = await fetchLiveExchangeRates();
       if (active) setExchangeRates(live);
     };
+    const loadLocale = async () => {
+      const loc = await detectCountryAndCurrency();
+      if (active) setDetectedLocale(loc);
+    };
     void loadFx();
+    void loadLocale();
     const id = window.setInterval(() => {
       void loadFx();
     }, 5 * 60 * 1000);
@@ -1468,6 +1479,8 @@ export default function App() {
           <SubscriptionOnboardingScreen
             organizationId={activeOrg?.id || authUser.id}
             userName={authUser.name}
+            exchangeRates={exchangeRates}
+            detectedLocale={detectedLocale}
             onComplete={() => {
               setShowWelcome(true);
               void refreshSubscription(true);
@@ -1520,7 +1533,7 @@ export default function App() {
         authUser={authUser}
         urgentCount={urgentCount}
         agendaCount={agendaCount}
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={isVerifiedSuperAdmin}
       />
 
       {showOlharBootstrapBanner && authUser && (
@@ -1635,10 +1648,13 @@ export default function App() {
           subscription={subscriptionState?.subscription ?? null}
           trialStatus={subscriptionState?.trialStatus ?? null}
           onOpenBilling={() => {
-            setSettingsInitialTab('billing');
+            setSettingsInitialTab(isVerifiedSuperAdmin ? 'general' : 'billing');
             setSettingsInitialToolId(null);
             setSettingsOpen(true);
           }}
+          isSuperAdmin={isVerifiedSuperAdmin}
+          exchangeRates={exchangeRates}
+          detectedLocale={detectedLocale}
         />
       )}
 
@@ -1822,6 +1838,8 @@ export default function App() {
           handleChangeCurrencyRealtime(nextCurrency)
         }
         onLogout={handleLogout}
+        isSuperAdmin={isVerifiedSuperAdmin}
+        detectedLocale={detectedLocale}
       />
 
       <TelefoniaIntegradaDrawer

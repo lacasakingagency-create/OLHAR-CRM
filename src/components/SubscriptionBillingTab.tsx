@@ -29,11 +29,18 @@ import type {
   SubscriptionStatePayload,
   SupportedBillingCurrency,
 } from '../types/subscriptions';
+import {
+  convertCurrencyValue,
+  type DetectedLocaleCurrency,
+  type ExchangeRatesSnapshot,
+} from '../utils/currencyConverter';
 
 interface SubscriptionBillingTabProps {
   organizationId?: string;
   userId?: string;
   onClose: () => void;
+  exchangeRates?: ExchangeRatesSnapshot;
+  detectedLocale?: DetectedLocaleCurrency | null;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -49,6 +56,8 @@ export function SubscriptionBillingTab({
   organizationId,
   userId,
   onClose,
+  exchangeRates,
+  detectedLocale = null,
 }: SubscriptionBillingTabProps) {
   const [state, setState] = useState<SubscriptionStatePayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -89,15 +98,37 @@ export function SubscriptionBillingTab({
     return state.plans.find((p) => p.code === code) || state.plans[0];
   }, [state]);
 
+  const officialCurrency: SupportedBillingCurrency =
+    currentPlan?.currencyCode || state?.subscription?.currencyCode || 'USD';
+
   const quote = useMemo(() => {
     if (!currentPlan || !state?.subscription) return null;
     return calculateSubscriptionQuote({
       plan: currentPlan,
       billingCycle: state.subscription.billingCycle,
       additionalSeats: seatDraft,
-      currencyOverride: state.subscription.currencyCode,
+      currencyOverride: officialCurrency,
     });
-  }, [currentPlan, state?.subscription, seatDraft]);
+  }, [currentPlan, state?.subscription, seatDraft, officialCurrency]);
+
+  const localCurrencyCode = detectedLocale?.currencyCode;
+  const showLocalConversion = Boolean(
+    exchangeRates &&
+      localCurrencyCode &&
+      localCurrencyCode !== officialCurrency &&
+      currentPlan?.isPriceConfigured,
+  );
+  const formatLocalEquivalent = (amount: number): string | null => {
+    if (!showLocalConversion || !exchangeRates || !localCurrencyCode) return null;
+    const converted = convertCurrencyValue(
+      amount,
+      officialCurrency,
+      localCurrencyCode,
+      exchangeRates,
+    );
+    if (converted === undefined) return null;
+    return formatBillingMoney(converted, localCurrencyCode, true);
+  };
 
   const selectedBankAccount = useMemo(
     () => state?.bankAccounts.find((a) => a.currencyCode === transferCurrency) || null,
@@ -203,15 +234,20 @@ export function SubscriptionBillingTab({
 
               <div className="text-right">
                 <p className="text-[11px] font-semibold uppercase opacity-70">
-                  Valor do ciclo
+                  Valor do ciclo ({officialCurrency})
                 </p>
                 <p className="font-mono-num text-base font-extrabold">
                   {formatBillingMoney(
                     quote?.totalCycleAmount ?? sub.totalAmount,
-                    sub.currencyCode,
+                    officialCurrency,
                     Boolean(currentPlan?.isPriceConfigured),
                   )}
                 </p>
+                {showLocalConversion && quote && (
+                  <p className="mt-0.5 font-mono-num text-[11px] font-semibold opacity-80">
+                    ≈ {formatLocalEquivalent(quote.totalCycleAmount)} ({detectedLocale?.countryName})
+                  </p>
+                )}
                 {sub.currentPeriodEnd && (
                   <p className="mt-0.5 text-[10px] opacity-70">
                     Próxima data:{' '}
@@ -220,6 +256,48 @@ export function SubscriptionBillingTab({
                 )}
               </div>
             </div>
+
+            {currentPlan && (
+              <div className="mt-3 grid grid-cols-2 gap-2 border-t border-[#6a381f]/15 pt-3 text-[11px] sm:grid-cols-4 dark:border-[#ffffb3]/15">
+                <div>
+                  <span className="block opacity-70">Moeda oficial</span>
+                  <strong className="font-mono-num font-bold">{officialCurrency}</strong>
+                </div>
+                <div>
+                  <span className="block opacity-70">Mensalidade base</span>
+                  <strong className="font-mono-num font-bold">
+                    {formatBillingMoney(
+                      currentPlan.monthlyPrice,
+                      officialCurrency,
+                      Boolean(currentPlan.isPriceConfigured),
+                    )}
+                  </strong>
+                </div>
+                <div>
+                  <span className="block opacity-70">Anual ({currentPlan.annualMonthsMultiplier} meses)</span>
+                  <strong className="font-mono-num font-bold">
+                    {formatBillingMoney(
+                      currentPlan.monthlyPrice * currentPlan.annualMonthsMultiplier,
+                      officialCurrency,
+                      Boolean(currentPlan.isPriceConfigured),
+                    )}
+                  </strong>
+                </div>
+                <div>
+                  <span className="block opacity-70">Licença adicional</span>
+                  <strong className="font-mono-num font-bold">
+                    {formatBillingMoney(
+                      sub.billingCycle === 'annual'
+                        ? quote?.additionalSeatUnitPrice ??
+                            currentPlan.additionalSeatAnnualPrice
+                        : currentPlan.additionalSeatMonthlyPrice,
+                      officialCurrency,
+                      Boolean(currentPlan.isPriceConfigured),
+                    )}
+                  </strong>
+                </div>
+              </div>
+            )}
 
             <div className="mt-4 flex flex-wrap gap-2">
               <button
