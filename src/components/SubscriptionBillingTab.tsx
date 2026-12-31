@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowUpRight,
   Building2,
   CalendarClock,
   CheckCircle2,
@@ -34,7 +33,6 @@ import type {
 interface SubscriptionBillingTabProps {
   organizationId?: string;
   userId?: string;
-  onOpenOnboarding?: () => void;
   onClose: () => void;
 }
 
@@ -50,7 +48,6 @@ const STATUS_LABELS: Record<string, string> = {
 export function SubscriptionBillingTab({
   organizationId,
   userId,
-  onOpenOnboarding,
   onClose,
 }: SubscriptionBillingTabProps) {
   const [state, setState] = useState<SubscriptionStatePayload | null>(null);
@@ -168,24 +165,11 @@ export function SubscriptionBillingTab({
         <div className="rounded-xl border border-[#6a381f]/25 bg-[#f4f49e]/65 p-5 text-center dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]">
           <Sparkles className="mx-auto mb-2 h-7 w-7 text-[#6a381f] dark:text-[#ffffb3]" />
           <h3 className="font-display text-base font-extrabold">
-            Ainda não ativou um plano
+            Sem subscrição registada para esta organização
           </h3>
           <p className="mx-auto mt-1 max-w-md text-xs opacity-80">
-            Escolha entre os planos PRO (5 utilizadores incluídos) ou ADVANCED (20 utilizadores incluídos) com 30 dias gratuitos.
+            O controlo de planos e ativações é gerido pelo acesso obrigatório de subscrição no login ou diretamente pelo Super Admin no Portal.
           </p>
-          {onOpenOnboarding && (
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenOnboarding();
-              }}
-              className="mt-4 inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#6a381f] px-5 text-xs font-bold text-[#ffffb3] hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f]"
-            >
-              <span>Escolher plano e ativar 30 dias grátis</span>
-              <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-            </button>
-          )}
         </div>
       ) : (
         <>

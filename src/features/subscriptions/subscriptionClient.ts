@@ -1,9 +1,9 @@
 import { supabase } from '../../lib/supabase';
 import {
-  calculateSubscriptionQuote,
   computeFeatureAccessMap,
   computeTrialStatus,
   DEFAULT_BANK_ACCOUNTS,
+  DEFAULT_GLOBAL_SUBSCRIPTION_SETTINGS,
   DEFAULT_SUBSCRIPTION_PLANS,
   PLAN_FEATURE_CATALOG,
 } from './billingCalculator';
@@ -39,28 +39,14 @@ async function readJsonSafely<T>(res: Response): Promise<T | null> {
   }
 }
 
-function getLocalSubKey(orgId: string): string {
-  return `abizmar_subscription_local_v1:${orgId || 'default'}`;
-}
-
-export function loadLocalSubscription(orgId: string): OrganizationSubscription | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(getLocalSubKey(orgId));
-    if (!raw) return null;
-    return JSON.parse(raw) as OrganizationSubscription;
-  } catch {
-    return null;
-  }
-}
-
-function saveLocalSubscription(orgId: string, sub: OrganizationSubscription): void {
+function notifySubscriptionUpdated(orgId: string): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(getLocalSubKey(orgId), JSON.stringify(sub));
-    window.dispatchEvent(new CustomEvent('abizmar:subscription-updated', { detail: { orgId } }));
+    window.dispatchEvent(
+      new CustomEvent('abizmar:subscription-updated', { detail: { orgId } }),
+    );
   } catch {
-    // ignore storage errors
+    // ignore dispatch errors
   }
 }
 
@@ -132,7 +118,7 @@ export async function fetchSubscriptionPlans(): Promise<{
       };
     }
   } catch {
-    // Fallback below
+    // Graceful server-unavailable metadata fallback (never grants workspace access)
   }
   return {
     schemaReady: false,
@@ -142,6 +128,10 @@ export async function fetchSubscriptionPlans(): Promise<{
   };
 }
 
+/**
+ * Consulta o estado autoritativo da subscrição no servidor/Supabase.
+ * NÃO utiliza localStorage como fonte de verdade para subscrições ou pagamentos.
+ */
 export async function fetchSubscriptionState(params: {
   organizationId: string;
   userId?: string;
@@ -155,61 +145,149 @@ export async function fetchSubscriptionState(params: {
       method: 'GET',
       headers,
     });
-    const data = await readJsonSafely<SubscriptionStatePayload>(res);
-    if (res.ok && data) {
-      if (!data.subscription) {
-        const localSub = loadLocalSubscription(organizationId);
-        if (localSub && !data.schemaReady) {
-          return {
-            ...data,
-            subscription: localSub,
-            trialStatus: computeTrialStatus(localSub),
-          };
-        }
-      }
+    const data = await readJsonSafely<SubscriptionStatePayload & { error?: string }>(res);
+    if (res.ok && data && data.accessCheck) {
       return data;
     }
-  } catch {
-    // Graceful local fallback below
+    const errText =
+      data?.error ||
+      `Não foi possível validar a subscrição no servidor (HTTP ${res.status}).`;
+    return {
+      schemaReady: false,
+      persistenceMode: 'unavailable',
+      warning: errText,
+      organizationId,
+      plans: DEFAULT_SUBSCRIPTION_PLANS,
+      featureCatalog: PLAN_FEATURE_CATALOG,
+      bankAccounts: DEFAULT_BANK_ACCOUNTS,
+      gateways: DEFAULT_CLIENT_GATEWAYS,
+      globalSettings: DEFAULT_GLOBAL_SUBSCRIPTION_SETTINGS,
+      accessCheck: {
+        workspaceAllowed: false,
+        isSuperAdmin: false,
+        memberRole: null,
+        canManageBilling: false,
+        accessDecision: 'schema_pending',
+        gateReason: errText,
+        organizationId,
+        subscriptionStatus: null,
+        planCode: null,
+        trialEndsAt: null,
+        gracePeriodEndsAt: null,
+      },
+      subscription: null,
+      licenses: {
+        includedSeats: 5,
+        additionalSeats: 0,
+        pendingRemovalSeats: 0,
+        totalSeats: 5,
+        usedSeats: 0,
+        pendingInvites: 0,
+        availableSeats: 0,
+      },
+      trialStatus: computeTrialStatus(null),
+      paymentMethods: [],
+      transactions: [],
+      invoices: [],
+      events: [],
+      featureAccess: computeFeatureAccessMap(DEFAULT_SUBSCRIPTION_PLANS[0], {
+        id: 'none',
+        organizationId,
+        planCode: 'PRO',
+        status: 'expired',
+        billingCycle: 'monthly',
+        currencyCode: 'USD',
+        includedSeats: 5,
+        additionalSeats: 0,
+        pendingRemovalSeats: 0,
+        totalSeats: 5,
+        paymentMethodType: 'none_trial',
+        trialStartsAt: null,
+        trialEndsAt: null,
+        currentPeriodStart: null,
+        currentPeriodEnd: null,
+        cancelAtPeriodEnd: false,
+        baseAmount: 0,
+        extraSeatsAmount: 0,
+        totalAmount: 0,
+        createdAt: '',
+        updatedAt: '',
+      }),
+    };
+  } catch (err) {
+    const msg =
+      err instanceof Error
+        ? err.message
+        : 'Servidor de validação de subscrições inacessível.';
+    return {
+      schemaReady: false,
+      persistenceMode: 'unavailable',
+      warning: msg,
+      organizationId,
+      plans: DEFAULT_SUBSCRIPTION_PLANS,
+      featureCatalog: PLAN_FEATURE_CATALOG,
+      bankAccounts: DEFAULT_BANK_ACCOUNTS,
+      gateways: DEFAULT_CLIENT_GATEWAYS,
+      globalSettings: DEFAULT_GLOBAL_SUBSCRIPTION_SETTINGS,
+      accessCheck: {
+        workspaceAllowed: false,
+        isSuperAdmin: false,
+        memberRole: null,
+        canManageBilling: false,
+        accessDecision: 'schema_pending',
+        gateReason: msg,
+        organizationId,
+        subscriptionStatus: null,
+        planCode: null,
+        trialEndsAt: null,
+        gracePeriodEndsAt: null,
+      },
+      subscription: null,
+      licenses: {
+        includedSeats: 5,
+        additionalSeats: 0,
+        pendingRemovalSeats: 0,
+        totalSeats: 5,
+        usedSeats: 0,
+        pendingInvites: 0,
+        availableSeats: 0,
+      },
+      trialStatus: computeTrialStatus(null),
+      paymentMethods: [],
+      transactions: [],
+      invoices: [],
+      events: [],
+      featureAccess: computeFeatureAccessMap(DEFAULT_SUBSCRIPTION_PLANS[0], {
+        id: 'none',
+        organizationId,
+        planCode: 'PRO',
+        status: 'expired',
+        billingCycle: 'monthly',
+        currencyCode: 'USD',
+        includedSeats: 5,
+        additionalSeats: 0,
+        pendingRemovalSeats: 0,
+        totalSeats: 5,
+        paymentMethodType: 'none_trial',
+        trialStartsAt: null,
+        trialEndsAt: null,
+        currentPeriodStart: null,
+        currentPeriodEnd: null,
+        cancelAtPeriodEnd: false,
+        baseAmount: 0,
+        extraSeatsAmount: 0,
+        totalAmount: 0,
+        createdAt: '',
+        updatedAt: '',
+      }),
+    };
   }
-
-  const localSub = loadLocalSubscription(organizationId);
-  const activePlan =
-    DEFAULT_SUBSCRIPTION_PLANS.find((p) => p.code === (localSub?.planCode || 'PRO')) ||
-    DEFAULT_SUBSCRIPTION_PLANS[0];
-  const includedSeats = localSub?.includedSeats ?? activePlan.includedSeats;
-  const additionalSeats = localSub?.additionalSeats ?? 0;
-  const totalSeats = includedSeats + additionalSeats;
-
-  return {
-    schemaReady: false,
-    persistenceMode: 'local',
-    warning:
-      'A utilizar estado local até executar a migration 0014_abizmar_subscriptions.sql no Supabase.',
-    organizationId,
-    plans: DEFAULT_SUBSCRIPTION_PLANS,
-    featureCatalog: PLAN_FEATURE_CATALOG,
-    bankAccounts: DEFAULT_BANK_ACCOUNTS,
-    gateways: DEFAULT_CLIENT_GATEWAYS,
-    subscription: localSub,
-    licenses: {
-      includedSeats,
-      additionalSeats,
-      pendingRemovalSeats: localSub?.pendingRemovalSeats ?? 0,
-      totalSeats,
-      usedSeats: 1,
-      pendingInvites: 0,
-      availableSeats: Math.max(0, totalSeats - 1),
-    },
-    trialStatus: computeTrialStatus(localSub),
-    paymentMethods: [],
-    transactions: [],
-    invoices: [],
-    events: [],
-    featureAccess: computeFeatureAccessMap(activePlan, localSub),
-  };
 }
 
+/**
+ * Ativa o período experimental EXCLUSIVAMENTE no servidor/Supabase.
+ * Sem fallback para localStorage — nunca simula subscrição ou pagamento.
+ */
 export async function activateSubscriptionTrial(params: {
   organizationId: string;
   planCode: PlanCode;
@@ -218,8 +296,12 @@ export async function activateSubscriptionTrial(params: {
   currencyCode: SupportedBillingCurrency;
   paymentMethodType: PaymentMethodType;
   referenceNote?: string;
-  plans: SubscriptionPlanConfig[];
-}): Promise<{ ok: boolean; subscription: OrganizationSubscription; warning?: string }> {
+  plans?: SubscriptionPlanConfig[];
+}): Promise<{
+  ok: boolean;
+  subscription?: OrganizationSubscription;
+  error?: string;
+}> {
   const {
     organizationId,
     planCode,
@@ -228,7 +310,6 @@ export async function activateSubscriptionTrial(params: {
     currencyCode,
     paymentMethodType,
     referenceNote,
-    plans,
   } = params;
 
   try {
@@ -252,52 +333,26 @@ export async function activateSubscriptionTrial(params: {
       subscription?: OrganizationSubscription;
       error?: string;
     }>(res);
+
     if (res.ok && data?.subscription) {
-      saveLocalSubscription(organizationId, data.subscription);
+      notifySubscriptionUpdated(organizationId);
       return { ok: true, subscription: data.subscription };
     }
-  } catch {
-    // Fallback to local state so onboarding never blocks user when migration 0014 is pending
+    return {
+      ok: false,
+      error:
+        data?.error ||
+        `Não foi possível ativar o período experimental no servidor (HTTP ${res.status}).`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Erro de ligação ao servidor ao ativar subscrição.',
+    };
   }
-
-  const plan = plans.find((p) => p.code === planCode) || DEFAULT_SUBSCRIPTION_PLANS[0];
-  const quote = calculateSubscriptionQuote({
-    plan,
-    billingCycle,
-    additionalSeats,
-    currencyOverride: currencyCode,
-  });
-  const nowIso = new Date().toISOString();
-  const localSub: OrganizationSubscription = {
-    id: `local-sub-${Date.now()}`,
-    organizationId,
-    planCode,
-    status: 'trialing',
-    billingCycle,
-    currencyCode,
-    includedSeats: quote.includedSeats,
-    additionalSeats: quote.additionalSeats,
-    pendingRemovalSeats: 0,
-    totalSeats: quote.totalSeats,
-    paymentMethodType,
-    trialStartsAt: quote.trialStartDate,
-    trialEndsAt: quote.trialEndDate,
-    currentPeriodStart: quote.trialStartDate,
-    currentPeriodEnd: quote.trialEndDate,
-    cancelAtPeriodEnd: false,
-    baseAmount: quote.planCyclePrice,
-    extraSeatsAmount: quote.additionalSeatsSubtotal,
-    totalAmount: quote.totalCycleAmount,
-    createdAt: nowIso,
-    updatedAt: nowIso,
-  };
-  saveLocalSubscription(organizationId, localSub);
-  return {
-    ok: true,
-    subscription: localSub,
-    warning:
-      'Período experimental ativado. Execute a migration 0014 no Supabase para sincronização central no servidor.',
-  };
 }
 
 export async function postSubscriptionAction(
@@ -312,11 +367,8 @@ export async function postSubscriptionAction(
     });
     const data = await readJsonSafely<Record<string, unknown>>(res);
     if (res.ok && data) {
-      if (data.subscription && typeof body.organizationId === 'string') {
-        saveLocalSubscription(
-          body.organizationId,
-          data.subscription as OrganizationSubscription,
-        );
+      if (typeof body.organizationId === 'string') {
+        notifySubscriptionUpdated(body.organizationId);
       }
       return { ok: true, data };
     }

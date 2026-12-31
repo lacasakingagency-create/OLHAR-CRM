@@ -5,13 +5,20 @@ import {
   calculateSubscriptionQuote,
   computeFeatureAccessMap,
   computeTrialStatus,
+  DEFAULT_GLOBAL_SUBSCRIPTION_SETTINGS,
   DEFAULT_SUBSCRIPTION_PLANS,
   formatBillingMoney,
 } from '../billingCalculator.js';
+import {
+  evaluateSubscriptionAccess,
+  enforceWorkspaceSubscriptionGate,
+} from '../../../server/subscriptions/accessGate.js';
 import { verifyPaymentWebhookSignature } from '../../../server/subscriptions/paymentProviders.js';
 import {
   handleGetPortalSubscriptions,
   handlePostPaymentWebhook,
+  handlePostPortalSubscriptionsAction,
+  handlePostSubscriptionAction,
 } from '../../../server/subscriptions/subscriptionsRouter.js';
 import type { OrganizationSubscription } from '../../../types/subscriptions.js';
 
@@ -73,14 +80,14 @@ describe('ABIZMAR Subscriptions — Pricing & Rules', () => {
       now: new Date('2026-01-01T00:00:00.000Z'),
     });
 
-    assert.equal(quote.planCyclePrice, 1200); // 120 * 10
-    assert.equal(quote.annualFullReferencePrice, 1440); // 120 * 12
+    assert.equal(quote.planCyclePrice, 1200);
+    assert.equal(quote.annualFullReferencePrice, 1440);
     assert.equal(quote.annualDiscountAmount, 240);
     assert.equal(quote.effectiveDiscountPercent, 16.67);
-    assert.equal(quote.additionalSeatUnitPrice, 150); // 15 * 10
-    assert.equal(quote.additionalSeatsSubtotal, 450); // 150 * 3
+    assert.equal(quote.additionalSeatUnitPrice, 150);
+    assert.equal(quote.additionalSeatsSubtotal, 450);
     assert.equal(quote.totalCycleAmount, 1650);
-    assert.equal(quote.totalSeats, 8); // 5 included + 3 extra
+    assert.equal(quote.totalSeats, 8);
     assert.equal(quote.dueDuringTrial, 0);
   });
 
@@ -121,12 +128,222 @@ describe('ABIZMAR Subscriptions — Pricing & Rules', () => {
     assert.equal(advAccess.admin_advanced_audit_api, true);
 
     const expiredAccess = computeFeatureAccessMap(adv, makeSub({ planCode: 'ADVANCED', status: 'expired' }));
-    assert.equal(expiredAccess.crm_core, true); // Historical CRM data remains protected
+    assert.equal(expiredAccess.crm_core, true);
     assert.equal(expiredAccess.brain_multi_agent, false);
   });
 });
 
-describe('ABIZMAR Subscriptions — Webhook & Portal Security', () => {
+describe('ABIZMAR Subscriptions Gate — Access Matrix', () => {
+  const nowMs = new Date('2026-01-10T00:00:00.000Z').getTime();
+
+  it('directs new org owner/admin without subscription to mandatory onboarding', () => {
+    const res = evaluateSubscriptionAccess({
+      organizationId: 'org-new',
+      isSuperAdmin: false,
+      memberRole: 'owner',
+      schemaReady: true,
+      subscription: null,
+      nowMs,
+    });
+    assert.equal(res.workspaceAllowed, false);
+    assert.equal(res.accessDecision, 'onboarding_required');
+    assert.equal(res.canManageBilling, true);
+  });
+
+  it('blocks collaborator/manager of unsubscribed org without onboarding option', () => {
+    const res = evaluateSubscriptionAccess({
+      organizationId: 'org-new',
+      isSuperAdmin: false,
+      memberRole: 'member',
+      schemaReady: true,
+      subscription: null,
+      nowMs,
+    });
+    assert.equal(res.workspaceAllowed, false);
+    assert.equal(res.accessDecision, 'org_blocked_collaborator');
+    assert.equal(res.canManageBilling, false);
+  });
+
+  it('allows returning org owner/admin and collaborator directly when trial is valid', () => {
+    const sub = makeSub({ status: 'trialing' });
+    const ownerRes = evaluateSubscriptionAccess({
+      organizationId: 'org-test-1',
+      isSuperAdmin: false,
+      memberRole: 'owner',
+      schemaReady: true,
+      subscription: sub,
+      nowMs,
+    });
+    assert.equal(ownerRes.workspaceAllowed, true);
+    assert.equal(ownerRes.accessDecision, 'trialing');
+
+    const collabRes = evaluateSubscriptionAccess({
+      organizationId: 'org-test-1',
+      isSuperAdmin: false,
+      memberRole: 'seller',
+      schemaReady: true,
+      subscription: sub,
+      nowMs,
+    });
+    assert.equal(collabRes.workspaceAllowed, true);
+    assert.equal(collabRes.accessDecision, 'trialing');
+    assert.equal(collabRes.canManageBilling, false);
+  });
+
+  it('allows active paid org members directly into workspace', () => {
+    const res = evaluateSubscriptionAccess({
+      organizationId: 'org-paid',
+      isSuperAdmin: false,
+      memberRole: 'manager',
+      schemaReady: true,
+      subscription: makeSub({ status: 'active', planCode: 'ADVANCED' }),
+      nowMs,
+    });
+    assert.equal(res.workspaceAllowed, true);
+    assert.equal(res.accessDecision, 'active');
+    assert.equal(res.planCode, 'ADVANCED');
+  });
+
+  it('blocks expired trial without grace period, allows during explicit grace period', () => {
+    const expiredSub = makeSub({
+      status: 'trialing',
+      trialEndsAt: new Date(nowMs - 86_400_000).toISOString(),
+      gracePeriodEndsAt: null,
+    });
+    const blockedOwner = evaluateSubscriptionAccess({
+      organizationId: 'org-exp',
+      isSuperAdmin: false,
+      memberRole: 'admin',
+      schemaReady: true,
+      subscription: expiredSub,
+      nowMs,
+    });
+    assert.equal(blockedOwner.workspaceAllowed, false);
+    assert.equal(blockedOwner.accessDecision, 'onboarding_required');
+
+    const blockedMember = evaluateSubscriptionAccess({
+      organizationId: 'org-exp',
+      isSuperAdmin: false,
+      memberRole: 'member',
+      schemaReady: true,
+      subscription: expiredSub,
+      nowMs,
+    });
+    assert.equal(blockedMember.workspaceAllowed, false);
+    assert.equal(blockedMember.accessDecision, 'org_blocked_collaborator');
+
+    const graceSub = makeSub({
+      status: 'trialing',
+      trialEndsAt: new Date(nowMs - 86_400_000).toISOString(),
+      gracePeriodEndsAt: new Date(nowMs + 2 * 86_400_000).toISOString(),
+    });
+    const graceAllowed = evaluateSubscriptionAccess({
+      organizationId: 'org-exp',
+      isSuperAdmin: false,
+      memberRole: 'member',
+      schemaReady: true,
+      subscription: graceSub,
+      nowMs,
+    });
+    assert.equal(graceAllowed.workspaceAllowed, true);
+    assert.equal(graceAllowed.accessDecision, 'grace_period');
+  });
+
+  it('blocks pending_payment by default and honors Super Admin global rule override', () => {
+    const pendingSub = makeSub({ status: 'pending_payment' });
+    const defaultBlocked = evaluateSubscriptionAccess({
+      organizationId: 'org-pending',
+      isSuperAdmin: false,
+      memberRole: 'owner',
+      schemaReady: true,
+      subscription: pendingSub,
+      globalSettings: { ...DEFAULT_GLOBAL_SUBSCRIPTION_SETTINGS, allowPendingPaymentAccess: false },
+      nowMs,
+    });
+    assert.equal(defaultBlocked.workspaceAllowed, false);
+    assert.equal(defaultBlocked.subscriptionStatus, 'pending_payment');
+
+    const explicitAllowed = evaluateSubscriptionAccess({
+      organizationId: 'org-pending',
+      isSuperAdmin: false,
+      memberRole: 'owner',
+      schemaReady: true,
+      subscription: pendingSub,
+      globalSettings: { ...DEFAULT_GLOBAL_SUBSCRIPTION_SETTINGS, allowPendingPaymentAccess: true },
+      nowMs,
+    });
+    assert.equal(explicitAllowed.workspaceAllowed, true);
+    assert.equal(explicitAllowed.accessDecision, 'pending_allowed');
+  });
+
+  it('blocks suspended, cancelled, and past_due outside tolerance while preserving plan context', () => {
+    const suspended = evaluateSubscriptionAccess({
+      organizationId: 'org-susp',
+      isSuperAdmin: false,
+      memberRole: 'owner',
+      schemaReady: true,
+      subscription: makeSub({
+        status: 'active',
+        suspendedAt: new Date(nowMs - 1000).toISOString(),
+        suspensionReason: 'Revisão administrativa',
+      }),
+      nowMs,
+    });
+    assert.equal(suspended.workspaceAllowed, false);
+    assert.match(suspended.gateReason, /Revisão administrativa/);
+
+    const cancelled = evaluateSubscriptionAccess({
+      organizationId: 'org-canc',
+      isSuperAdmin: false,
+      memberRole: 'owner',
+      schemaReady: true,
+      subscription: makeSub({ status: 'cancelled' }),
+      nowMs,
+    });
+    assert.equal(cancelled.workspaceAllowed, false);
+    assert.match(cancelled.gateReason, /preservados/i);
+
+    const pastDueBlocked = evaluateSubscriptionAccess({
+      organizationId: 'org-pd',
+      isSuperAdmin: false,
+      memberRole: 'member',
+      schemaReady: true,
+      subscription: makeSub({ status: 'past_due', gracePeriodEndsAt: null }),
+      globalSettings: { ...DEFAULT_GLOBAL_SUBSCRIPTION_SETTINGS, allowPastDueAccess: false },
+      nowMs,
+    });
+    assert.equal(pastDueBlocked.workspaceAllowed, false);
+  });
+
+  it('always bypasses subscription gate for verified Super Admin (even with null subscription or pending schema)', () => {
+    const bypass = evaluateSubscriptionAccess({
+      organizationId: 'platform',
+      isSuperAdmin: true,
+      memberRole: null,
+      schemaReady: false,
+      subscription: null,
+      nowMs,
+    });
+    assert.equal(bypass.workspaceAllowed, true);
+    assert.equal(bypass.accessDecision, 'superadmin_bypass');
+    assert.equal(bypass.isSuperAdmin, true);
+  });
+
+  it('blocks regular users with schema_pending when database migrations are missing', () => {
+    const pending = evaluateSubscriptionAccess({
+      organizationId: 'org-1',
+      isSuperAdmin: false,
+      memberRole: 'owner',
+      schemaReady: false,
+      subscription: null,
+      nowMs,
+    });
+    assert.equal(pending.workspaceAllowed, false);
+    assert.equal(pending.accessDecision, 'schema_pending');
+  });
+});
+
+describe('ABIZMAR Subscriptions — Webhook, API Gate & Portal Security', () => {
   it('rejects unsigned or invalid webhook signatures and accepts valid HMAC-SHA256', async () => {
     const prevSecret = process.env.STRIPE_WEBHOOK_SECRET;
     process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_abizmar_123';
@@ -159,7 +376,6 @@ describe('ABIZMAR Subscriptions — Webhook & Portal Security', () => {
       });
       assert.equal(good.ok, true);
 
-      // Router returns HTTP 401 on invalid webhook signature
       const resp = await handlePostPaymentWebhook({
         provider: 'stripe',
         rawBody,
@@ -173,8 +389,32 @@ describe('ABIZMAR Subscriptions — Webhook & Portal Security', () => {
     }
   });
 
-  it('blocks unauthenticated/non-superadmin access to portal subscriptions endpoint', async () => {
-    const resp = await handleGetPortalSubscriptions({}, { headers: {} });
-    assert.ok(resp.status === 401 || resp.status === 403);
+  it('blocks unauthenticated/non-superadmin access to portal subscriptions read & write endpoints', async () => {
+    const getResp = await handleGetPortalSubscriptions({}, { headers: {}, overrideAuthMode: 'supabase-auth' });
+    assert.ok(getResp.status === 401 || getResp.status === 403);
+
+    const postResp = await handlePostPortalSubscriptionsAction(
+      { action: 'update_global_settings', newTrialsEnabled: false },
+      { headers: {}, overrideAuthMode: 'supabase-auth' },
+    );
+    assert.ok(postResp.status === 401 || postResp.status === 403);
+  });
+
+  it('fails closed on subscription mutation endpoint and API gate when unauthenticated in supabase-auth mode', async () => {
+    const actionResp = await handlePostSubscriptionAction(
+      { action: 'start_trial', organizationId: 'org-1', planCode: 'PRO', billingCycle: 'monthly', additionalSeats: 0, currencyCode: 'EUR', paymentMethodType: 'none_trial' },
+      { headers: {}, overrideAuthMode: 'supabase-auth' },
+    );
+    assert.ok(actionResp.status === 401 || actionResp.status === 403);
+
+    const gateResp = await enforceWorkspaceSubscriptionGate({
+      headers: {},
+      requestedOrganizationId: 'org-1',
+      overrideAuthMode: 'supabase-auth',
+    });
+    assert.equal(gateResp.ok, false);
+    if (!gateResp.ok) {
+      assert.ok(gateResp.response.status === 401 || gateResp.response.status === 403);
+    }
   });
 });

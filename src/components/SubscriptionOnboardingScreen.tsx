@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   CreditCard,
   Lock,
+  LogOut,
   Minus,
   Plus,
   QrCode,
@@ -40,6 +41,7 @@ interface SubscriptionOnboardingScreenProps {
   organizationId: string;
   userName?: string;
   onComplete: (subscription: OrganizationSubscription) => void;
+  onLogout?: () => void;
 }
 
 type CheckoutStep = 'plan' | 'billing' | 'seats' | 'summary' | 'payment';
@@ -111,6 +113,7 @@ export function SubscriptionOnboardingScreen({
   organizationId,
   userName,
   onComplete,
+  onLogout,
 }: SubscriptionOnboardingScreenProps) {
   const [step, setStep] = useState<CheckoutStep>('plan');
   const [plans, setPlans] = useState<SubscriptionPlanConfig[]>([]);
@@ -189,10 +192,10 @@ export function SubscriptionOnboardingScreen({
         referenceNote: bankReference.trim() || undefined,
         plans,
       });
-      if (res.ok) {
+      if (res.ok && res.subscription) {
         onComplete(res.subscription);
       } else {
-        setError('Não foi possível ativar o período experimental.');
+        setError(res.error || 'Não foi possível ativar o período experimental.');
       }
     } finally {
       setSubmitting(false);
@@ -205,7 +208,17 @@ export function SubscriptionOnboardingScreen({
     <div className="min-h-dvh bg-[#f4f49e] px-4 py-6 text-[#6a381f] sm:px-6 md:py-10 dark:bg-[#1a0e08] dark:text-[#ffffb3]">
       <div className="mx-auto max-w-5xl space-y-6">
         {/* Brand Header */}
-        <header className="flex flex-col items-center text-center">
+        <header className="relative flex flex-col items-center text-center">
+          {onLogout && (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="absolute top-0 right-0 inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 rounded-xl border border-[#6a381f]/25 bg-[#ffffb3]/90 px-3 text-xs font-bold text-[#6a381f] hover:bg-[#ffffb3] dark:border-[#ffffb3]/25 dark:bg-[#24140b] dark:text-[#ffffb3]"
+            >
+              <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Terminar sessão</span>
+            </button>
+          )}
           <div className="mb-4 inline-flex items-center justify-center overflow-hidden rounded-2xl border border-[#6a381f]/20 bg-[#ffffb3] px-5 py-3 shadow-sm dark:border-[#ffffb3]/25 dark:bg-[#ffffb3]">
             <span className="block w-[220px] overflow-hidden sm:w-[270px]">
               <img

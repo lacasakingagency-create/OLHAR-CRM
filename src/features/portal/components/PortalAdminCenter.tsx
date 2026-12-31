@@ -4,6 +4,7 @@ import {
   Building,
   CreditCard,
   Globe,
+  Landmark,
   RefreshCw,
   Server,
   ShieldAlert,
@@ -17,6 +18,7 @@ import {
   postPortalToggleModule,
 } from '../../goals/services/goalsClient';
 import { PortalSubscriptionsPanel } from './PortalSubscriptionsPanel';
+import { PortalPaymentCenterPanel } from './PortalPaymentCenterPanel';
 
 interface PortalAdminCenterProps {
   authUser: AuthUser;
@@ -32,7 +34,7 @@ export function PortalAdminCenter({
   const [statusCode, setStatusCode] = useState<number>(200);
   const [data, setData] = useState<PlatformOverviewPayload | null>(null);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'overview' | 'subscriptions'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'subscriptions' | 'payments'>('overview');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -122,6 +124,21 @@ export function PortalAdminCenter({
           <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Subscrições &amp; Planos</span>
         </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'payments'}
+          onClick={() => setActiveTab('payments')}
+          className={`inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg px-4 text-xs font-bold transition-colors ${
+            activeTab === 'payments'
+              ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+              : 'border border-[#6a381f]/20 bg-[#ffffb3] text-[#6a381f] hover:bg-[#f4f49e] dark:border-[#ffffb3]/20 dark:bg-[#24140b] dark:text-[#ffffb3]'
+          }`}
+        >
+          <Landmark className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Centro de Pagamentos</span>
+        </button>
       </div>
 
       {activeTab === 'subscriptions' && (
@@ -129,6 +146,10 @@ export function PortalAdminCenter({
           organizationId={organizationId}
           userId={authUser.id}
         />
+      )}
+
+      {activeTab === 'payments' && (
+        <PortalPaymentCenterPanel organizationId={organizationId} />
       )}
 
       {activeTab === 'overview' && statusCode === 403 && !loading && (

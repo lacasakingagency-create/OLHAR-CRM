@@ -42,6 +42,14 @@ import {
   handlePostPortalSubscriptionsAction,
   handlePostSubscriptionAction,
 } from '../subscriptions/subscriptionsRouter.js';
+import { enforceWorkspaceSubscriptionGate } from '../subscriptions/accessGate.js';
+import {
+  handleGetCheckoutOptions,
+  handleGetPaymentCenterOverview,
+  handlePostCreateCheckoutSession,
+  handlePostPaymentCenterAction,
+  handlePostUnifiedPaymentWebhook,
+} from '../payments/paymentCenterRouter.js';
 
 type HttpMethod = 'GET' | 'POST';
 type RouteQuery = Record<string, string | string[]>;
@@ -482,9 +490,89 @@ const API_ROUTES: Record<string, RouteDefinition> = {
     handle: ({ req, headers }) =>
       handlePostPortalSubscriptionsAction(req.body, { headers }),
   },
+  // --- ABIZMAR Payment Center & Global Checkout ---
+  '/api/payments/checkout-options': {
+    allowedMethods: 'GET',
+    handle: ({ query, headers }) =>
+      handleGetCheckoutOptions(
+        {
+          organizationId: pickParam(query.organizationId),
+          countryCode: pickParam(query.countryCode),
+        },
+        { headers },
+      ),
+  },
+  '/api/payments/checkout/session': {
+    allowedMethods: 'POST',
+    handle: ({ req, headers }) =>
+      handlePostCreateCheckoutSession(req.body, { headers }),
+  },
+  '/api/payments/webhook': {
+    allowedMethods: 'POST',
+    handle: ({ req, query, headers }) => {
+      const p = pickParam(query.provider);
+      const provider: 'stripe' | 'paypal' | 'airtm' | 'emis_mcx' | 'pix' =
+        p === 'paypal' || p === 'airtm' || p === 'emis_mcx' || p === 'pix'
+          ? p
+          : 'stripe';
+      const sig =
+        getHeaderValue(headers, 'stripe-signature') ||
+        getHeaderValue(headers, 'x-webhook-signature') ||
+        undefined;
+      const rawBody =
+        typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
+      return handlePostUnifiedPaymentWebhook({
+        provider,
+        rawBody,
+        signatureHeader: sig,
+        body: req.body,
+      });
+    },
+  },
+  '/api/portal/payment-center': {
+    allowedMethods: 'GET',
+    handle: ({ query, headers }) =>
+      handleGetPaymentCenterOverview(
+        {
+          range: pickParam(query.range),
+          startDate: pickParam(query.startDate),
+          endDate: pickParam(query.endDate),
+          country: pickParam(query.country),
+          currency: pickParam(query.currency),
+          gateway: pickParam(query.gateway),
+          plan: pickParam(query.plan),
+          organizationId: pickParam(query.organizationId),
+        },
+        { headers },
+      ),
+  },
+  '/api/portal/payment-center/action': {
+    allowedMethods: 'POST',
+    handle: ({ req, headers }) =>
+      handlePostPaymentCenterAction(req.body, { headers }),
+  },
 };
 
 export const CONSOLIDATED_API_ROUTE_LIST = Object.keys(API_ROUTES);
+
+const SUBSCRIPTION_GATED_ROUTES = new Set<string>([
+  '/api/ai/context',
+  '/api/ai/conversations',
+  '/api/ai/audit',
+  '/api/ai/chat',
+  '/api/ai/transcribe',
+  '/api/ai/sync',
+  '/api/ai/speak',
+  '/api/communication/state',
+  '/api/communication/action',
+  '/api/communication/agents-config',
+  '/api/communication/send',
+  '/api/communication/autonomous',
+  '/api/communication/handoff',
+  '/api/goals/state',
+  '/api/goals/action',
+  '/api/boards/action',
+]);
 
 export async function dispatchVercelApiRequest(
   req: VercelRequestLike,
@@ -504,13 +592,28 @@ export async function dispatchVercelApiRequest(
     return;
   }
 
-  await runVercelEndpoint(req, res, route.allowedMethods, ({ headers, signal }) =>
-    route.handle({
+  await runVercelEndpoint(req, res, route.allowedMethods, async ({ headers, signal }) => {
+    if (SUBSCRIPTION_GATED_ROUTES.has(pathname)) {
+      const bodyObj =
+        req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+      const requestedOrgId =
+        pickParam(query.organizationId) ||
+        (typeof bodyObj?.organizationId === 'string' ? bodyObj.organizationId : undefined);
+      const gate = await enforceWorkspaceSubscriptionGate({
+        headers,
+        requestedOrganizationId: requestedOrgId,
+      });
+      if (!gate.ok) {
+        return gate.response;
+      }
+    }
+
+    return route.handle({
       req,
       query,
       cleanPathAndSearch,
       headers,
       signal,
-    }),
-  );
+    });
+  });
 }

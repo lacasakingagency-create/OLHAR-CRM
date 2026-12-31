@@ -3,6 +3,7 @@ import { AgendaView } from './components/AgendaView';
 import { AuthScreen } from './components/AuthScreen';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { SubscriptionOnboardingScreen } from './components/SubscriptionOnboardingScreen';
+import { SubscriptionAccessBlockedScreen } from './components/SubscriptionAccessBlockedScreen';
 import { DashboardView } from './components/DashboardView';
 import { KanbanBoard } from './components/KanbanBoard';
 import { LeadDrawer } from './components/LeadDrawer';
@@ -97,10 +98,13 @@ const LEGACY_LOCAL_KEYS = [
 
 export default function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
-  const [showSubscriptionOnboarding, setShowSubscriptionOnboarding] = useState(false);
   const [showWelcome, setShowWelcome] = useState(false);
   const [subscriptionState, setSubscriptionState] =
     useState<SubscriptionStatePayload | null>(null);
+  const [subscriptionLoadedScope, setSubscriptionLoadedScope] = useState<string | null>(null);
+  const [subscriptionChecking, setSubscriptionChecking] = useState(false);
+  const [orgResolvedUserId, setOrgResolvedUserId] = useState<string | null>(null);
+  const [superAdminCheckedUserId, setSuperAdminCheckedUserId] = useState<string | null>(null);
   const [activeOrg, setActiveOrg] = useState<OrganizationSummary | null>(null);
   const [userOrgs, setUserOrgs] = useState<OrganizationSummary[]>([]);
   const [bootstrapResult, setBootstrapResult] = useState<BootstrapExecutionResult | null>(null);
@@ -211,6 +215,13 @@ export default function App() {
       } else {
         sharedRealtimeManager.unsubscribeAll();
         setAuthUser(null);
+        setShowWelcome(false);
+        setSubscriptionState(null);
+        setSubscriptionLoadedScope(null);
+        setSubscriptionChecking(false);
+        setOrgResolvedUserId(null);
+        setSuperAdminCheckedUserId(null);
+        setIsSuperAdmin(false);
         setActiveOrg(null);
         setUserOrgs([]);
         setBootstrapResult(null);
@@ -307,6 +318,7 @@ export default function App() {
 
       const resolvedOrg = workspace.activeOrganization;
       setActiveOrg(resolvedOrg);
+      setOrgResolvedUserId(authUser.id);
       if (resolvedOrg) {
         await syncRemoteCrmState(authUser.id, resolvedOrg.id);
       } else {
@@ -334,20 +346,36 @@ export default function App() {
   useEffect(() => {
     if (!authUser) {
       setIsSuperAdmin(false);
+      setSuperAdminCheckedUserId(null);
       return;
     }
     let mounted = true;
     const checkSuperAdmin = async () => {
       if (isBootstrapOwner(authUser.id)) {
-        if (mounted) setIsSuperAdmin(true);
+        if (mounted) {
+          setIsSuperAdmin(true);
+          setSuperAdminCheckedUserId(authUser.id);
+        }
         return;
       }
-      if (!supabase || !isSupabaseConfigured) return;
+      if (!supabase || !isSupabaseConfigured) {
+        if (mounted) {
+          setIsSuperAdmin(false);
+          setSuperAdminCheckedUserId(authUser.id);
+        }
+        return;
+      }
       try {
         const { data } = await supabase.rpc('is_platform_superadmin');
-        if (mounted) setIsSuperAdmin(data === true);
+        if (mounted) {
+          setIsSuperAdmin(data === true);
+          setSuperAdminCheckedUserId(authUser.id);
+        }
       } catch {
-        if (mounted) setIsSuperAdmin(false);
+        if (mounted) {
+          setIsSuperAdmin(false);
+          setSuperAdminCheckedUserId(authUser.id);
+        }
       }
     };
     void checkSuperAdmin();
@@ -1172,27 +1200,41 @@ export default function App() {
     return { ok: true, updatedLead };
   };
 
-  const refreshSubscription = useCallback(async () => {
+  const currentSubscriptionScope = authUser
+    ? `${authUser.id}:${activeOrg?.id || 'none'}`
+    : null;
+
+  const refreshSubscription = useCallback(async (showSpinner = false) => {
     if (!authUser) {
       setSubscriptionState(null);
+      setSubscriptionLoadedScope(null);
+      setSubscriptionChecking(false);
       return;
     }
     const orgId = activeOrg?.id || authUser.id;
-    const payload = await fetchSubscriptionState({
-      organizationId: orgId,
-      userId: authUser.id,
-    });
-    setSubscriptionState(payload);
+    const scopeKey = `${authUser.id}:${activeOrg?.id || 'none'}`;
+    if (showSpinner) setSubscriptionChecking(true);
+    try {
+      const payload = await fetchSubscriptionState({
+        organizationId: orgId,
+        userId: authUser.id,
+      });
+      setSubscriptionState(payload);
+      setSubscriptionLoadedScope(scopeKey);
+    } finally {
+      setSubscriptionChecking(false);
+    }
   }, [authUser, activeOrg?.id]);
 
   useEffect(() => {
-    if (!authUser) return;
-    void refreshSubscription();
-  }, [authUser, activeOrg?.id, refreshSubscription]);
+    if (!authUser || orgResolvedUserId !== authUser.id) return;
+    void refreshSubscription(subscriptionLoadedScope !== currentSubscriptionScope);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authUser?.id, activeOrg?.id, orgResolvedUserId]);
 
   useEffect(() => {
     const onSubUpdated = () => {
-      void refreshSubscription();
+      void refreshSubscription(false);
     };
     window.addEventListener('abizmar:subscription-updated', onSubUpdated);
     return () =>
@@ -1210,22 +1252,20 @@ export default function App() {
     if (user.name) {
       setSettings((prev) => ({ ...prev, sellerName: user.name }));
     }
-    if (meta?.isNewSignup) {
-      // Fluxo obrigatório: Criar conta → Credenciais → Subscrição → Boas-vindas → Dashboard
-      setShowSubscriptionOnboarding(true);
-      setShowWelcome(false);
-    } else {
-      setShowSubscriptionOnboarding(false);
-      setShowWelcome(true);
-    }
+    // O gate obrigatório de subscrição decide se encaminha para Onboarding, Bloqueio ou Boas-vindas/Workspace
+    setShowWelcome(!meta?.isNewSignup);
   };
 
   const handleLogout = () => {
     sharedRealtimeManager.unsubscribeAll();
     setAuthUser(null);
-    setShowSubscriptionOnboarding(false);
     setShowWelcome(false);
     setSubscriptionState(null);
+    setSubscriptionLoadedScope(null);
+    setSubscriptionChecking(false);
+    setOrgResolvedUserId(null);
+    setSuperAdminCheckedUserId(null);
+    setIsSuperAdmin(false);
     setActiveOrg(null);
     setLeads([]);
     setSettings(DEFAULT_SETTINGS);
@@ -1382,18 +1422,74 @@ export default function App() {
     return <AuthScreen onAuthenticated={handleAuthenticated} />;
   }
 
-  if (showSubscriptionOnboarding) {
-    return (
-      <SubscriptionOnboardingScreen
-        organizationId={activeOrg?.id || authUser.id}
-        userName={authUser.name}
-        onComplete={() => {
-          setShowSubscriptionOnboarding(false);
-          setShowWelcome(true);
-          void refreshSubscription();
-        }}
-      />
-    );
+  // Gate obrigatório centralizado de subscrição (Super Admin nunca é bloqueado)
+  const isVerifiedSuperAdmin =
+    isBootstrapOwner(authUser.id) ||
+    isSuperAdmin ||
+    subscriptionState?.accessCheck?.accessDecision === 'superadmin_bypass';
+
+  if (!isVerifiedSuperAdmin) {
+    const waitingForGateCheck =
+      superAdminCheckedUserId !== authUser.id ||
+      orgResolvedUserId !== authUser.id ||
+      subscriptionLoadedScope !== currentSubscriptionScope ||
+      !subscriptionState;
+
+    if (waitingForGateCheck) {
+      return (
+        <div className="flex min-h-dvh flex-col items-center justify-center bg-[#f4f49e] px-4 py-8 text-center text-[#6a381f] dark:bg-[#1a0e08] dark:text-[#ffffb3]">
+          <div className="mb-5 inline-flex items-center justify-center overflow-hidden rounded-2xl border border-[#6a381f]/20 bg-[#ffffb3] px-5 py-3 shadow-sm dark:border-[#ffffb3]/25 dark:bg-[#ffffb3]">
+            <span className="block w-[200px] overflow-hidden sm:w-[230px]">
+              <img
+                src="/assets/aistudio/file_00000000537091f4b91038e1cf6a0226_b385203b.png"
+                alt="Abizmar CRM"
+                className="-mt-[13.5%] -mb-[16%] block h-auto w-full max-w-none"
+              />
+            </span>
+          </div>
+          <p className="font-display text-sm font-bold">
+            A validar subscrição e permissões da organização...
+          </p>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="mt-4 cursor-pointer rounded-xl border border-[#6a381f]/25 px-4 py-2 text-xs font-bold hover:bg-[#ffffb3] dark:border-[#ffffb3]/25 dark:hover:bg-[#24140b]"
+          >
+            Terminar sessão
+          </button>
+        </div>
+      );
+    }
+
+    const accessCheck = subscriptionState.accessCheck;
+    if (!accessCheck.workspaceAllowed) {
+      if (accessCheck.accessDecision === 'onboarding_required') {
+        return (
+          <SubscriptionOnboardingScreen
+            organizationId={activeOrg?.id || authUser.id}
+            userName={authUser.name}
+            onComplete={() => {
+              setShowWelcome(true);
+              void refreshSubscription(true);
+            }}
+            onLogout={handleLogout}
+          />
+        );
+      }
+
+      return (
+        <SubscriptionAccessBlockedScreen
+          accessCheck={accessCheck}
+          organizationName={activeOrg?.name}
+          userName={authUser.name}
+          retrying={subscriptionChecking}
+          onRetry={() => {
+            void refreshSubscription(true);
+          }}
+          onLogout={handleLogout}
+        />
+      );
+    }
   }
 
   if (showWelcome) {
@@ -1719,10 +1815,6 @@ export default function App() {
           setSettingsInitialToolId(null);
         }}
         onNavigateView={setView}
-        onOpenSubscriptionOnboarding={() => {
-          setShowSubscriptionOnboarding(true);
-          setShowWelcome(false);
-        }}
         onUpdateSettings={(next, feedbackMessage) =>
           persistSettingsImmediately(next, feedbackMessage)
         }

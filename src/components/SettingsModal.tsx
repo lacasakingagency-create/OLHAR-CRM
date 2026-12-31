@@ -54,7 +54,6 @@ interface SettingsModalProps {
   onRefreshRates: () => void;
   onClose: () => void;
   onNavigateView?: (view: ViewMode) => void;
-  onOpenSubscriptionOnboarding?: () => void;
   onUpdateSettings: (
     next: CrmSettings,
     feedbackMessage?: string,
@@ -77,7 +76,6 @@ export function SettingsModal({
   onRefreshRates,
   onClose,
   onNavigateView,
-  onOpenSubscriptionOnboarding,
   onUpdateSettings,
   onChangeCurrencyRealtime,
   onLogout,
@@ -382,7 +380,6 @@ export function SettingsModal({
           <SubscriptionBillingTab
             organizationId={organizationId}
             userId={authUser?.id}
-            onOpenOnboarding={onOpenSubscriptionOnboarding}
             onClose={onClose}
           />
         ) : activeTab === 'integrations' ? (

@@ -2,6 +2,7 @@ import type {
   BankTransferAccount,
   BillingCycle,
   FeatureKey,
+  GlobalSubscriptionSettings,
   OrganizationSubscription,
   PlanCode,
   PlanFeatureItem,
@@ -10,6 +11,20 @@ import type {
   SupportedBillingCurrency,
   TrialStatusSummary,
 } from '../../types/subscriptions';
+
+export const DEFAULT_GLOBAL_SUBSCRIPTION_SETTINGS: GlobalSubscriptionSettings = {
+  newTrialsEnabled: true,
+  defaultTrialDays: 30,
+  trialRequiresPaymentMethod: false,
+  maxTrialExtensions: 2,
+  preventRepeatTrials: true,
+  gracePeriodDays: 7,
+  allowPastDueAccess: true,
+  allowPendingPaymentAccess: false,
+  allowExpiredReadOnly: false,
+  defaultCurrency: 'USD',
+  reminderDays: [7, 3, 1, 0],
+};
 
 export const SUPPORTED_BILLING_CURRENCIES: {
   code: SupportedBillingCurrency;

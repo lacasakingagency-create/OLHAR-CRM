@@ -46,6 +46,33 @@ import {
   handlePostPortalSubscriptionsAction,
   handlePostSubscriptionAction,
 } from './src/server/subscriptions/subscriptionsRouter.js';
+import { enforceWorkspaceSubscriptionGate } from './src/server/subscriptions/accessGate.js';
+import {
+  handleGetCheckoutOptions,
+  handleGetPaymentCenterOverview,
+  handlePostCreateCheckoutSession,
+  handlePostPaymentCenterAction,
+  handlePostUnifiedPaymentWebhook,
+} from './src/server/payments/paymentCenterRouter.js';
+
+const SUBSCRIPTION_GATED_API_PATHS = new Set<string>([
+  '/ai/context',
+  '/ai/conversations',
+  '/ai/audit',
+  '/ai/chat',
+  '/ai/transcribe',
+  '/ai/sync',
+  '/ai/speak',
+  '/communication/state',
+  '/communication/action',
+  '/communication/agents-config',
+  '/communication/send',
+  '/communication/autonomous',
+  '/communication/handoff',
+  '/goals/state',
+  '/goals/action',
+  '/boards/action',
+]);
 
 function sendApiResponse(res: express.Response, out: ApiResponseShape): void {
   if (out.headers) {
@@ -80,7 +107,14 @@ async function startServer() {
   app.set('trust proxy', 1);
   const port = Number(process.env.PORT) || 3000;
 
-  app.use(express.json({ limit: '6mb' }));
+  app.use(
+    express.json({
+      limit: '6mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      },
+    }),
+  );
   app.use(express.urlencoded({ extended: false }));
 
   app.use('/api', (req, res, next) => {
@@ -105,6 +139,26 @@ async function startServer() {
 
     if (req.method === 'OPTIONS') {
       res.status(204).end();
+      return;
+    }
+
+    if (SUBSCRIPTION_GATED_API_PATHS.has(req.path)) {
+      const requestedOrgId =
+        typeof req.query.organizationId === 'string'
+          ? req.query.organizationId
+          : req.body && typeof req.body.organizationId === 'string'
+            ? req.body.organizationId
+            : undefined;
+      void enforceWorkspaceSubscriptionGate({
+        headers: req.headers,
+        requestedOrganizationId: requestedOrgId,
+      }).then((gate) => {
+        if (!gate.ok) {
+          sendApiResponse(res, gate.response);
+          return;
+        }
+        next();
+      });
       return;
     }
 
@@ -497,6 +551,81 @@ async function startServer() {
 
   app.post('/api/portal/subscriptions/action', async (req, res) => {
     const out = await handlePostPortalSubscriptionsAction(req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  // --- ABIZMAR Payment Center & Global Checkout ---
+  app.get('/api/payments/checkout-options', async (req, res) => {
+    const out = await handleGetCheckoutOptions(
+      {
+        organizationId:
+          typeof req.query.organizationId === 'string'
+            ? req.query.organizationId
+            : undefined,
+        countryCode:
+          typeof req.query.countryCode === 'string'
+            ? req.query.countryCode
+            : undefined,
+      },
+      { headers: req.headers },
+    );
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/payments/checkout/session', async (req, res) => {
+    const out = await handlePostCreateCheckoutSession(req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/payments/webhook', async (req, res) => {
+    const p =
+      typeof req.query.provider === 'string' ? req.query.provider : 'stripe';
+    const provider: 'stripe' | 'paypal' | 'airtm' | 'emis_mcx' | 'pix' =
+      p === 'paypal' || p === 'airtm' || p === 'emis_mcx' || p === 'pix'
+        ? p
+        : 'stripe';
+    const sig =
+      typeof req.headers['stripe-signature'] === 'string'
+        ? req.headers['stripe-signature']
+        : typeof req.headers['x-webhook-signature'] === 'string'
+          ? req.headers['x-webhook-signature']
+          : undefined;
+    const rawBody =
+      (req as express.Request & { rawBody?: string }).rawBody ??
+      (typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {}));
+    const out = await handlePostUnifiedPaymentWebhook({
+      provider,
+      rawBody,
+      signatureHeader: sig,
+      body: req.body,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.get('/api/portal/payment-center', async (req, res) => {
+    const out = await handleGetPaymentCenterOverview(
+      {
+        range: typeof req.query.range === 'string' ? req.query.range : undefined,
+        startDate: typeof req.query.startDate === 'string' ? req.query.startDate : undefined,
+        endDate: typeof req.query.endDate === 'string' ? req.query.endDate : undefined,
+        country: typeof req.query.country === 'string' ? req.query.country : undefined,
+        currency: typeof req.query.currency === 'string' ? req.query.currency : undefined,
+        gateway: typeof req.query.gateway === 'string' ? req.query.gateway : undefined,
+        plan: typeof req.query.plan === 'string' ? req.query.plan : undefined,
+        organizationId:
+          typeof req.query.organizationId === 'string' ? req.query.organizationId : undefined,
+      },
+      { headers: req.headers },
+    );
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/portal/payment-center/action', async (req, res) => {
+    const out = await handlePostPaymentCenterAction(req.body, {
       headers: req.headers,
     });
     sendApiResponse(res, out);

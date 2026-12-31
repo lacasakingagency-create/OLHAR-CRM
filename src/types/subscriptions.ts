@@ -1,4 +1,5 @@
 export type PlanCode = 'PRO' | 'ADVANCED';
+export type PlanStatus = 'active' | 'inactive' | 'archived';
 export type BillingCycle = 'monthly' | 'annual';
 export type SubscriptionStatus =
   | 'trialing'
@@ -24,6 +25,8 @@ export type PaymentTransactionStatus =
   | 'failed'
   | 'refunded'
   | 'cancelled';
+
+export type FeatureAccessScope = 'plan' | 'all' | 'disabled' | 'experimental';
 
 export type FeatureKey =
   | 'crm_core'
@@ -53,21 +56,78 @@ export interface PlanFeatureItem {
   enabledInAdvanced: boolean;
 }
 
+export interface PlanFeaturePermissionOverride {
+  planCode: string;
+  featureKey: FeatureKey;
+  isEnabled: boolean;
+  accessScope: FeatureAccessScope;
+  usageLimit?: number | null;
+}
+
 export interface SubscriptionPlanConfig {
   code: PlanCode;
   name: string;
   description: string;
+  status?: PlanStatus;
+  isFeatured?: boolean;
+  sortOrder?: number;
   isPriceConfigured: boolean;
   currencyCode: SupportedBillingCurrency;
   monthlyPrice: number;
+  annualPriceOverride?: number | null;
   annualMonthsMultiplier: number; // default 10 (pague 10 meses, utilize 12)
   annualDiscountPercent: number; // ~16.67%
   includedSeats: number; // PRO: 5, ADVANCED: 20
   additionalSeatMonthlyPrice: number;
   additionalSeatAnnualPrice: number;
+  maxAdditionalSeats?: number | null;
   trialDays: number; // default 30
+  trialEnabled?: boolean;
+  requiresPaymentMethodForTrial?: boolean;
+  specialConditions?: string;
+  usageLimits?: Record<string, number>;
   enabledFeatures: FeatureKey[];
   updatedAt?: string;
+}
+
+export interface GlobalSubscriptionSettings {
+  newTrialsEnabled: boolean;
+  defaultTrialDays: number;
+  trialRequiresPaymentMethod: boolean;
+  maxTrialExtensions: number;
+  preventRepeatTrials: boolean;
+  gracePeriodDays: number;
+  allowPastDueAccess: boolean;
+  allowPendingPaymentAccess: boolean;
+  allowExpiredReadOnly: boolean;
+  defaultCurrency: SupportedBillingCurrency;
+  reminderDays: number[];
+  updatedAt?: string;
+}
+
+export type SubscriptionAccessDecision =
+  | 'superadmin_bypass'
+  | 'active'
+  | 'trialing'
+  | 'grace_period'
+  | 'pending_allowed'
+  | 'onboarding_required'
+  | 'org_blocked_collaborator'
+  | 'schema_pending'
+  | 'unauthenticated';
+
+export interface SubscriptionAccessCheckResult {
+  workspaceAllowed: boolean;
+  isSuperAdmin: boolean;
+  memberRole: string | null;
+  canManageBilling: boolean;
+  accessDecision: SubscriptionAccessDecision;
+  gateReason: string;
+  organizationId: string;
+  subscriptionStatus: SubscriptionStatus | null;
+  planCode: PlanCode | null;
+  trialEndsAt: string | null;
+  gracePeriodEndsAt: string | null;
 }
 
 export interface BankTransferAccount {
@@ -135,6 +195,13 @@ export interface OrganizationSubscription {
   baseAmount: number;
   extraSeatsAmount: number;
   totalAmount: number;
+  suspendedAt?: string | null;
+  suspensionReason?: string | null;
+  gracePeriodEndsAt?: string | null;
+  trialExtensionsCount?: number;
+  isLegacyTransition?: boolean;
+  lastPaymentStatus?: string | null;
+  lastPaymentAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -191,6 +258,19 @@ export interface SubscriptionEventRecord {
   createdAt: string;
 }
 
+export interface SubscriptionAdminAuditLog {
+  id: string;
+  actorUserId: string | null;
+  action: string;
+  organizationId: string | null;
+  organizationName?: string | null;
+  previousValue: Record<string, unknown> | null;
+  newValue: Record<string, unknown> | null;
+  reason: string;
+  origin: string;
+  createdAt: string;
+}
+
 export interface LicenseSummary {
   includedSeats: number;
   additionalSeats: number;
@@ -213,13 +293,15 @@ export interface TrialStatusSummary {
 
 export interface SubscriptionStatePayload {
   schemaReady: boolean;
-  persistenceMode: 'supabase' | 'local';
+  persistenceMode: 'supabase' | 'unavailable';
   warning?: string;
   organizationId: string;
   plans: SubscriptionPlanConfig[];
   featureCatalog: PlanFeatureItem[];
   bankAccounts: BankTransferAccount[];
   gateways: PaymentGatewayStatus[];
+  globalSettings?: GlobalSubscriptionSettings;
+  accessCheck: SubscriptionAccessCheckResult;
   subscription: OrganizationSubscription | null;
   licenses: LicenseSummary;
   trialStatus: TrialStatusSummary;
@@ -230,25 +312,47 @@ export interface SubscriptionStatePayload {
   featureAccess: Record<FeatureKey, boolean>;
 }
 
+export interface PortalOrganizationSubscriptionRow {
+  organizationId: string;
+  organizationName: string;
+  adminUserId: string | null;
+  usedSeats: number;
+  subscription: OrganizationSubscription | null;
+}
+
 export interface PortalSubscriptionsOverview {
   schemaReady: boolean;
   plans: SubscriptionPlanConfig[];
   featureCatalog: PlanFeatureItem[];
   bankAccounts: BankTransferAccount[];
   gateways: PaymentGatewayStatus[];
+  globalSettings: GlobalSubscriptionSettings;
   kpis: {
+    totalOrganizations: number;
+    organizationsWithoutSubscription: number;
     mrr: number;
     arr: number;
+    proSubscriptions: number;
+    advancedSubscriptions: number;
+    monthlySubscriptions: number;
+    annualSubscriptions: number;
     activeSubscriptions: number;
     trialingSubscriptions: number;
+    pastDueSubscriptions: number;
     expiredTrials: number;
     convertedFromTrial: number;
     conversionRatePercent: number;
+    churnRatePercent: number;
     cancelledSubscriptions: number;
     pendingPayments: number;
+    confirmedPayments: number;
+    failedPayments: number;
+    revenueByPlan: { PRO: number; ADVANCED: number };
+    revenueByCycle: { monthly: number; annual: number };
     additionalSeatsRevenue: number;
     currencyCode: SupportedBillingCurrency;
   };
+  organizations: PortalOrganizationSubscriptionRow[];
   subscriptions: (OrganizationSubscription & {
     organizationName: string;
     usedSeats: number;
@@ -256,4 +360,8 @@ export interface PortalSubscriptionsOverview {
   pendingTransactions: (PaymentTransactionRecord & {
     organizationName: string;
   })[];
+  allTransactions: (PaymentTransactionRecord & {
+    organizationName: string;
+  })[];
+  auditLogs: SubscriptionAdminAuditLog[];
 }

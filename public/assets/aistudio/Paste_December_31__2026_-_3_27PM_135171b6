@@ -1,0 +1,996 @@
+# IMPLEMENTAÇÃO COMPLETA — ABIZMAR PAYMENT CENTER & GLOBAL CHECKOUT
+
+## MISSÃO
+
+Implementar no ABIZMAR um sistema completo, profissional, seguro e escalável de gestão financeira, recebimentos, gateways, contas bancárias, moedas, transações, subscrições e pagamentos.
+
+O sistema terá duas experiências distintas:
+
+1. **SUPER ADMIN — PAYMENT CENTER:** centro global de controlo financeiro da plataforma ABIZMAR.
+2. **CLIENTE — CHECKOUT & BILLING:** experiência de escolha de planos, pagamentos, consulta de faturas e gestão da subscrição da sua organização.
+
+O sistema deve suportar uma operação internacional, começando por Angola, com preparação para Brasil, Europa, Reino Unido, Estados Unidos e outros mercados.
+
+Não criar uma demonstração visual. Implementar funcionalidades reais, persistência no Supabase, integrações de backend, validação financeira, controlo de acesso e fluxos completos.
+
+---
+
+# PARTE 1 — REGRAS OBRIGATÓRIAS ANTES DE COMEÇAR
+
+Antes de modificar qualquer ficheiro:
+
+1. Analisar toda a arquitetura existente do ABIZMAR.
+2. Identificar a implementação atual de autenticação, organizações, utilizadores, planos, subscrições, pagamentos e Super Admin.
+3. Identificar as tabelas Supabase existentes e respetivas relações.
+4. Identificar todos os serviços, hooks, APIs, componentes, Edge Functions, funções RPC e webhooks existentes.
+5. Identificar as APIs e credenciais Stripe já configuradas no projeto.
+6. Identificar se existem integrações PayPal, AirTM ou EMIS parcialmente implementadas.
+7. Identificar como o sistema controla os 30 dias de trial, os planos PRO e ADVANCED e as licenças adicionais.
+8. Identificar a origem dos preços e configurações comerciais atuais.
+9. Verificar as políticas RLS, isolamento entre organizações e permissões do Super Admin.
+
+### Regras de preservação
+
+- Não recriar funcionalidades que já existem.
+- Não duplicar tabelas, serviços, integrações ou componentes.
+- Não substituir credenciais existentes.
+- Não apagar dados nem fazer migrations destrutivas.
+- Não modificar módulos não relacionados com esta implementação.
+- Não alterar a identidade visual do ABIZMAR.
+- Não misturar esta plataforma com RedeAula ou OLHAR.
+- Não utilizar localStorage ou JSON como fonte de verdade financeira.
+- O Supabase deve continuar a ser a fonte de verdade.
+- Se alguma estrutura já existir, reutilizá-la e aplicar somente alterações necessárias.
+
+Se alguma integração depender de credenciais ainda não disponíveis, implementar a infraestrutura e apresentar o estado real como PENDENTE, sem simular uma integração funcional.
+
+---
+
+# PARTE 2 — SUPER ADMIN: PAYMENT CENTER
+
+Criar ou aperfeiçoar a área:
+
+SUPER ADMIN → FINANCEIRO → PAYMENT CENTER
+
+O acesso é exclusivo do Super Admin, com autorização obrigatória no backend.
+
+O painel deve ter as seguintes secções:
+
+## 2.1. Dashboard financeiro global
+
+Apresentar:
+
+- Receita total recebida.
+- Receita mensal recorrente (MRR).
+- Receita anual recorrente (ARR).
+- Receita por plano.
+- Receita por país.
+- Receita por moeda.
+- Receita por gateway.
+- Subscrições ativas.
+- Subscrições em trial.
+- Subscrições expiradas.
+- Pagamentos pendentes.
+- Pagamentos recusados.
+- Reembolsos.
+- Taxas dos gateways.
+- Valor líquido recebido.
+- Licenças adicionais faturadas.
+- Taxa de conversão de trial para clientes pagantes.
+
+Filtros por:
+
+- Hoje.
+- Últimos 7 dias.
+- Últimos 30 dias.
+- Mês atual.
+- Ano atual.
+- Intervalo personalizado.
+- País.
+- Moeda.
+- Gateway.
+- Plano.
+- Organização.
+
+Separar sempre valor bruto, taxas, valor líquido, moeda cobrada e moeda efetivamente liquidada.
+
+Não somar moedas diferentes como se fossem uma única moeda sem conversão identificada.
+
+## 2.2. PAYMENT METHODS MANAGER
+
+Criar um gestor universal de métodos de pagamento.
+
+O Super Admin deve conseguir:
+
+- Adicionar métodos de pagamento.
+- Editar configurações.
+- Ativar ou desativar.
+- Suspender temporariamente.
+- Testar conectividade.
+- Consultar estado da integração.
+- Definir moedas aceites.
+- Definir países suportados.
+- Definir métodos de pagamento por país.
+- Associar cada método a uma entidade comercial.
+- Definir se o pagamento é automático ou manual.
+- Definir se aceita pagamentos únicos ou recorrentes.
+- Consultar histórico de alterações.
+- Consultar erros e falhas de comunicação.
+
+Cada método deve ter:
+
+- Nome.
+- Identificador interno.
+- Categoria.
+- Provedor.
+- Países suportados.
+- Moedas suportadas.
+- Entidade comercial associada.
+- Credenciais e referências de configuração.
+- Ambiente TEST ou LIVE.
+- Estado da integração.
+- Estado de elegibilidade comercial.
+- Estado operacional.
+- Data da última verificação.
+- Histórico de eventos.
+
+### Estados obrigatórios
+
+- NOT_CONFIGURED
+- CONFIGURED
+- PENDING_VERIFICATION
+- PENDING_COMMERCIAL_APPROVAL
+- TEST_MODE
+- ACTIVE
+- SUSPENDED
+- ERROR
+- RESTRICTED
+- DISCONNECTED
+
+Não considerar um método operacional apenas porque existem API Keys.
+
+Um método só pode ser apresentado no checkout quando:
+1. A integração estiver configurada.
+2. A entidade comercial for elegível.
+3. O país e a moeda forem suportados.
+4. As credenciais forem válidas.
+5. Os testes necessários forem aprovados.
+6. O Super Admin tiver autorizado a ativação.
+
+## 2.3. Integração Stripe
+
+Já existem APIs Stripe disponíveis.
+
+Antes de criar qualquer integração:
+- Procurar as credenciais existentes.
+- Identificar onde estão armazenadas.
+- Identificar se estão em ambiente TEST ou LIVE.
+- Identificar se a conta está associada a uma entidade brasileira ou outra entidade.
+- Reutilizar a integração atual quando estiver correta.
+
+Implementar:
+
+- Stripe Checkout.
+- Criação de sessões de pagamento no backend.
+- Subscrições recorrentes, quando suportadas.
+- Pagamentos únicos.
+- Customer IDs.
+- Subscription IDs.
+- Payment Intent.
+- Faturas.
+- Histórico de pagamentos.
+- Reembolsos, quando autorizados.
+- Atualização de estados através de webhooks assinados.
+- Cancelamento e renovação.
+- Tratamento de pagamentos recusados.
+- Reconciliação de transações.
+
+Configurar webhook com verificação de assinatura.
+
+Tratar, quando aplicável, eventos como:
+- checkout.session.completed
+- invoice.paid
+- invoice.payment_failed
+- customer.subscription.updated
+- customer.subscription.deleted
+- payment_intent.succeeded
+- payment_intent.payment_failed
+- charge.refunded
+
+Não ativar automaticamente a Stripe para a empresa angolana se a conta estiver associada a uma entidade brasileira sem elegibilidade comprovada.
+
+Preparar suporte a múltiplas entidades comerciais, permitindo que uma entidade brasileira legítima utilize a sua própria conta Stripe e que a entidade angolana utilize os métodos elegíveis para Angola.
+
+Não misturar receitas, clientes, faturas ou responsabilidades fiscais das entidades.
+
+## 2.4. Integração PayPal
+
+Criar módulo de integração PayPal.
+
+Implementar a arquitetura para:
+- PayPal Checkout.
+- Criação de ordens no backend.
+- Captura de pagamentos.
+- Verificação de pagamentos.
+- Webhooks.
+- Reembolsos autorizados.
+- Histórico de transações.
+- Gestão de estados.
+- Reconciliação.
+
+Identificar a disponibilidade comercial real para a entidade associada.
+
+Se o PayPal não permitir recebimentos comerciais para a entidade angolana, manter:
+PENDING_COMMERCIAL_APPROVAL ou RESTRICTED.
+
+Não apresentar o PayPal como opção funcional para clientes quando não houver capacidade real de receber e levantar os fundos.
+
+Preparar suporte para uma entidade brasileira ou outra entidade elegível, sem misturar as suas operações com a entidade angolana.
+
+## 2.5. Integração AirTM
+
+Criar módulo dedicado AIRTM PAYMENT INTEGRATION.
+
+Preparar:
+- AirTM Payins API.
+- Checkout hospedado.
+- Criação de pedidos de pagamento.
+- Redirecionamento para AirTM.
+- Identificação da transação.
+- Verificação de estado.
+- Webhooks, quando disponibilizados.
+- Confirmação de pagamento no backend.
+- Histórico.
+- Reconciliação.
+- Gestão de falhas.
+
+Não inventar endpoints nem parâmetros da API. Utilizar a documentação oficial da versão efetivamente disponibilizada pela AirTM.
+
+O Super Admin poderá cadastrar contas AirTM e dados bancários virtuais para gestão interna.
+
+Criar registo de contas com:
+
+- Provedor.
+- Nome da conta.
+- Titular.
+- Tipo de titularidade: PERSONAL ou BUSINESS.
+- Moeda.
+- País.
+- Tipo de conta.
+- IBAN.
+- Número de conta.
+- Routing number, quando aplicável.
+- SWIFT/BIC, quando aplicável.
+- Banco ou instituição.
+- Referência da conta.
+- Estado de validação.
+- Utilização permitida.
+- Entidade comercial associada.
+
+### Moedas AirTM
+
+Preparar os campos para:
+
+- USD.
+- EUR.
+- GBP.
+
+O Super Admin poderá registar os dados reais de cada conta.
+
+Importante:
+
+As contas atualmente informadas pelo proprietário são pessoais. Portanto:
+
+- Permitir o cadastro interno dessas contas.
+- Marcar a titularidade como PERSONAL.
+- Não classificá-las como contas empresariais.
+- Não permitir que uma conta pessoal seja selecionada como conta de liquidação empresarial sem validação de elegibilidade e enquadramento.
+- Não apresentar automaticamente esses IBANs no checkout.
+- Não assumir que um IBAN permite receber qualquer tipo de transferência.
+- Guardar as restrições de cada conta e moeda.
+- Permitir alterar o estado quando houver documentação e aprovação adequadas.
+
+A integração AirTM Payins deve permanecer separada das contas virtuais.
+
+Ter IBAN não significa ter API Payins.
+Ter cartão virtual não significa ter capacidade de receber pagamentos de clientes.
+
+O cartão AirTM poderá ser registado como instrumento financeiro para controlo interno de despesas, nunca como gateway de recebimento.
+
+## 2.6. Integração EMIS / MULTICAIXA
+
+Criar módulo EMIS / GPO.
+
+Preparar a integração comercial com:
+- MULTICAIXA Express.
+- GPO.
+- QR, quando disponibilizado.
+- Referências de pagamento.
+- Confirmação de pagamento.
+- Webhooks ou mecanismos oficiais de confirmação.
+- Reconciliação.
+- Histórico de transações.
+
+Permitir guardar:
+- Entidade adquirente.
+- Identificação do comerciante.
+- Credenciais.
+- Ambiente.
+- Configuração de callbacks.
+- Estado do contrato.
+- Estado da integração.
+
+Enquanto não houver contrato, credenciais e aprovação:
+PENDING_COMMERCIAL_APPROVAL.
+
+Não inventar APIs ou endpoints da EMIS.
+
+## 2.7. Outros métodos e gateways
+
+Criar arquitetura extensível para adicionar futuramente:
+
+- Transferências SEPA.
+- Transferências SWIFT.
+- Transferências bancárias locais.
+- Outros gateways de cartões.
+- Carteiras digitais.
+- Métodos de pagamento regionais.
+
+O Super Admin poderá adicionar novos provedores através de uma estrutura configurável, mas cada integração automática deve ter um adaptador de backend específico e validado.
+
+Não permitir que um gateway genérico seja marcado como funcional sem implementação real.
+
+---
+
+# PARTE 3 — BANK ACCOUNTS MANAGER
+
+Criar a secção:
+
+SUPER ADMIN → FINANCEIRO → CONTAS DE RECEBIMENTO
+
+O sistema deve permitir cadastrar diversas contas:
+
+- AirTM.
+- Bancos comerciais.
+- Contas bancárias empresariais.
+- Contas pessoais identificadas.
+- Contas de entidades comerciais diferentes.
+
+### Moedas
+
+- AOA — Kwanza.
+- USD — Dólar americano.
+- EUR — Euro.
+- GBP — Libra esterlina.
+- BRL — Real brasileiro.
+
+Cada conta deve possuir:
+
+- Nome da conta.
+- Instituição financeira.
+- Titular.
+- Tipo de titularidade.
+- País.
+- Moeda.
+- IBAN.
+- Número de conta.
+- SWIFT/BIC.
+- Routing number.
+- Código bancário local.
+- Entidade proprietária.
+- Tipo de recebimento permitido.
+- Restrições.
+- Comprovativo.
+- Estado de validação.
+- Estado operacional.
+
+### Segurança
+
+- Encriptar dados bancários sensíveis.
+- Não expor contas a utilizadores não autorizados.
+- Mostrar dados completos apenas a Super Admin autorizado.
+- Mascarar números bancários nos restantes ecrãs.
+- Registar alterações na auditoria.
+- Exigir confirmação para alterar contas de liquidação.
+- Nunca associar uma conta pessoal automaticamente à receita empresarial.
+
+Permitir selecionar contas por entidade, moeda e método de recebimento.
+
+---
+
+# PARTE 4 — ENTIDADES COMERCIAIS
+
+Criar uma camada de entidades comerciais para evitar misturar operações de países diferentes.
+
+Permitir registar:
+
+- Nome legal.
+- Nome comercial.
+- País.
+- Número de registo.
+- Identificação fiscal.
+- Endereço.
+- Moedas de operação.
+- Contas bancárias.
+- Gateways associados.
+- Responsável.
+- Documentação.
+- Estado de verificação.
+
+A empresa angolana é a entidade comercial principal inicialmente.
+
+Permitir adicionar uma entidade brasileira no futuro, caso exista uma estrutura empresarial legítima e devidamente registada.
+
+Cada entidade terá:
+- Gateways próprios.
+- Contas de recebimento próprias.
+- Moedas permitidas.
+- Faturação.
+- Histórico financeiro.
+- Regras fiscais próprias.
+
+Uma entidade não poderá receber automaticamente através das credenciais de outra sem uma configuração e autorização legalmente válidas.
+
+---
+
+# PARTE 5 — CURRENCY MANAGER
+
+Criar:
+
+SUPER ADMIN → FINANCEIRO → MOEDAS
+
+Suportar:
+
+- AOA.
+- USD.
+- EUR.
+- GBP.
+- BRL.
+
+O Super Admin poderá:
+
+- Ativar ou suspender moedas.
+- Definir moeda padrão.
+- Definir preços por moeda.
+- Configurar taxas de conversão.
+- Configurar arredondamento.
+- Definir moedas permitidas por país.
+- Definir moedas permitidas por gateway.
+- Consultar taxas históricas.
+
+Não fazer conversões silenciosas.
+
+Sempre apresentar:
+- Valor original.
+- Moeda original.
+- Valor convertido, quando existir.
+- Taxa utilizada.
+- Data da conversão.
+- Moeda efetivamente cobrada.
+- Moeda efetivamente liquidada.
+
+Os preços oficiais dos planos PRO e ADVANCED devem continuar a ser configurados pelo Super Admin.
+
+---
+
+# PARTE 6 — GESTÃO DE PLANOS E SUBSCRIÇÕES
+
+Preservar a lógica comercial existente.
+
+Planos:
+- PRO.
+- ADVANCED.
+
+Modalidades:
+- Mensal.
+- Anual.
+
+Regras:
+- 30 dias de trial.
+- Plano anual equivale a pagar 10 meses e utilizar 12 meses.
+- PRO inclui 5 utilizadores.
+- ADVANCED inclui 20 utilizadores.
+- Utilizadores adicionais são cobrados por licença individual.
+- Uma subscrição pertence à organização, não a cada colaborador.
+
+O Super Admin poderá configurar:
+
+- Preço mensal.
+- Preço anual.
+- Moeda.
+- Desconto anual.
+- Duração do trial.
+- Utilizadores incluídos.
+- Preço por utilizador adicional.
+- Métodos aceites.
+- Países elegíveis.
+- Limites e funcionalidades.
+- Regras de renovação.
+- Período de tolerância.
+- Suspensão.
+- Cancelamento.
+- Reativação.
+
+Não inventar preços.
+
+O cliente não poderá alterar preços ou condições comerciais.
+
+---
+
+# PARTE 7 — SUPER ADMIN: TRANSACTIONS MANAGER
+
+Criar:
+
+SUPER ADMIN → FINANCEIRO → TRANSAÇÕES
+
+Apresentar todas as transações.
+
+Campos:
+
+- ID da transação.
+- Organização.
+- Cliente.
+- Entidade comercial.
+- Gateway.
+- Método.
+- Moeda.
+- Valor bruto.
+- Taxas.
+- Valor líquido.
+- Referência externa.
+- Data.
+- Estado.
+- Subscrição associada.
+- Fatura.
+- Histórico de eventos.
+
+Estados:
+
+- CREATED.
+- PENDING.
+- PROCESSING.
+- PAID.
+- FAILED.
+- CANCELLED.
+- EXPIRED.
+- REFUNDED.
+- PARTIALLY_REFUNDED.
+- UNDER_REVIEW.
+
+Permitir:
+- Pesquisar.
+- Filtrar.
+- Consultar detalhes.
+- Exportar relatórios.
+- Consultar comprovativos.
+- Fazer reconciliação.
+- Iniciar reembolso quando permitido.
+- Consultar logs de webhook.
+
+Uma operação manual deve exigir justificação e registo de auditoria.
+
+Não permitir alterar livremente uma transação PAID para outro estado sem processo de estorno e registo financeiro correspondente.
+
+---
+
+# PARTE 8 — TRANSFERÊNCIAS BANCÁRIAS MANUAIS
+
+Implementar pagamentos por transferência bancária com validação humana.
+
+Fluxo:
+
+1. Cliente seleciona transferência bancária.
+2. Sistema apresenta apenas os dados de uma conta aprovada para aquela entidade, país e moeda.
+3. Cliente recebe uma referência única de pagamento.
+4. Cliente realiza a transferência.
+5. Cliente pode enviar comprovativo.
+6. Sistema regista a transação como PENDING_VERIFICATION.
+7. Super Admin consulta o comprovativo.
+8. Super Admin valida o recebimento na conta bancária.
+9. Super Admin aprova ou rejeita.
+10. Backend atualiza a transação e subscrição de forma idempotente.
+
+Um comprovativo carregado pelo cliente não representa confirmação de pagamento.
+
+A subscrição só é ativada após confirmação real do recebimento.
+
+Permitir configurar prazos de expiração da referência e da cobrança.
+
+---
+
+# PARTE 9 — EXPERIÊNCIA DO CLIENTE: CHECKOUT
+
+Criar uma experiência moderna, rápida, responsiva e profissional.
+
+O cliente não deve ver o painel administrativo.
+
+O checkout será apresentado após a autenticação e confirmação do email, quando a organização ainda não tiver trial ou subscrição válida.
+
+Sequência:
+
+1. Criar conta.
+2. Confirmar email.
+3. Identificar ou criar organização.
+4. Verificar subscrição no backend.
+5. Escolher plano.
+6. Escolher modalidade.
+7. Configurar licenças.
+8. Escolher moeda.
+9. Escolher método de pagamento disponível.
+10. Consultar resumo.
+11. Ativar trial ou confirmar pagamento, conforme a configuração.
+12. Aceder à plataforma.
+
+## 9.1. Escolha de plano
+
+Mostrar dois cartões:
+
+PRO:
+- 5 utilizadores incluídos.
+- Funcionalidades PRO.
+- Preço configurado pelo Super Admin.
+
+ADVANCED:
+- 20 utilizadores incluídos.
+- Todas as funcionalidades ADVANCED.
+- Preço configurado pelo Super Admin.
+
+Mostrar opção:
+- Mensal.
+- Anual — paga 10 meses e utiliza 12.
+
+Apresentar claramente os 30 dias gratuitos.
+
+## 9.2. Licenças adicionais
+
+Permitir que o administrador escolha o número de colaboradores.
+
+Exemplo:
+- PRO: 5 utilizadores incluídos.
+- Se adicionar mais 3, cobrar 3 licenças adicionais.
+- ADVANCED: 20 utilizadores incluídos.
+- Se adicionar mais 5, cobrar 5 licenças adicionais.
+
+Calcular automaticamente o valor adicional usando o preço definido pelo Super Admin.
+
+Não obrigar a mudar de plano para adicionar colaboradores.
+
+## 9.3. Escolha de moeda
+
+Mostrar apenas moedas efetivamente suportadas por pelo menos um método operacional para aquele cliente e entidade comercial.
+
+Moedas previstas:
+- AOA.
+- USD.
+- EUR.
+- GBP.
+- BRL.
+
+Não mostrar uma moeda se não existir um método capaz de a processar.
+
+## 9.4. Escolha de método de pagamento
+
+Mostrar métodos elegíveis, com identidade visual própria.
+
+Categorias:
+
+CARTEIRAS E GATEWAYS:
+- Stripe.
+- PayPal.
+- AirTM.
+
+PAGAMENTOS LOCAIS:
+- MULTICAIXA Express.
+- EMIS GPO.
+
+TRANSFERÊNCIAS:
+- AOA.
+- USD.
+- EUR.
+- GBP.
+- BRL.
+
+Cada método deverá mostrar:
+- Nome.
+- Logótipo.
+- Moeda.
+- Tipo de pagamento.
+- Instruções.
+- Taxas, se aplicáveis.
+- Prazo de confirmação, quando conhecido.
+
+Mostrar somente métodos com estado ACTIVE, elegibilidade confirmada e capacidade real de recebimento.
+
+Os métodos ainda pendentes não podem ser selecionados.
+
+Não mostrar IBANs pessoais como contas comerciais.
+
+## 9.5. Resumo de pagamento
+
+Mostrar:
+
+- Plano escolhido.
+- Modalidade.
+- Utilizadores incluídos.
+- Licenças adicionais.
+- Preço.
+- Desconto anual.
+- Moeda.
+- Método escolhido.
+- Valor a pagar hoje.
+- Duração do trial.
+- Data da primeira cobrança.
+- Valor da primeira cobrança.
+- Política de renovação.
+- Condições de cancelamento.
+
+Durante o trial:
+- Valor imediato: zero.
+- Nenhuma cobrança silenciosa.
+- Informar se o método exige autorização ou método de pagamento antecipado.
+- Não ativar cobrança recorrente sem consentimento.
+
+Se o gateway permitir trial sem cartão, oferecer essa opção.
+
+Se exigir cartão ou autorização, explicar antes de prosseguir.
+
+---
+
+# PARTE 10 — ÁREA DO CLIENTE: BILLING
+
+Criar no ambiente da organização uma secção:
+
+DEFINIÇÕES → SUBSCRIÇÃO E FATURAÇÃO
+
+O cliente poderá consultar:
+
+- Plano atual.
+- Modalidade.
+- Estado da subscrição.
+- Data de início.
+- Fim do trial.
+- Próxima cobrança.
+- Valor previsto.
+- Licenças incluídas.
+- Licenças adicionais.
+- Método de pagamento.
+- Histórico de pagamentos.
+- Faturas.
+- Recibos.
+- Estado das transações.
+
+Permitir, conforme as regras definidas pelo Super Admin:
+- Atualizar método de pagamento.
+- Adicionar licenças.
+- Consultar faturas.
+- Solicitar cancelamento.
+- Reativar subscrição.
+- Consultar condições comerciais.
+
+Não permitir alterar preços ou configuração global dos gateways.
+
+Não mostrar a este cliente os dados bancários internos de outras organizações.
+
+---
+
+# PARTE 11 — CONTROLO GLOBAL DE ACESSO
+
+A subscrição deve controlar o acesso ao ambiente de trabalho.
+
+Após autenticação:
+
+1. Backend identifica utilizador.
+2. Backend identifica organização.
+3. Backend verifica se o utilizador é Super Admin.
+4. Se for Super Admin autorizado, permitir acesso global.
+5. Se for utilizador de organização, verificar subscrição.
+6. Se tiver trial válido, permitir acesso.
+7. Se tiver subscrição ativa, permitir acesso.
+8. Se não tiver subscrição válida, encaminhar para o checkout obrigatório.
+
+Não confiar apenas no frontend.
+
+Proteger:
+- Rotas.
+- APIs.
+- Operações de leitura.
+- Operações de escrita.
+- Módulos.
+- Serviços.
+- Funções sensíveis.
+
+O cliente não pode contornar a subscrição através de chamadas diretas às APIs.
+
+Preservar o acesso aos dados financeiros e às opções de reativação, mesmo quando a organização não tiver uma subscrição ativa.
+
+O Super Admin mantém acesso global sem necessidade de subscrição.
+
+---
+
+# PARTE 12 — BASE DE DADOS SUPABASE
+
+Antes de criar tabelas, verificar as estruturas existentes e reutilizar o que já estiver implementado.
+
+Se forem necessárias estruturas novas, criar migrations incrementais.
+
+Modelo lógico a suportar:
+
+- payment_providers
+- payment_methods
+- payment_provider_credentials
+- commercial_entities
+- commercial_entity_documents
+- bank_accounts
+- bank_account_verifications
+- supported_currencies
+- currency_exchange_rates
+- payment_transactions
+- payment_transaction_events
+- payment_webhook_events
+- payment_reconciliations
+- payment_refunds
+- subscription_plans
+- plan_features
+- subscriptions
+- subscription_items
+- invoices
+- invoice_items
+- organization_members
+- subscription_events
+- payment_audit_logs
+
+Não criar todas cegamente se já existirem tabelas equivalentes.
+
+### Regras de segurança
+
+- RLS em todas as tabelas necessárias.
+- Separação por organização.
+- Super Admin autorizado apenas através de verificação segura no backend.
+- Credenciais secretas exclusivamente no servidor ou num cofre de segredos.
+- Encriptação dos dados bancários sensíveis.
+- Webhooks com assinatura validada.
+- Idempotência nas operações financeiras.
+- Histórico de auditoria.
+- Nenhum utilizador de uma organização pode consultar transações de outra.
+- Nenhum cliente pode alterar o estado de um pagamento.
+- Nenhum cliente pode modificar preços globais.
+
+Não guardar CVV nem dados completos de cartões.
+
+---
+
+# PARTE 13 — SEGURANÇA FINANCEIRA
+
+Implementar obrigatoriamente:
+
+1. Idempotency keys.
+2. Assinatura e validação de webhooks.
+3. Proteção contra repetição de eventos.
+4. Verificação server-side de pagamentos.
+5. Controlo de permissões.
+6. Auditoria de ações sensíveis.
+7. Proteção de credenciais.
+8. Logs sem segredos.
+9. Tratamento de falhas e tentativas repetidas.
+10. Reconciliação.
+11. Histórico imutável de transações.
+12. Separação de entidades comerciais.
+13. Proteção contra ativação duplicada de subscrições.
+14. Proteção contra alteração de valores pelo frontend.
+
+Não confiar em:
+- Parâmetros enviados pelo navegador.
+- Respostas de redirecionamento.
+- Imagens de comprovativos.
+- Mensagens de sucesso do frontend.
+- Valores de preços enviados pelo cliente.
+
+Todos os preços e condições devem ser obtidos do backend.
+
+---
+
+# PARTE 14 — DESIGN E EXPERIÊNCIA VISUAL
+
+Manter a identidade oficial do ABIZMAR:
+
+- Castanho: #6A381F.
+- Amarelo claro: #FFFFB3.
+- Amarelo secundário: #F4F49E.
+
+O Payment Center deve parecer um painel financeiro profissional de SaaS internacional.
+
+Super Admin:
+- Sidebar organizada.
+- Dashboard financeiro.
+- Tabelas funcionais.
+- Filtros.
+- Gráficos.
+- Formulários de configuração.
+- Estado de cada integração.
+- Histórico de auditoria.
+
+Checkout:
+- Design simples.
+- Dois planos bem diferenciados.
+- Etapas visuais.
+- Métodos de pagamento com logótipos.
+- Preços legíveis.
+- Moedas identificadas.
+- Resumo antes da confirmação.
+- Responsivo para telemóveis e computadores.
+
+Não criar interfaces fictícias sem ligação aos serviços reais.
+
+---
+
+# PARTE 15 — TESTES OBRIGATÓRIOS
+
+Testar:
+
+- Criação de organização.
+- Escolha de plano.
+- Trial de 30 dias.
+- Subscrição mensal.
+- Subscrição anual.
+- Licenças adicionais.
+- Stripe em TEST.
+- Webhook Stripe.
+- Pagamento pendente.
+- Pagamento confirmado.
+- Pagamento recusado.
+- Reembolso.
+- Transferência bancária manual.
+- Comprovativo pendente.
+- Aprovação de transferência.
+- Moedas diferentes.
+- Isolamento entre organizações.
+- Acesso Super Admin.
+- Bloqueio de organização sem subscrição.
+- Expiração de trial.
+- Renovação.
+- Cancelamento.
+- Reativação.
+- Falhas de webhook.
+- Eventos duplicados.
+- Tentativas de manipulação do frontend.
+
+Não afirmar que uma integração está funcional se não foi testada com credenciais válidas.
+
+Não usar pagamentos reais para testar sem autorização expressa.
+
+---
+
+# PARTE 16 — RELATÓRIO FINAL
+
+No final, apresentar:
+
+1. Arquitetura financeira encontrada.
+2. Funcionalidades existentes que foram reutilizadas.
+3. Ficheiros criados.
+4. Ficheiros alterados.
+5. Migrations criadas.
+6. Tabelas reutilizadas.
+7. APIs implementadas.
+8. Webhooks implementados.
+9. Integrações efetivamente testadas.
+10. Integrações ainda pendentes.
+11. Credenciais que precisam de configuração.
+12. Estados reais de Stripe, PayPal, AirTM e EMIS.
+13. Testes realizados e resultados.
+14. Riscos ou limitações que ainda exigem intervenção externa.
+
+### REGRA FINAL
+
+Não entregar apenas um layout.
+
+Não criar métodos de pagamento fictícios.
+
+Não simular confirmações financeiras.
+
+Não substituir credenciais existentes.
+
+Não expor dados pessoais.
+
+Não ativar métodos sem elegibilidade comercial.
+
+O resultado pretendido é um sistema de pagamentos real, seguro, multi-moeda e multi-entidade, com um Payment Center exclusivo do Super Admin e um checkout profissional para os clientes do ABIZMAR.
