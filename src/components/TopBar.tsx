@@ -128,14 +128,16 @@ export function TopBar({
               <button
                 type="button"
                 onClick={() => onChangeView('dashboard')}
-                aria-label="Abizmar — Ir para o Dashboard"
-                className="inline-flex shrink-0 cursor-pointer items-center rounded-lg border border-[#6a381f]/25 bg-[#a88154] px-2.5 py-1 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#a88154]"
+                aria-label="Abizmar CRM — Ir para o Dashboard"
+                className="inline-flex shrink-0 cursor-pointer items-center overflow-hidden rounded-lg border border-[#6a381f]/20 bg-[#ffffb3] px-2.5 py-1.5 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#ffffb3]"
               >
-                <img
-                  src="/assets/aistudio/Log_tipo_abizmar_com_estrela_e__rbita_25ac3cca.png"
-                  alt="Abizmar"
-                  className="h-8 w-auto object-contain sm:h-9"
-                />
+                <span className="block w-[132px] overflow-hidden sm:w-[156px]">
+                  <img
+                    src="/assets/aistudio/file_00000000537091f4b91038e1cf6a0226_b385203b.png"
+                    alt="Abizmar CRM"
+                    className="-mt-[13.5%] -mb-[16%] block h-auto w-full max-w-none"
+                  />
+                </span>
               </button>
 
               <button

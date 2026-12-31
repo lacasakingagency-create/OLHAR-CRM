@@ -38,6 +38,14 @@ import {
   handlePostPortalAction,
 } from './src/server/goals/goalsRouter.js';
 import { handlePostBoardAction } from './src/server/boards/boardsRouter.js';
+import {
+  handleGetPortalSubscriptions,
+  handleGetSubscriptionPlans,
+  handleGetSubscriptionState,
+  handlePostPaymentWebhook,
+  handlePostPortalSubscriptionsAction,
+  handlePostSubscriptionAction,
+} from './src/server/subscriptions/subscriptionsRouter.js';
 
 function sendApiResponse(res: express.Response, out: ApiResponseShape): void {
   if (out.headers) {
@@ -418,6 +426,78 @@ async function startServer() {
     const out = await handlePostBoardAction(req.body, {
       headers: req.headers,
       signal: controller.signal,
+    });
+    sendApiResponse(res, out);
+  });
+
+  // --- Subscrições, Planos e Pagamentos ---
+  app.get('/api/subscriptions/plans', async (_req, res) => {
+    const out = await handleGetSubscriptionPlans();
+    sendApiResponse(res, out);
+  });
+
+  app.get('/api/subscriptions/state', async (req, res) => {
+    const out = await handleGetSubscriptionState(
+      {
+        organizationId:
+          typeof req.query.organizationId === 'string'
+            ? req.query.organizationId
+            : undefined,
+        userId:
+          typeof req.query.userId === 'string' ? req.query.userId : undefined,
+      },
+      { headers: req.headers },
+    );
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/subscriptions/action', async (req, res) => {
+    const out = await handlePostSubscriptionAction(req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/subscriptions/webhook', async (req, res) => {
+    const p =
+      typeof req.query.provider === 'string' ? req.query.provider : 'stripe';
+    const provider: 'stripe' | 'emis_mcx' | 'pix' =
+      p === 'emis_mcx' || p === 'pix' ? p : 'stripe';
+    const sig =
+      typeof req.headers['stripe-signature'] === 'string'
+        ? req.headers['stripe-signature']
+        : typeof req.headers['x-webhook-signature'] === 'string'
+          ? req.headers['x-webhook-signature']
+          : undefined;
+    const rawBody =
+      typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
+    const out = await handlePostPaymentWebhook({
+      provider,
+      rawBody,
+      signatureHeader: sig,
+      body: req.body,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.get('/api/portal/subscriptions', async (req, res) => {
+    const out = await handleGetPortalSubscriptions(
+      {
+        organizationId:
+          typeof req.query.organizationId === 'string'
+            ? req.query.organizationId
+            : undefined,
+        userId:
+          typeof req.query.userId === 'string' ? req.query.userId : undefined,
+      },
+      { headers: req.headers },
+    );
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/portal/subscriptions/action', async (req, res) => {
+    const out = await handlePostPortalSubscriptionsAction(req.body, {
+      headers: req.headers,
     });
     sendApiResponse(res, out);
   });

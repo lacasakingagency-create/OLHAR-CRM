@@ -22,7 +22,12 @@ import {
 import { STAGES } from '../data/initialData';
 import type { CrmSettings, Lead, ViewMode } from '../types/crm';
 import type { GoalsDashboardMetrics } from '../types/goals';
+import type {
+  OrganizationSubscription,
+  TrialStatusSummary,
+} from '../types/subscriptions';
 import { formatCurrency, isTerminalStage } from '../utils/crmHelpers';
+import { TrialStatusBanner } from './TrialStatusBanner';
 
 interface DashboardViewProps {
   leads: Lead[];
@@ -40,6 +45,9 @@ interface DashboardViewProps {
   upcomingRevenuesCount?: number;
   onRefreshGoals?: () => void;
   onNavigate: (view: ViewMode) => void;
+  subscription?: OrganizationSubscription | null;
+  trialStatus?: TrialStatusSummary | null;
+  onOpenBilling?: () => void;
 }
 
 export function DashboardView({
@@ -58,6 +66,9 @@ export function DashboardView({
   upcomingRevenuesCount = 0,
   onRefreshGoals,
   onNavigate,
+  subscription = null,
+  trialStatus = null,
+  onOpenBilling,
 }: DashboardViewProps) {
   const stats = useMemo(() => {
     const active = leads.filter((l) => !isTerminalStage(l.stage));
@@ -120,6 +131,14 @@ export function DashboardView({
 
   return (
     <main className="mx-auto max-w-[1440px] space-y-6 px-4 py-6 pb-24 sm:px-6 md:pb-8">
+      {subscription && trialStatus && onOpenBilling && (
+        <TrialStatusBanner
+          subscription={subscription}
+          trialStatus={trialStatus}
+          onManageSubscription={onOpenBilling}
+        />
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-extrabold text-[#6a381f] dark:text-[#ffffb3]">

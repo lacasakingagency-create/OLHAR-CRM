@@ -34,6 +34,14 @@ import {
   handlePostPortalAction,
 } from '../goals/goalsRouter.js';
 import { handlePostBoardAction } from '../boards/boardsRouter.js';
+import {
+  handleGetPortalSubscriptions,
+  handleGetSubscriptionPlans,
+  handleGetSubscriptionState,
+  handlePostPaymentWebhook,
+  handlePostPortalSubscriptionsAction,
+  handlePostSubscriptionAction,
+} from '../subscriptions/subscriptionsRouter.js';
 
 type HttpMethod = 'GET' | 'POST';
 type RouteQuery = Record<string, string | string[]>;
@@ -415,6 +423,64 @@ const API_ROUTES: Record<string, RouteDefinition> = {
     allowedMethods: 'POST',
     handle: ({ req, headers, signal }) =>
       handlePostBoardAction(req.body, { headers, signal }),
+  },
+
+  // --- Subscrições, Planos e Pagamentos ---
+  '/api/subscriptions/plans': {
+    allowedMethods: 'GET',
+    handle: () => handleGetSubscriptionPlans(),
+  },
+  '/api/subscriptions/state': {
+    allowedMethods: 'GET',
+    handle: ({ query, headers }) =>
+      handleGetSubscriptionState(
+        {
+          organizationId: pickParam(query.organizationId),
+          userId: pickParam(query.userId),
+        },
+        { headers },
+      ),
+  },
+  '/api/subscriptions/action': {
+    allowedMethods: 'POST',
+    handle: ({ req, headers }) =>
+      handlePostSubscriptionAction(req.body, { headers }),
+  },
+  '/api/subscriptions/webhook': {
+    allowedMethods: 'POST',
+    handle: ({ req, query, headers }) => {
+      const p = pickParam(query.provider);
+      const provider: 'stripe' | 'emis_mcx' | 'pix' =
+        p === 'emis_mcx' || p === 'pix' ? p : 'stripe';
+      const sig =
+        getHeaderValue(headers, 'stripe-signature') ||
+        getHeaderValue(headers, 'x-webhook-signature') ||
+        undefined;
+      const rawBody =
+        typeof req.body === 'string' ? req.body : JSON.stringify(req.body ?? {});
+      return handlePostPaymentWebhook({
+        provider,
+        rawBody,
+        signatureHeader: sig,
+        body: req.body,
+      });
+    },
+  },
+  '/api/portal/subscriptions': {
+    allowedMethods: 'GET',
+    handle: ({ query, headers }) =>
+      handleGetPortalSubscriptions(
+        {
+          organizationId: pickParam(query.organizationId),
+          userId: pickParam(query.userId),
+        },
+        { headers },
+      ),
+  },
+  '/api/portal/subscriptions/action': {
+    allowedMethods: 'POST',
+    handle: ({ req, headers }) =>
+      handlePostPortalSubscriptionsAction(req.body, { headers }),
   },
 };
 

@@ -3,6 +3,7 @@ import {
   Bot,
   Calendar,
   CheckCircle2,
+  CreditCard,
   ExternalLink,
   Globe,
   LogOut,
@@ -39,10 +40,11 @@ import {
   type ToolId,
 } from '../features/integrations/toolConnections';
 import { ToolConnectModal } from './ToolConnectModal';
+import { SubscriptionBillingTab } from './SubscriptionBillingTab';
 
 interface SettingsModalProps {
   isOpen: boolean;
-  initialTab?: 'general' | 'integrations';
+  initialTab?: 'general' | 'integrations' | 'billing';
   initialToolId?: ToolId | null;
   organizationId?: string;
   authUser: AuthUser | null;
@@ -52,6 +54,7 @@ interface SettingsModalProps {
   onRefreshRates: () => void;
   onClose: () => void;
   onNavigateView?: (view: ViewMode) => void;
+  onOpenSubscriptionOnboarding?: () => void;
   onUpdateSettings: (
     next: CrmSettings,
     feedbackMessage?: string,
@@ -74,12 +77,13 @@ export function SettingsModal({
   onRefreshRates,
   onClose,
   onNavigateView,
+  onOpenSubscriptionOnboarding,
   onUpdateSettings,
   onChangeCurrencyRealtime,
   onLogout,
 }: SettingsModalProps) {
   const storageScope = organizationId || authUser?.id || 'default';
-  const [activeTab, setActiveTab] = useState<'general' | 'integrations'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'general' | 'integrations' | 'billing'>(initialTab);
   const [integrationStatus, setIntegrationStatus] =
     useState<CommunicationIntegrationStatus | null>(null);
   const [toolConnections, setToolConnections] = useState<ToolConnectionsMap>({});
@@ -302,7 +306,7 @@ export function SettingsModal({
     >
       <div
         className={`flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-[#6a381f]/25 bg-[#ffffb3] shadow-2xl transition-all md:rounded-2xl dark:border-[#ffffb3]/25 dark:bg-[#24140b] ${
-          activeTab === 'integrations' ? 'max-w-[780px]' : 'max-w-[580px]'
+          activeTab === 'integrations' || activeTab === 'billing' ? 'max-w-[780px]' : 'max-w-[580px]'
         }`}
       >
         <div className="flex items-center justify-between border-b border-[#6a381f]/20 px-5 py-4 dark:border-[#ffffb3]/20">
@@ -357,9 +361,31 @@ export function SettingsModal({
             <Plug className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Conectar ferramentas</span>
           </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'billing'}
+            onClick={() => setActiveTab('billing')}
+            className={`inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg px-3.5 text-xs font-bold transition-colors ${
+              activeTab === 'billing'
+                ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                : 'text-[#6a381f]/80 hover:bg-[#f4f49e] dark:text-[#ffffb3]/80 dark:hover:bg-[#2f1b0f]'
+            }`}
+          >
+            <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Subscrição e faturação</span>
+          </button>
         </div>
 
-        {activeTab === 'integrations' ? (
+        {activeTab === 'billing' ? (
+          <SubscriptionBillingTab
+            organizationId={organizationId}
+            userId={authUser?.id}
+            onOpenOnboarding={onOpenSubscriptionOnboarding}
+            onClose={onClose}
+          />
+        ) : activeTab === 'integrations' ? (
           <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4 pb-[calc(20px+env(safe-area-inset-bottom,0px))]">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#6a381f]/20 bg-[#f4f49e]/65 px-3.5 py-2.5 text-xs dark:border-[#ffffb3]/20 dark:bg-[#1a0e08]">
               <div className="flex items-center gap-2">

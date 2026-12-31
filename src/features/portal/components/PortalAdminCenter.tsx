@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Bot,
   Building,
+  CreditCard,
   Globe,
   RefreshCw,
   Server,
@@ -15,6 +16,7 @@ import {
   fetchPortalOverview,
   postPortalToggleModule,
 } from '../../goals/services/goalsClient';
+import { PortalSubscriptionsPanel } from './PortalSubscriptionsPanel';
 
 interface PortalAdminCenterProps {
   authUser: AuthUser;
@@ -30,6 +32,7 @@ export function PortalAdminCenter({
   const [statusCode, setStatusCode] = useState<number>(200);
   const [data, setData] = useState<PlatformOverviewPayload | null>(null);
   const [togglingKey, setTogglingKey] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'overview' | 'subscriptions'>('overview');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -84,7 +87,51 @@ export function PortalAdminCenter({
         </button>
       </div>
 
-      {statusCode === 403 && !loading && (
+      {/* Portal Tabs: Visão Geral | Subscrições & Planos */}
+      <div
+        role="tablist"
+        aria-label="Secções do PORTAL"
+        className="flex flex-wrap items-center gap-2 border-b border-[#6a381f]/20 pb-2 dark:border-[#ffffb3]/20"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'overview'}
+          onClick={() => setActiveTab('overview')}
+          className={`inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg px-4 text-xs font-bold transition-colors ${
+            activeTab === 'overview'
+              ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+              : 'border border-[#6a381f]/20 bg-[#ffffb3] text-[#6a381f] hover:bg-[#f4f49e] dark:border-[#ffffb3]/20 dark:bg-[#24140b] dark:text-[#ffffb3]'
+          }`}
+        >
+          <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Visão Geral</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'subscriptions'}
+          onClick={() => setActiveTab('subscriptions')}
+          className={`inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg px-4 text-xs font-bold transition-colors ${
+            activeTab === 'subscriptions'
+              ? 'bg-[#6a381f] text-[#ffffb3] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+              : 'border border-[#6a381f]/20 bg-[#ffffb3] text-[#6a381f] hover:bg-[#f4f49e] dark:border-[#ffffb3]/20 dark:bg-[#24140b] dark:text-[#ffffb3]'
+          }`}
+        >
+          <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Subscrições &amp; Planos</span>
+        </button>
+      </div>
+
+      {activeTab === 'subscriptions' && (
+        <PortalSubscriptionsPanel
+          organizationId={organizationId}
+          userId={authUser.id}
+        />
+      )}
+
+      {activeTab === 'overview' && statusCode === 403 && !loading && (
         <div
           role="alert"
           className="flex items-start gap-3 rounded-2xl border border-[#C2410C]/40 bg-[#FDEADF] p-6 text-[#9A3412] dark:border-[#F08A55]/40 dark:bg-[#3A2316] dark:text-[#FED7AA]"
@@ -99,7 +146,7 @@ export function PortalAdminCenter({
         </div>
       )}
 
-      {error && statusCode !== 403 && (
+      {activeTab === 'overview' && error && statusCode !== 403 && (
         <div
           role="alert"
           className="rounded-xl border border-[#C2410C]/40 bg-[#FDEADF] px-4 py-3 text-xs font-semibold text-[#9A3412] dark:border-[#F08A55]/40 dark:bg-[#3A2316] dark:text-[#FED7AA]"
@@ -108,13 +155,13 @@ export function PortalAdminCenter({
         </div>
       )}
 
-      {loading && !data && (
+      {activeTab === 'overview' && loading && !data && (
         <div className="rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-6 text-xs font-medium dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
           A verificar permissões e carregar estado global do PORTAL...
         </div>
       )}
 
-      {data && (
+      {activeTab === 'overview' && data && (
         <>
           {/* Global KPIs */}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">

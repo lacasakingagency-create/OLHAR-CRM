@@ -4,7 +4,7 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { AuthUser } from '../types/crm';
 
 interface AuthScreenProps {
-  onAuthenticated: (user: AuthUser) => void;
+  onAuthenticated: (user: AuthUser, meta?: { isNewSignup?: boolean }) => void;
 }
 
 export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
@@ -56,15 +56,18 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           return;
         }
         if (data.user && data.session) {
-          onAuthenticated({
-            id: data.user.id,
-            name:
-              (data.user.user_metadata?.full_name as string) ||
-              name.trim() ||
-              cleanIdentifier.split('@')[0],
-            identifier: data.user.email || cleanIdentifier,
-            createdAt: Date.now(),
-          });
+          onAuthenticated(
+            {
+              id: data.user.id,
+              name:
+                (data.user.user_metadata?.full_name as string) ||
+                name.trim() ||
+                cleanIdentifier.split('@')[0],
+              identifier: data.user.email || cleanIdentifier,
+              createdAt: Date.now(),
+            },
+            { isNewSignup: true },
+          );
         } else {
           setInfoMessage(
             'Conta criada! Confirme o email enviado pelo Supabase ou entre com as suas credenciais.',
@@ -100,12 +103,14 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     <div className="flex min-h-dvh flex-col items-center justify-center bg-[#f4f49e] px-4 py-8 text-[#6a381f] dark:bg-[#1a0e08] dark:text-[#ffffb3]">
       <div className="w-full max-w-[400px]">
         <div className="mb-6 flex justify-center">
-          <div className="inline-flex items-center justify-center rounded-2xl border border-[#6a381f]/25 bg-[#a88154] px-5 py-3 shadow-sm dark:border-[#ffffb3]/25 dark:bg-[#a88154]">
-            <img
-              src="/assets/aistudio/Log_tipo_abizmar_com_estrela_e__rbita_25ac3cca.png"
-              alt="Abizmar"
-              className="h-16 w-auto object-contain sm:h-20"
-            />
+          <div className="inline-flex items-center justify-center overflow-hidden rounded-2xl border border-[#6a381f]/20 bg-[#ffffb3] px-5 py-3 shadow-sm dark:border-[#ffffb3]/25 dark:bg-[#ffffb3]">
+            <span className="block w-[230px] overflow-hidden sm:w-[270px]">
+              <img
+                src="/assets/aistudio/file_00000000537091f4b91038e1cf6a0226_b385203b.png"
+                alt="Abizmar CRM"
+                className="-mt-[13.5%] -mb-[16%] block h-auto w-full max-w-none"
+              />
+            </span>
           </div>
         </div>
 

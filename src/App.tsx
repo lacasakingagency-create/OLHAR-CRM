@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AgendaView } from './components/AgendaView';
 import { AuthScreen } from './components/AuthScreen';
 import { WelcomeScreen } from './components/WelcomeScreen';
+import { SubscriptionOnboardingScreen } from './components/SubscriptionOnboardingScreen';
 import { DashboardView } from './components/DashboardView';
 import { KanbanBoard } from './components/KanbanBoard';
 import { LeadDrawer } from './components/LeadDrawer';
@@ -37,6 +38,8 @@ import {
   type GoalsStateResponse,
 } from './features/goals/services/goalsClient';
 import { PortalAdminCenter } from './features/portal/components/PortalAdminCenter';
+import { fetchSubscriptionState } from './features/subscriptions/subscriptionClient';
+import type { SubscriptionStatePayload } from './types/subscriptions';
 import type { EnterpriseStructureSnapshot } from './types/enterprise';
 import {
   deleteSupabaseLead,
@@ -94,7 +97,10 @@ const LEGACY_LOCAL_KEYS = [
 
 export default function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [showSubscriptionOnboarding, setShowSubscriptionOnboarding] = useState(false);
   const [showWelcome, setShowWelcome] = useState(false);
+  const [subscriptionState, setSubscriptionState] =
+    useState<SubscriptionStatePayload | null>(null);
   const [activeOrg, setActiveOrg] = useState<OrganizationSummary | null>(null);
   const [userOrgs, setUserOrgs] = useState<OrganizationSummary[]>([]);
   const [bootstrapResult, setBootstrapResult] = useState<BootstrapExecutionResult | null>(null);
@@ -106,7 +112,9 @@ export default function App() {
   const [newLeadOpen, setNewLeadOpen] = useState(false);
   const [newLeadStage, setNewLeadStage] = useState<Stage>('Novo lead');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'integrations'>('general');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<
+    'general' | 'integrations' | 'billing'
+  >('general');
   const [settingsInitialToolId, setSettingsInitialToolId] = useState<ToolId | null>(null);
   const [dialerOpen, setDialerOpen] = useState(false);
   const [callRequest, setCallRequest] = useState<CallLaunchRequest | null>(null);
@@ -1164,7 +1172,37 @@ export default function App() {
     return { ok: true, updatedLead };
   };
 
-  const handleAuthenticated = (user: AuthUser) => {
+  const refreshSubscription = useCallback(async () => {
+    if (!authUser) {
+      setSubscriptionState(null);
+      return;
+    }
+    const orgId = activeOrg?.id || authUser.id;
+    const payload = await fetchSubscriptionState({
+      organizationId: orgId,
+      userId: authUser.id,
+    });
+    setSubscriptionState(payload);
+  }, [authUser, activeOrg?.id]);
+
+  useEffect(() => {
+    if (!authUser) return;
+    void refreshSubscription();
+  }, [authUser, activeOrg?.id, refreshSubscription]);
+
+  useEffect(() => {
+    const onSubUpdated = () => {
+      void refreshSubscription();
+    };
+    window.addEventListener('abizmar:subscription-updated', onSubUpdated);
+    return () =>
+      window.removeEventListener('abizmar:subscription-updated', onSubUpdated);
+  }, [refreshSubscription]);
+
+  const handleAuthenticated = (
+    user: AuthUser,
+    meta?: { isNewSignup?: boolean },
+  ) => {
     setAuthUser({
       ...user,
       avatarUrl: user.avatarUrl || loadStoredAvatar(user.id),
@@ -1172,13 +1210,22 @@ export default function App() {
     if (user.name) {
       setSettings((prev) => ({ ...prev, sellerName: user.name }));
     }
-    setShowWelcome(true);
+    if (meta?.isNewSignup) {
+      // Fluxo obrigatório: Criar conta → Credenciais → Subscrição → Boas-vindas → Dashboard
+      setShowSubscriptionOnboarding(true);
+      setShowWelcome(false);
+    } else {
+      setShowSubscriptionOnboarding(false);
+      setShowWelcome(true);
+    }
   };
 
   const handleLogout = () => {
     sharedRealtimeManager.unsubscribeAll();
     setAuthUser(null);
+    setShowSubscriptionOnboarding(false);
     setShowWelcome(false);
+    setSubscriptionState(null);
     setActiveOrg(null);
     setLeads([]);
     setSettings(DEFAULT_SETTINGS);
@@ -1335,6 +1382,20 @@ export default function App() {
     return <AuthScreen onAuthenticated={handleAuthenticated} />;
   }
 
+  if (showSubscriptionOnboarding) {
+    return (
+      <SubscriptionOnboardingScreen
+        organizationId={activeOrg?.id || authUser.id}
+        userName={authUser.name}
+        onComplete={() => {
+          setShowSubscriptionOnboarding(false);
+          setShowWelcome(true);
+          void refreshSubscription();
+        }}
+      />
+    );
+  }
+
   if (showWelcome) {
     return (
       <WelcomeScreen
@@ -1475,6 +1536,13 @@ export default function App() {
             void refreshDashboardGoals();
           }}
           onNavigate={setView}
+          subscription={subscriptionState?.subscription ?? null}
+          trialStatus={subscriptionState?.trialStatus ?? null}
+          onOpenBilling={() => {
+            setSettingsInitialTab('billing');
+            setSettingsInitialToolId(null);
+            setSettingsOpen(true);
+          }}
         />
       )}
 
@@ -1651,6 +1719,10 @@ export default function App() {
           setSettingsInitialToolId(null);
         }}
         onNavigateView={setView}
+        onOpenSubscriptionOnboarding={() => {
+          setShowSubscriptionOnboarding(true);
+          setShowWelcome(false);
+        }}
         onUpdateSettings={(next, feedbackMessage) =>
           persistSettingsImmediately(next, feedbackMessage)
         }

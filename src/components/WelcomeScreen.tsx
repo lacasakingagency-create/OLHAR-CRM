@@ -64,12 +64,14 @@ export function WelcomeScreen({ userName, onContinue }: WelcomeScreenProps) {
         }`}
       >
         {/* Official ABIZMAR Logo */}
-        <div className="mb-8 inline-flex items-center justify-center rounded-2xl border border-[#6a381f]/20 bg-[#a88154] px-6 py-3.5 shadow-md dark:border-[#ffffb3]/20 dark:bg-[#a88154]">
-          <img
-            src="/assets/aistudio/Log_tipo_abizmar_com_estrela_e__rbita_25ac3cca.png"
-            alt="Abizmar"
-            className="h-16 w-auto object-contain sm:h-20"
-          />
+        <div className="mb-8 inline-flex items-center justify-center overflow-hidden rounded-2xl border border-[#6a381f]/20 bg-[#ffffb3] px-6 py-4 shadow-md dark:border-[#ffffb3]/25 dark:bg-[#ffffb3]">
+          <span className="block w-[260px] overflow-hidden sm:w-[360px]">
+            <img
+              src="/assets/aistudio/file_00000000537091f4b91038e1cf6a0226_b385203b.png"
+              alt="Abizmar CRM"
+              className="-mt-[13.5%] -mb-[16%] block h-auto w-full max-w-none"
+            />
+          </span>
         </div>
 
         {/* Welcome Headline */}
