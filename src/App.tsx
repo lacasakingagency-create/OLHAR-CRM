@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AgendaView } from './components/AgendaView';
 import { AuthScreen } from './components/AuthScreen';
+import { WelcomeScreen } from './components/WelcomeScreen';
 import { DashboardView } from './components/DashboardView';
 import { KanbanBoard } from './components/KanbanBoard';
 import { LeadDrawer } from './components/LeadDrawer';
@@ -93,6 +94,7 @@ const LEGACY_LOCAL_KEYS = [
 
 export default function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [showWelcome, setShowWelcome] = useState(false);
   const [activeOrg, setActiveOrg] = useState<OrganizationSummary | null>(null);
   const [userOrgs, setUserOrgs] = useState<OrganizationSummary[]>([]);
   const [bootstrapResult, setBootstrapResult] = useState<BootstrapExecutionResult | null>(null);
@@ -1170,11 +1172,13 @@ export default function App() {
     if (user.name) {
       setSettings((prev) => ({ ...prev, sellerName: user.name }));
     }
+    setShowWelcome(true);
   };
 
   const handleLogout = () => {
     sharedRealtimeManager.unsubscribeAll();
     setAuthUser(null);
+    setShowWelcome(false);
     setActiveOrg(null);
     setLeads([]);
     setSettings(DEFAULT_SETTINGS);
@@ -1329,6 +1333,15 @@ export default function App() {
 
   if (!authUser) {
     return <AuthScreen onAuthenticated={handleAuthenticated} />;
+  }
+
+  if (showWelcome) {
+    return (
+      <WelcomeScreen
+        userName={authUser.name}
+        onContinue={() => setShowWelcome(false)}
+      />
+    );
   }
 
   return (
