@@ -21,10 +21,12 @@ export type VercelResponseLike = ServerResponse & {
   setHeader: (name: string, value: string) => void;
 };
 
+export type VercelHttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
+
 export async function runVercelEndpoint(
   req: VercelRequestLike,
   res: VercelResponseLike,
-  allowedMethod: 'GET' | 'POST' | ('GET' | 'POST')[],
+  allowedMethod: VercelHttpMethod | VercelHttpMethod[],
   handler: (ctx: {
     headers: Record<string, string | string[] | undefined>;
     signal: AbortSignal;
@@ -56,7 +58,7 @@ export async function runVercelEndpoint(
   }
 
   const allowedList = Array.isArray(allowedMethod) ? allowedMethod : [allowedMethod];
-  if (req.method && !allowedList.includes(req.method as 'GET' | 'POST')) {
+  if (req.method && !allowedList.includes(req.method as VercelHttpMethod)) {
     res.status(405).json({ error: `Método ${req.method} não permitido.` });
     return;
   }

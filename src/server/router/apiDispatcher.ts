@@ -50,8 +50,25 @@ import {
   handlePostPaymentCenterAction,
   handlePostUnifiedPaymentWebhook,
 } from '../payments/paymentCenterRouter.js';
+import {
+  handleAcceptInvitation,
+  handleCancelInvitation,
+  handleCreateInvitation,
+  handleCreatePermissionTemplate,
+  handleDeleteCustomRole,
+  handleDeletePermissionTemplate,
+  handleGetMyPermissions,
+  handleGetTeamState,
+  handleRemoveMember,
+  handleResendInvitation,
+  handleUpdateMember,
+  handleUpdateMemberStatus,
+  handleUpsertCustomRole,
+  handleValidateInvitationToken,
+} from '../team/teamRouter.js';
+import { requireOrgPermission } from '../team/teamAuth.js';
 
-type HttpMethod = 'GET' | 'POST';
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 type RouteQuery = Record<string, string | string[]>;
 
 interface ResolvedRouteRequest {
@@ -278,8 +295,20 @@ const API_ROUTES: Record<string, RouteDefinition> = {
   },
   '/api/communication/send': {
     allowedMethods: 'POST',
-    handle: ({ req, headers }) =>
-      handlePostCommunicationSend(req.body, { headers }),
+    handle: async ({ req, headers }) => {
+      const bodyObj =
+        req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+      const requestedOrgId =
+        typeof bodyObj?.organizationId === 'string' ? bodyObj.organizationId : undefined;
+      const perm = await requireOrgPermission({
+        headers,
+        requestedOrganizationId: requestedOrgId,
+        module: 'communication',
+        action: 'create',
+      });
+      if (!perm.ok) return perm.response;
+      return handlePostCommunicationSend(req.body, { headers });
+    },
   },
   '/api/communication/autonomous': {
     allowedMethods: 'POST',
@@ -404,8 +433,20 @@ const API_ROUTES: Record<string, RouteDefinition> = {
   },
   '/api/goals/action': {
     allowedMethods: 'POST',
-    handle: ({ req, headers }) =>
-      handlePostGoalsAction(req.body, { headers }),
+    handle: async ({ req, headers }) => {
+      const bodyObj =
+        req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+      const requestedOrgId =
+        typeof bodyObj?.organizationId === 'string' ? bodyObj.organizationId : undefined;
+      const perm = await requireOrgPermission({
+        headers,
+        requestedOrganizationId: requestedOrgId,
+        module: 'goals',
+        action: 'edit',
+      });
+      if (!perm.ok) return perm.response;
+      return handlePostGoalsAction(req.body, { headers });
+    },
   },
 
   // --- Portal Administrativo ---
@@ -429,8 +470,20 @@ const API_ROUTES: Record<string, RouteDefinition> = {
   // --- ABIZMAR BOARD ---
   '/api/boards/action': {
     allowedMethods: 'POST',
-    handle: ({ req, headers, signal }) =>
-      handlePostBoardAction(req.body, { headers, signal }),
+    handle: async ({ req, headers, signal }) => {
+      const bodyObj =
+        req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+      const requestedOrgId =
+        typeof bodyObj?.organizationId === 'string' ? bodyObj.organizationId : undefined;
+      const perm = await requireOrgPermission({
+        headers,
+        requestedOrganizationId: requestedOrgId,
+        module: 'board',
+        action: 'view',
+      });
+      if (!perm.ok) return perm.response;
+      return handlePostBoardAction(req.body, { headers, signal });
+    },
   },
 
   // --- Subscrições, Planos e Pagamentos ---
@@ -551,7 +604,140 @@ const API_ROUTES: Record<string, RouteDefinition> = {
     handle: ({ req, headers }) =>
       handlePostPaymentCenterAction(req.body, { headers }),
   },
+
+  // --- Equipa, Convites, Funções e Permissões (RBAC) ---
+  '/api/team/me-permissions': {
+    allowedMethods: 'GET',
+    handle: ({ query, headers }) =>
+      handleGetMyPermissions(
+        { organizationId: pickParam(query.organizationId) },
+        { headers },
+      ),
+  },
+  '/api/team/state': {
+    allowedMethods: 'GET',
+    handle: ({ query, headers }) =>
+      handleGetTeamState(
+        { organizationId: pickParam(query.organizationId) },
+        { headers },
+      ),
+  },
+  '/api/team/invitations': {
+    allowedMethods: 'POST',
+    handle: ({ req, headers }) =>
+      handleCreateInvitation(req.body, {
+        headers,
+        baseUrl: resolveWebhookBaseUrl(headers),
+      }),
+  },
+  '/api/invitations/validate': {
+    allowedMethods: 'GET',
+    handle: ({ query, headers }) =>
+      handleValidateInvitationToken(pickParam(query.token) || '', { headers }),
+  },
+  '/api/invitations/accept': {
+    allowedMethods: 'POST',
+    handle: ({ req, headers }) =>
+      handleAcceptInvitation(req.body, { headers }),
+  },
+  '/api/team/roles': {
+    allowedMethods: 'POST',
+    handle: ({ req, headers }) =>
+      handleUpsertCustomRole(null, req.body, { headers }),
+  },
+  '/api/team/templates': {
+    allowedMethods: 'POST',
+    handle: ({ req, headers }) =>
+      handleCreatePermissionTemplate(req.body, { headers }),
+  },
 };
+
+function resolveDynamicTeamRoute(pathname: string): RouteDefinition | null {
+  let match = pathname.match(/^\/api\/team\/invitations\/([^/]+)\/resend$/);
+  if (match) {
+    const invitationId = decodeURIComponent(match[1]);
+    return {
+      allowedMethods: 'POST',
+      handle: ({ req, headers }) =>
+        handleResendInvitation(invitationId, req.body, {
+          headers,
+          baseUrl: resolveWebhookBaseUrl(headers),
+        }),
+    };
+  }
+
+  match = pathname.match(/^\/api\/team\/invitations\/([^/]+)\/cancel$/);
+  if (match) {
+    const invitationId = decodeURIComponent(match[1]);
+    return {
+      allowedMethods: 'POST',
+      handle: ({ req, headers }) =>
+        handleCancelInvitation(invitationId, req.body, { headers }),
+    };
+  }
+
+  match = pathname.match(/^\/api\/team\/members\/([^/]+)\/update$/);
+  if (match) {
+    const userId = decodeURIComponent(match[1]);
+    return {
+      allowedMethods: 'POST',
+      handle: ({ req, headers }) =>
+        handleUpdateMember(userId, req.body, { headers }),
+    };
+  }
+
+  match = pathname.match(/^\/api\/team\/members\/([^/]+)\/status$/);
+  if (match) {
+    const userId = decodeURIComponent(match[1]);
+    return {
+      allowedMethods: 'POST',
+      handle: ({ req, headers }) =>
+        handleUpdateMemberStatus(userId, req.body, { headers }),
+    };
+  }
+
+  match = pathname.match(/^\/api\/team\/members\/([^/]+)$/);
+  if (match) {
+    const userId = decodeURIComponent(match[1]);
+    return {
+      allowedMethods: 'DELETE',
+      handle: ({ req, query, headers }) => {
+        const bodyObj =
+          req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+        const orgId =
+          pickParam(query.organizationId) ||
+          (typeof bodyObj?.organizationId === 'string' ? bodyObj.organizationId : undefined);
+        return handleRemoveMember(userId, orgId, { headers });
+      },
+    };
+  }
+
+  match = pathname.match(/^\/api\/team\/roles\/([^/]+)$/);
+  if (match) {
+    const roleId = decodeURIComponent(match[1]);
+    return {
+      allowedMethods: ['PUT', 'DELETE'],
+      handle: ({ req, query, headers }) => {
+        if (req.method === 'DELETE') {
+          return handleDeleteCustomRole(roleId, pickParam(query.organizationId), { headers });
+        }
+        return handleUpsertCustomRole(roleId, req.body, { headers });
+      },
+    };
+  }
+
+  match = pathname.match(/^\/api\/team\/templates\/([^/]+)$/);
+  if (match) {
+    const templateId = decodeURIComponent(match[1]);
+    return {
+      allowedMethods: 'DELETE',
+      handle: ({ query, headers }) =>
+        handleDeletePermissionTemplate(templateId, pickParam(query.organizationId), { headers }),
+    };
+  }
+
+  return null;
+}
 
 export const CONSOLIDATED_API_ROUTE_LIST = Object.keys(API_ROUTES);
 
@@ -579,10 +765,10 @@ export async function dispatchVercelApiRequest(
   res: VercelResponseLike,
 ): Promise<void> {
   const { pathname, query, cleanPathAndSearch } = resolveRequestRoute(req);
-  const route = API_ROUTES[pathname];
+  const route = API_ROUTES[pathname] || resolveDynamicTeamRoute(pathname);
 
   if (!route) {
-    await runVercelEndpoint(req, res, ['GET', 'POST'], () => ({
+    await runVercelEndpoint(req, res, ['GET', 'POST', 'PUT', 'DELETE'], () => ({
       status: 404,
       body: {
         error: 'Endpoint de API não encontrado.',

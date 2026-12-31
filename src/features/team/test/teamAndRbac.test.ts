@@ -16,6 +16,14 @@ import {
 import { DEFAULT_SUBSCRIPTION_PLANS } from '../../subscriptions/billingCalculator.js';
 import type { CustomRoleDefinition } from '../../../types/rbac.js';
 import type { OrganizationSubscription } from '../../../types/subscriptions.js';
+import {
+  CONSOLIDATED_API_ROUTE_LIST,
+  dispatchVercelApiRequest,
+} from '../../../server/router/apiDispatcher.js';
+import type {
+  VercelRequestLike,
+  VercelResponseLike,
+} from '../../../server/ai/vercelAdapter.js';
 
 function makeSub(overrides: Partial<OrganizationSubscription> = {}): OrganizationSubscription {
   return {
@@ -303,5 +311,105 @@ describe('Convites & Controlo de Licenças (PRO=5, ADVANCED=20)', () => {
       crypto.createHash('sha256').update(raw, 'utf8').digest('hex'),
       hash,
     );
+  });
+});
+
+describe('Serverless / Vercel apiDispatcher — Rotas de Equipa e Convites', () => {
+  async function invokeDispatch(
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    url: string,
+    body?: unknown,
+  ): Promise<{ status: number; body: Record<string, unknown> }> {
+    let statusCode = 200;
+    let jsonBody: Record<string, unknown> = {};
+    const headers: Record<string, string | string[] | undefined> = {
+      host: 'localhost:3000',
+    };
+    const req = {
+      method,
+      url,
+      body,
+      headers,
+      query: {},
+    } as unknown as VercelRequestLike;
+
+    const res = {
+      headersSent: false,
+      writableEnded: false,
+      statusCode: 200,
+      setHeader: () => {},
+      on: () => {},
+      end: () => {
+        (res as { writableEnded: boolean }).writableEnded = true;
+      },
+      status: (code: number) => {
+        statusCode = code;
+        return {
+          json: (data: unknown) => {
+            jsonBody = (data || {}) as Record<string, unknown>;
+            (res as { writableEnded: boolean }).writableEnded = true;
+          },
+          end: () => {
+            (res as { writableEnded: boolean }).writableEnded = true;
+          },
+        };
+      },
+    } as unknown as VercelResponseLike;
+
+    await dispatchVercelApiRequest(req, res);
+    return { status: statusCode, body: jsonBody };
+  }
+
+  it('regista todas as rotas estáticas de equipa e convites no CONSOLIDATED_API_ROUTE_LIST', () => {
+    for (const expected of [
+      '/api/team/me-permissions',
+      '/api/team/state',
+      '/api/team/invitations',
+      '/api/team/roles',
+      '/api/team/templates',
+      '/api/invitations/validate',
+      '/api/invitations/accept',
+    ]) {
+      assert.ok(
+        CONSOLIDATED_API_ROUTE_LIST.includes(expected),
+        `Rota ausente no apiDispatcher: ${expected}`,
+      );
+    }
+  });
+
+  it('despacha rotas estáticas e dinâmicas (via URL direta e rewrite ?__path=) sem retornar 404', async () => {
+    const cases: Array<['GET' | 'POST' | 'PUT' | 'DELETE', string, unknown?]> = [
+      ['GET', '/api/team/state?organizationId=org-1'],
+      ['GET', '/api/index?__path=team/state&organizationId=org-1'],
+      ['GET', '/api/team/me-permissions?organizationId=org-1'],
+      ['GET', '/api/index?__path=team/me-permissions&organizationId=org-1'],
+      ['POST', '/api/team/invitations', { organizationId: 'org-1' }],
+      ['POST', '/api/index?__path=team/invitations/inv-1/resend', { organizationId: 'org-1' }],
+      ['POST', '/api/index?__path=team/invitations/inv-1/cancel', { organizationId: 'org-1' }],
+      ['POST', '/api/index?__path=team/members/user-1/update', { organizationId: 'org-1' }],
+      ['POST', '/api/index?__path=team/members/user-1/status', { organizationId: 'org-1', status: 'suspended' }],
+      ['DELETE', '/api/index?__path=team/members/user-1&organizationId=org-1'],
+      ['POST', '/api/team/roles', { organizationId: 'org-1' }],
+      ['PUT', '/api/index?__path=team/roles/role-1', { organizationId: 'org-1' }],
+      ['DELETE', '/api/index?__path=team/roles/role-1&organizationId=org-1'],
+      ['POST', '/api/team/templates', { organizationId: 'org-1' }],
+      ['DELETE', '/api/index?__path=team/templates/tpl-1&organizationId=org-1'],
+      ['GET', '/api/invitations/validate?token=short'],
+      ['POST', '/api/invitations/accept', { token: 'short' }],
+    ];
+
+    for (const [method, url, body] of cases) {
+      const result = await invokeDispatch(method, url, body);
+      assert.notEqual(
+        result.body.error,
+        'Endpoint de API não encontrado.',
+        `Endpoint retornou 404 para ${method} ${url}`,
+      );
+      assert.notEqual(
+        result.status,
+        405,
+        `Método não permitido (405) para ${method} ${url}`,
+      );
+    }
   });
 });
