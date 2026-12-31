@@ -29,6 +29,11 @@ interface AgendaViewProps {
   settings: CrmSettings;
   onSelectLead: (leadId: string) => void;
   onUpdateLead: (updated: Lead) => Promise<{ ok: boolean; error?: string }>;
+  onStartCall?: (payload: {
+    phone: string;
+    contactLabel: string;
+    leadId?: string;
+  }) => void;
 }
 
 type AgendaFilter = 'all' | 'upcoming' | 'overdue' | 'past';
@@ -49,6 +54,7 @@ export function AgendaView({
   settings,
   onSelectLead,
   onUpdateLead,
+  onStartCall,
 }: AgendaViewProps) {
   const [filter, setFilter] = useState<AgendaFilter>('all');
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -474,13 +480,29 @@ export function AgendaView({
                           <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>WhatsApp</span>
                         </a>
-                        <a
-                          href={`tel:+${phoneDigits}`}
-                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const phone =
+                              entry.lead.phone?.trim() || `+${phoneDigits}`;
+                            const label = entry.lead.contact
+                              ? `${entry.lead.contact} — ${entry.lead.name}`
+                              : entry.lead.name;
+                            if (onStartCall) {
+                              onStartCall({
+                                phone,
+                                contactLabel: label,
+                                leadId: entry.lead.id,
+                              });
+                            } else {
+                              window.location.href = `tel:+${phoneDigits}`;
+                            }
+                          }}
+                          className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3 text-xs font-semibold text-[#6a381f] hover:bg-[#f4f49e] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]"
                         >
                           <Phone className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Ligar</span>
-                        </a>
+                        </button>
                       </>
                     )}
                     {entry.isCurrentNext && (

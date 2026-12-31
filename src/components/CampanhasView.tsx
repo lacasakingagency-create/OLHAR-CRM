@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Briefcase,
   Calendar,
+  CheckCircle2,
   Copy,
+  Globe,
   Layers,
   Mail,
   Megaphone,
@@ -10,19 +13,38 @@ import {
   Pencil,
   Phone,
   Play,
+  Plug,
   Plus,
   Share2,
   Trash2,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import type { CrmSettings, Lead, Stage } from '../types/crm';
 import { STAGES } from '../data/initialData';
 import { formatCurrency } from '../utils/crmHelpers';
+import { fetchCommunicationState } from '../features/communication/services/communicationClient';
+import type { CommunicationIntegrationStatus } from '../features/communication/types/communication';
+import {
+  getToolDefinition,
+  loadToolConnections,
+  removeToolConnection,
+  resolveToolDisplayState,
+  saveToolConnection,
+  type SavedToolConnection,
+  type ToolConnectionsMap,
+  type ToolId,
+} from '../features/integrations/toolConnections';
+import { ToolConnectModal } from './ToolConnectModal';
 
 export type CampaignChannel =
   | 'whatsapp'
   | 'email'
+  | 'meta_ads'
+  | 'google_ads'
+  | 'tiktok_ads'
+  | 'linkedin_ads'
   | 'telefone_sms'
   | 'redes_sociais'
   | 'presencial'
@@ -51,6 +73,8 @@ export interface CampaignRecord {
   budget: number;
   startDate: string;
   endDate: string;
+  linkedToolId?: ToolId;
+  connectedAccountLabel?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -59,6 +83,9 @@ interface CampanhasViewProps {
   leads: Lead[];
   settings: CrmSettings;
   storageScope: string;
+  organizationId?: string;
+  userId?: string;
+  onOpenConnectTool?: (toolId: ToolId) => void;
 }
 
 const CHANNEL_META: Record<
@@ -68,12 +95,14 @@ const CHANNEL_META: Record<
     description: string;
     icon: typeof MessageCircle;
     badgeClass: string;
+    toolId?: ToolId;
   }
 > = {
   whatsapp: {
     label: 'WhatsApp',
     description: 'Broadcast assistido, acompanhamento e mensagens diretas.',
     icon: MessageCircle,
+    toolId: 'whatsapp',
     badgeClass:
       'bg-[#E2F4EC] text-[#166534] border-[#15803D]/25 dark:bg-[#14352A] dark:text-[#4CC38A]',
   },
@@ -81,20 +110,55 @@ const CHANNEL_META: Record<
     label: 'Email',
     description: 'Sequências institucionais, propostas e newsletters.',
     icon: Mail,
+    toolId: 'gmail',
     badgeClass:
       'bg-[#E0F2FE] text-[#075985] border-[#0284C7]/25 dark:bg-[#0C2A3E] dark:text-[#7DD3FC]',
   },
+  meta_ads: {
+    label: 'Meta Ads',
+    description: 'Campanhas pagas no Facebook e Instagram (captação e conversão).',
+    icon: Share2,
+    toolId: 'meta_ads',
+    badgeClass:
+      'bg-[#F3E8FF] text-[#6B21A8] border-[#9333EA]/25 dark:bg-[#2E1042] dark:text-[#D8B4FE]',
+  },
+  google_ads: {
+    label: 'Google Ads',
+    description: 'Pesquisa, Display e YouTube ligados às metas do CRM.',
+    icon: Globe,
+    toolId: 'google_ads',
+    badgeClass:
+      'bg-[#DBEAFE] text-[#1E40AF] border-[#2563EB]/25 dark:bg-[#10264A] dark:text-[#93C5FD]',
+  },
+  tiktok_ads: {
+    label: 'TikTok Ads',
+    description: 'Vídeo curto, alcance e geração de leads no TikTok for Business.',
+    icon: Video,
+    toolId: 'tiktok_ads',
+    badgeClass:
+      'bg-[#FFE4E6] text-[#9F1239] border-[#E11D48]/25 dark:bg-[#3B101E] dark:text-[#FDA4AF]',
+  },
+  linkedin_ads: {
+    label: 'LinkedIn Ads',
+    description: 'Campanhas B2B segmentadas por cargo, setor e decisores.',
+    icon: Briefcase,
+    toolId: 'linkedin_ads',
+    badgeClass:
+      'bg-[#E0E7FF] text-[#3730A3] border-[#4F46E5]/25 dark:bg-[#1B1D47] dark:text-[#A5B4FC]',
+  },
   telefone_sms: {
-    label: 'Telefone / SMS',
+    label: 'Telefone / VoIP',
     description: 'Roteiros de prospecção ativa e follow-ups por chamada.',
     icon: Phone,
+    toolId: 'twilio_voice',
     badgeClass:
       'bg-[#FEF3C7] text-[#92400E] border-[#D97706]/25 dark:bg-[#3A280A] dark:text-[#FCD34D]',
   },
   redes_sociais: {
     label: 'Redes Sociais',
-    description: 'Instagram, LinkedIn, Facebook e captação paga.',
+    description: 'Instagram, LinkedIn, Facebook e captação paga (legado).',
     icon: Share2,
+    toolId: 'meta_ads',
     badgeClass:
       'bg-[#F3E8FF] text-[#6B21A8] border-[#9333EA]/25 dark:bg-[#2E1042] dark:text-[#D8B4FE]',
   },
@@ -107,7 +171,7 @@ const CHANNEL_META: Record<
   },
   multicanal: {
     label: 'Multicanal',
-    description: 'Combinação de WhatsApp, Email, Telefone e visitas.',
+    description: 'Combinação de Meta Ads, Google Ads, WhatsApp, Email e Voz.',
     icon: Layers,
     badgeClass:
       'bg-[#f4f49e] text-[#6a381f] border-[#6a381f]/25 dark:bg-[#2f1b0f] dark:text-[#ffffb3]',
@@ -115,12 +179,25 @@ const CHANNEL_META: Record<
 };
 
 const CHANNEL_ORDER: CampaignChannel[] = [
+  'meta_ads',
+  'google_ads',
+  'tiktok_ads',
+  'linkedin_ads',
   'whatsapp',
   'email',
   'telefone_sms',
-  'redes_sociais',
   'presencial',
   'multicanal',
+];
+
+const CAMPAIGN_TOOLS: ToolId[] = [
+  'meta_ads',
+  'google_ads',
+  'tiktok_ads',
+  'linkedin_ads',
+  'whatsapp',
+  'gmail',
+  'twilio_voice',
 ];
 
 const STATUS_LABELS: Record<CampaignStatus, string> = {
@@ -166,10 +243,19 @@ export function CampanhasView({
   leads,
   settings,
   storageScope,
+  organizationId,
+  userId,
+  onOpenConnectTool,
 }: CampanhasViewProps) {
   const [campaigns, setCampaigns] = useState<CampaignRecord[]>(() =>
     loadCampaigns(storageScope),
   );
+  const [toolConnections, setToolConnections] = useState<ToolConnectionsMap>(() =>
+    loadToolConnections(storageScope),
+  );
+  const [serverStatus, setServerStatus] =
+    useState<CommunicationIntegrationStatus | null>(null);
+  const [inlineToolModalId, setInlineToolModalId] = useState<ToolId | null>(null);
   const [channelFilter, setChannelFilter] = useState<'all' | CampaignChannel>('all');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -192,9 +278,65 @@ export function CampanhasView({
   const [startDate, setStartDate] = useState(todayStr);
   const [endDate, setEndDate] = useState(nextMonthStr);
 
+  const refreshServerStatus = useCallback(async () => {
+    if (!organizationId || !userId) return;
+    try {
+      const snap = await fetchCommunicationState({ organizationId, userId });
+      setServerStatus(snap.integrationStatus || null);
+    } catch {
+      setServerStatus(null);
+    }
+  }, [organizationId, userId]);
+
   useEffect(() => {
     setCampaigns(loadCampaigns(storageScope));
+    setToolConnections(loadToolConnections(storageScope));
   }, [storageScope]);
+
+  useEffect(() => {
+    void refreshServerStatus();
+  }, [refreshServerStatus]);
+
+  useEffect(() => {
+    const syncTools = () => {
+      setToolConnections(loadToolConnections(storageScope));
+    };
+    window.addEventListener('abizmar:tools-updated', syncTools);
+    window.addEventListener('storage', syncTools);
+    return () => {
+      window.removeEventListener('abizmar:tools-updated', syncTools);
+      window.removeEventListener('storage', syncTools);
+    };
+  }, [storageScope]);
+
+  const handleSaveTool = (conn: SavedToolConnection) => {
+    const next = saveToolConnection(storageScope, conn);
+    setToolConnections(next);
+  };
+
+  const handleDisconnectTool = (toolId: ToolId) => {
+    const next = removeToolConnection(storageScope, toolId);
+    setToolConnections(next);
+  };
+
+  const getChannelToolState = (ch: CampaignChannel) => {
+    const toolId = CHANNEL_META[ch].toolId;
+    if (!toolId) return null;
+    return {
+      toolId,
+      def: getToolDefinition(toolId),
+      ...resolveToolDisplayState(toolId, toolConnections, serverStatus),
+    };
+  };
+
+  const connectedToolsCount = useMemo(
+    () =>
+      CAMPAIGN_TOOLS.filter((toolId) => {
+        const st = resolveToolDisplayState(toolId, toolConnections, serverStatus);
+        return st.status !== 'disconnected';
+      }).length,
+    [toolConnections, serverStatus],
+  );
 
   const persist = (next: CampaignRecord[]) => {
     setCampaigns(next);
@@ -277,6 +419,7 @@ export function CampanhasView({
     if (!cleanName) return;
 
     const now = Date.now();
+    const linkedToolState = getChannelToolState(channel);
     const payload: CampaignRecord = {
       id: editingId || `camp-${now}-${Math.random().toString(36).slice(2, 6)}`,
       name: cleanName,
@@ -291,6 +434,8 @@ export function CampanhasView({
       budget: Math.max(0, Number(budget) || 0),
       startDate: startDate || todayStr,
       endDate: endDate || nextMonthStr,
+      linkedToolId: linkedToolState?.toolId,
+      connectedAccountLabel: linkedToolState?.accountSummary,
       createdAt:
         editingId
           ? campaigns.find((c) => c.id === editingId)?.createdAt || now
@@ -344,18 +489,96 @@ export function CampanhasView({
             <span>Campanhas Comerciais</span>
           </h1>
           <p className="mt-1 text-xs text-[#6a381f]/75 sm:text-sm dark:text-[#ffffb3]/75">
-            Planeie, segmente e acompanhe campanhas por WhatsApp, Email, Telefone, Redes Sociais e Eventos.
+            Crie e acompanhe campanhas ligadas diretamente às suas contas de Meta Ads, Google Ads, TikTok Ads, LinkedIn Ads, WhatsApp, Email e Voz.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => openCreateModal(channelFilter === 'all' ? 'whatsapp' : channelFilter)}
-          className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl bg-[#6a381f] px-4 py-2 text-sm font-bold text-[#ffffb3] shadow-sm transition-colors hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f] dark:hover:bg-[#f4f49e]"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          <span>Criar campanha</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              if (onOpenConnectTool) {
+                onOpenConnectTool('meta_ads');
+              } else {
+                setInlineToolModalId('meta_ads');
+              }
+            }}
+            className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-[#6a381f]/25 bg-[#f4f49e]/70 px-4 py-2 text-xs font-bold text-[#6a381f] transition-colors hover:bg-[#eae88e] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+          >
+            <Plug className="h-4 w-4" aria-hidden="true" />
+            <span>
+              Conectar ferramentas ({connectedToolsCount}/{CAMPAIGN_TOOLS.length})
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              openCreateModal(channelFilter === 'all' ? 'meta_ads' : channelFilter)
+            }
+            className="inline-flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl bg-[#6a381f] px-4 py-2 text-sm font-bold text-[#ffffb3] shadow-sm transition-colors hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f] dark:hover:bg-[#f4f49e]"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>Criar campanha</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Connected Campaign Tools Strip */}
+      <section className="rounded-2xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display text-sm font-extrabold">
+              Ferramentas de campanha vinculadas
+            </h2>
+            <p className="text-[11px] opacity-75">
+              Clique em qualquer canal para informar o número, email ou ID da conta de anúncios e ativá-lo nas campanhas.
+            </p>
+          </div>
+          <span className="font-mono-num text-[11px] font-bold opacity-80">
+            {connectedToolsCount} de {CAMPAIGN_TOOLS.length} vinculada(s)
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-7">
+          {CAMPAIGN_TOOLS.map((toolId) => {
+            const def = getToolDefinition(toolId);
+            const state = resolveToolDisplayState(toolId, toolConnections, serverStatus);
+            const isLinked = state.status !== 'disconnected';
+            return (
+              <button
+                key={toolId}
+                type="button"
+                onClick={() => setInlineToolModalId(toolId)}
+                className={`flex cursor-pointer flex-col items-start justify-between gap-1.5 rounded-xl border p-2.5 text-left transition-colors ${
+                  state.status === 'connected'
+                    ? 'border-[#15803D]/35 bg-[#E2F4EC]/60 hover:bg-[#E2F4EC] dark:border-[#4CC38A]/30 dark:bg-[#14352A]/60'
+                    : isLinked
+                      ? 'border-[#D97706]/35 bg-[#FEF3C7]/60 hover:bg-[#FEF3C7] dark:border-[#FCD34D]/25 dark:bg-[#3A280A]/50'
+                      : 'border-[#6a381f]/20 bg-[#f4f49e]/45 hover:bg-[#f4f49e] dark:border-[#ffffb3]/20 dark:bg-[#1a0e08] dark:hover:bg-[#2f1b0f]'
+                }`}
+              >
+                <div className="flex w-full items-center justify-between gap-1">
+                  <span className="truncate text-xs font-extrabold">{def.shortName}</span>
+                  {isLinked ? (
+                    <CheckCircle2
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        state.status === 'connected'
+                          ? 'text-[#15803D] dark:text-[#4CC38A]'
+                          : 'text-[#B45309] dark:text-[#FCD34D]'
+                      }`}
+                    />
+                  ) : (
+                    <Plug className="h-3.5 w-3.5 shrink-0 opacity-55" />
+                  )}
+                </div>
+                <span className="w-full truncate text-[10px] font-medium opacity-75">
+                  {state.accountSummary || 'Clique para conectar'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </section>
 
       {/* KPI Strip */}
@@ -432,11 +655,11 @@ export function CampanhasView({
               : `Nenhuma campanha no canal ${CHANNEL_META[channelFilter].label}`}
           </h2>
           <p className="mt-1 max-w-md text-xs opacity-75">
-            Crie a sua primeira campanha escolhendo o canal ideal (WhatsApp, Email, Telefone / SMS, Redes Sociais, Presencial ou Multicanal) e o público-alvo do CRM.
+            Crie a sua primeira campanha escolhendo o canal ideal (Meta Ads, Google Ads, TikTok Ads, LinkedIn Ads, WhatsApp, Email, Telefone / VoIP, Presencial ou Multicanal) e o público-alvo do CRM.
           </p>
           <button
             type="button"
-            onClick={() => openCreateModal(channelFilter === 'all' ? 'whatsapp' : channelFilter)}
+            onClick={() => openCreateModal(channelFilter === 'all' ? 'meta_ads' : channelFilter)}
             className="mt-4 inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-lg bg-[#6a381f] px-4 text-xs font-bold text-[#ffffb3] hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f]"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
@@ -496,6 +719,17 @@ export function CampanhasView({
                     <div className="col-span-2 text-[11px] font-mono-num opacity-75">
                       Período: {camp.startDate} → {camp.endDate}
                     </div>
+                    {(() => {
+                      const liveState = getChannelToolState(camp.channel);
+                      const accountText =
+                        camp.connectedAccountLabel || liveState?.accountSummary;
+                      if (!accountText) return null;
+                      return (
+                        <div className="col-span-2 truncate border-t border-[#6a381f]/10 pt-1.5 text-[11px] font-semibold opacity-85 dark:border-[#ffffb3]/10">
+                          Conta: {accountText}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -624,6 +858,7 @@ export function CampanhasView({
                     const meta = CHANNEL_META[ch];
                     const Icon = meta.icon;
                     const selected = channel === ch;
+                    const toolState = getChannelToolState(ch);
                     return (
                       <button
                         key={ch}
@@ -635,9 +870,23 @@ export function CampanhasView({
                             : 'border-[#6a381f]/20 bg-[#f4f49e]/40 hover:bg-[#f4f49e] dark:border-[#ffffb3]/20 dark:bg-[#1a0e08] dark:hover:bg-[#2f1b0f]'
                         }`}
                       >
-                        <div className="flex items-center gap-2 text-xs font-bold">
-                          <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                          <span>{meta.label}</span>
+                        <div className="flex w-full items-center justify-between gap-2 text-xs font-bold">
+                          <span className="inline-flex items-center gap-1.5 truncate">
+                            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span>{meta.label}</span>
+                          </span>
+                          {toolState && (
+                            <span
+                              className={`h-2 w-2 shrink-0 rounded-full ${
+                                toolState.status === 'connected'
+                                  ? 'bg-[#15803D] dark:bg-[#4CC38A]'
+                                  : toolState.status === 'pending_server'
+                                    ? 'bg-[#D97706] dark:bg-[#FCD34D]'
+                                    : 'bg-[#6a381f]/30 dark:bg-[#ffffb3]/30'
+                              }`}
+                              title={toolState.label}
+                            />
+                          )}
                         </div>
                         <p className="text-[10px] leading-snug opacity-80">
                           {meta.description}
@@ -646,6 +895,49 @@ export function CampanhasView({
                     );
                   })}
                 </div>
+
+                {/* Live Tool Connection Banner for Selected Channel */}
+                {(() => {
+                  const selectedTool = getChannelToolState(channel);
+                  if (!selectedTool) return null;
+                  const isLinked = selectedTool.status !== 'disconnected';
+                  return (
+                    <div
+                      className={`mt-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+                        selectedTool.status === 'connected'
+                          ? 'border-[#15803D]/30 bg-[#E2F4EC]/75 text-[#166534] dark:border-[#4CC38A]/30 dark:bg-[#14352A] dark:text-[#4CC38A]'
+                          : isLinked
+                            ? 'border-[#D97706]/30 bg-[#FEF3C7]/80 text-[#78350F] dark:border-[#FCD34D]/25 dark:bg-[#3A280A] dark:text-[#FCD34D]'
+                            : 'border-[#6a381f]/25 bg-[#f4f49e]/65 text-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3]'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="font-bold">
+                          {isLinked
+                            ? `${selectedTool.def.shortName}: ${selectedTool.label}`
+                            : `${selectedTool.def.shortName} ainda não está conectado`}
+                        </p>
+                        <p className="mt-0.5 truncate text-[11px] opacity-85">
+                          {selectedTool.accountSummary
+                            ? `Conta vinculada: ${selectedTool.accountSummary}`
+                            : `Vincule a sua conta de ${selectedTool.def.shortName} para associar automaticamente esta campanha.`}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setInlineToolModalId(selectedTool.toolId)}
+                        className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1.5 rounded-lg bg-[#6a381f] px-3 text-[11px] font-bold text-[#ffffb3] hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f]"
+                      >
+                        <Plug className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>
+                          {isLinked
+                            ? 'Gerir ligação'
+                            : `Conectar ${selectedTool.def.shortName}`}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Audience Segmentation */}
@@ -787,6 +1079,17 @@ export function CampanhasView({
           </form>
         </div>
       )}
+
+      {/* Inline Tool Connection Modal (preserves campaign draft!) */}
+      <ToolConnectModal
+        open={inlineToolModalId !== null}
+        toolId={inlineToolModalId}
+        connections={toolConnections}
+        serverStatus={serverStatus}
+        onClose={() => setInlineToolModalId(null)}
+        onSave={handleSaveTool}
+        onDisconnect={handleDisconnectTool}
+      />
     </main>
   );
 }

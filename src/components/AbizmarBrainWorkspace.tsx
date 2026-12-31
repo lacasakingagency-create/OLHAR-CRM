@@ -19,7 +19,6 @@ import {
   PhoneCall,
   Plug,
   RefreshCw,
-  Search,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -41,6 +40,7 @@ import { CommunicationCenter } from '../features/communication/components/Commun
 import { AbizmarBoardWorkspace } from '../features/board/components/AbizmarBoardWorkspace';
 import { fetchCommunicationState } from '../features/communication/services/communicationClient';
 import type { CommunicationIntegrationStatus } from '../features/communication/types/communication';
+import { KnowledgeSection } from './KnowledgeSection';
 import {
   formatCurrency,
   getActionTiming,
@@ -196,7 +196,6 @@ export function AbizmarBrainWorkspace({
     name: string;
     specialty: string;
   } | null>(null);
-  const [knowledgeQuery, setKnowledgeQuery] = useState('');
   const [integrationStatus, setIntegrationStatus] =
     useState<CommunicationIntegrationStatus | null>(null);
   const [checkingStatus, setCheckingStatus] = useState(false);
@@ -274,69 +273,6 @@ export function AbizmarBrainWorkspace({
         .slice(0, 6),
     };
   }, [leads]);
-
-  const knowledgeItems = useMemo(() => {
-    const q = knowledgeQuery.trim().toLowerCase();
-    const items: {
-      id: string;
-      category: string;
-      title: string;
-      detail: string;
-      prompt: string;
-    }[] = [
-      {
-        id: 'org-profile',
-        category: 'Empresa',
-        title: activeOrg?.name || 'Organização Ativa',
-        detail: `Moeda base: ${settings.currencySymbol} · ${enterpriseStructure.companies.length} empresa(s) · ${enterpriseStructure.branches.length} filial(ais) · ${enterpriseStructure.departments.length} departamento(s) · ${enterpriseStructure.teams.length} equipa(s).`,
-        prompt:
-          'Resume a estrutura organizacional atual da empresa e sugere prioridades comerciais por filial.',
-      },
-      {
-        id: 'whatsapp-template',
-        category: 'Playbook WhatsApp',
-        title: 'Modelo oficial de abordagem',
-        detail: settings.whatsappTemplate,
-        prompt:
-          'Revê o nosso modelo oficial de mensagem WhatsApp e propõe 3 variações persuasivas para prospecção.',
-      },
-      ...settings.products.map((prod, idx) => ({
-        id: `prod-${idx}`,
-        category: 'Produto / Serviço',
-        title: prod,
-        detail: `${leads.filter((l) => l.product === prod).length} lead(s) associados no CRM.`,
-        prompt: `Prepara um guião comercial e objeções frequentes para o produto "${prod}" com base nos leads atuais.`,
-      })),
-      ...enterpriseStructure.branches.map((branch) => ({
-        id: `branch-${branch.id}`,
-        category: 'Filial',
-        title: branch.name,
-        detail: branch.city
-          ? `Localização: ${branch.city}`
-          : 'Unidade operacional registada no CRM.',
-        prompt: `Analisa o desempenho comercial e os próximos passos recomendados para a filial "${branch.name}".`,
-      })),
-    ];
-
-    if (!q) return items;
-    return items.filter(
-      (i) =>
-        i.title.toLowerCase().includes(q) ||
-        i.detail.toLowerCase().includes(q) ||
-        i.category.toLowerCase().includes(q),
-    );
-  }, [
-    activeOrg?.name,
-    enterpriseStructure.branches,
-    enterpriseStructure.companies.length,
-    enterpriseStructure.departments.length,
-    enterpriseStructure.teams.length,
-    knowledgeQuery,
-    leads,
-    settings.currencySymbol,
-    settings.products,
-    settings.whatsappTemplate,
-  ]);
 
   const handleSelectNav = (next: BrainSection) => {
     setSidebarOpenMobile(false);
@@ -647,59 +583,17 @@ export function AbizmarBrainWorkspace({
               />
             )}
 
-            {/* ABIZMAR KNOWLEDGE (Live CRM Knowledge Hub) */}
+            {/* ABIZMAR KNOWLEDGE (Documentos + Fontes vivas do CRM) */}
             {section === 'knowledge' && (
-              <section className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
-                  <div>
-                    <h2 className="font-display text-base font-extrabold">
-                      Fontes de conhecimento ativas
-                    </h2>
-                    <p className="text-xs opacity-75">
-                      Dados reais extraídos da empresa, produtos, filiais e modelos comerciais do CRM.
-                    </p>
-                  </div>
-                  <div className="relative w-full sm:w-64">
-                    <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 opacity-50" />
-                    <input
-                      type="text"
-                      value={knowledgeQuery}
-                      onChange={(e) => setKnowledgeQuery(e.target.value)}
-                      placeholder="Pesquisar no Knowledge..."
-                      className="min-h-[38px] w-full rounded-lg border border-[#6a381f]/25 bg-[#f4f49e]/45 pr-3 pl-8 text-xs dark:border-[#ffffb3]/25 dark:bg-[#1a0e08]"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid gap-3 md:grid-cols-2">
-                  {knowledgeItems.map((item) => (
-                    <article
-                      key={item.id}
-                      className="flex flex-col justify-between rounded-xl border border-[#6a381f]/20 bg-[#ffffb3] p-4 dark:border-[#ffffb3]/20 dark:bg-[#24140b]"
-                    >
-                      <div>
-                        <span className="inline-block rounded-md bg-[#f4f49e] px-2 py-0.5 text-[10px] font-bold uppercase dark:bg-[#2f1b0f]">
-                          {item.category}
-                        </span>
-                        <h3 className="font-display mt-2 text-sm font-extrabold">
-                          {item.title}
-                        </h3>
-                        <p className="mt-1 text-xs leading-relaxed opacity-80">
-                          {item.detail}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => launchPrompt(item.prompt, 'olhar-intelligence')}
-                        className="mt-3 inline-flex cursor-pointer items-center gap-1.5 self-start text-xs font-bold underline underline-offset-2 hover:opacity-80"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Consultar com o BRAIN</span>
-                      </button>
-                    </article>
-                  ))}
-                </div>
-              </section>
+              <KnowledgeSection
+                organizationId={organizationId}
+                userId={authUser.id}
+                activeOrg={activeOrg}
+                leads={leads}
+                settings={settings}
+                enterpriseStructure={enterpriseStructure}
+                onLaunchPrompt={launchPrompt}
+              />
             )}
 
             {/* Projetos e Análises */}

@@ -24,6 +24,11 @@ interface TodayAgendaViewProps {
   settings: CrmSettings;
   onSelectLead: (leadId: string) => void;
   onOpenNewLead: () => void;
+  onStartCall?: (payload: {
+    phone: string;
+    contactLabel: string;
+    leadId?: string;
+  }) => void;
 }
 
 export function TodayAgendaView({
@@ -31,6 +36,7 @@ export function TodayAgendaView({
   settings,
   onSelectLead,
   onOpenNewLead,
+  onStartCall,
 }: TodayAgendaViewProps) {
   const now = Date.now();
   const activeLeads = leads.filter((l) => !isTerminalStage(l.stage));
@@ -228,13 +234,28 @@ export function TodayAgendaView({
                               >
                                 <MessageCircle className="h-4 w-4" aria-hidden="true" />
                               </a>
-                              <a
-                                href={`tel:+${phoneDigits}`}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const phone = lead.phone?.trim() || `+${phoneDigits}`;
+                                  const label = lead.contact
+                                    ? `${lead.contact} — ${lead.name}`
+                                    : lead.name;
+                                  if (onStartCall) {
+                                    onStartCall({
+                                      phone,
+                                      contactLabel: label,
+                                      leadId: lead.id,
+                                    });
+                                  } else {
+                                    window.location.href = `tel:+${phoneDigits}`;
+                                  }
+                                }}
                                 aria-label={`Ligar para ${lead.name}`}
-                                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-2.5 text-xs font-medium text-[#6a381f] transition-colors hover:bg-[#f4f49e] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+                                className="inline-flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-2.5 text-xs font-medium text-[#6a381f] transition-colors hover:bg-[#f4f49e] dark:border-[#ffffb3]/25 dark:bg-[#1a0e08] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
                               >
                                 <Phone className="h-4 w-4" aria-hidden="true" />
-                              </a>
+                              </button>
                             </>
                           )}
                           <button

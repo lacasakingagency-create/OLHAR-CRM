@@ -4,17 +4,21 @@ import {
   Calendar,
   CheckCircle2,
   ExternalLink,
+  Globe,
   LogOut,
   Mail,
+  Megaphone,
   MessageCircle,
   PhoneCall,
   Plug,
   Plus,
   RefreshCw,
   Settings,
+  Share2,
   ShieldCheck,
   Sparkles,
   Trash2,
+  Video,
   X,
 } from 'lucide-react';
 import { AuthUser, CrmSettings, ViewMode } from '../types/crm';
@@ -25,10 +29,21 @@ import {
 } from '../utils/currencyConverter';
 import { fetchCommunicationState } from '../features/communication/services/communicationClient';
 import type { CommunicationIntegrationStatus } from '../features/communication/types/communication';
+import {
+  loadToolConnections,
+  removeToolConnection,
+  resolveToolDisplayState,
+  saveToolConnection,
+  TOOL_CATALOG,
+  type ToolConnectionsMap,
+  type ToolId,
+} from '../features/integrations/toolConnections';
+import { ToolConnectModal } from './ToolConnectModal';
 
 interface SettingsModalProps {
   isOpen: boolean;
   initialTab?: 'general' | 'integrations';
+  initialToolId?: ToolId | null;
   organizationId?: string;
   authUser: AuthUser | null;
   settings: CrmSettings;
@@ -50,6 +65,7 @@ interface SettingsModalProps {
 export function SettingsModal({
   isOpen,
   initialTab = 'general',
+  initialToolId = null,
   organizationId,
   authUser,
   settings,
@@ -62,9 +78,12 @@ export function SettingsModal({
   onChangeCurrencyRealtime,
   onLogout,
 }: SettingsModalProps) {
+  const storageScope = organizationId || authUser?.id || 'default';
   const [activeTab, setActiveTab] = useState<'general' | 'integrations'>(initialTab);
   const [integrationStatus, setIntegrationStatus] =
     useState<CommunicationIntegrationStatus | null>(null);
+  const [toolConnections, setToolConnections] = useState<ToolConnectionsMap>({});
+  const [activeToolModalId, setActiveToolModalId] = useState<ToolId | null>(null);
   const [checkingIntegrations, setCheckingIntegrations] = useState(false);
   const [sellerName, setSellerName] = useState(settings.sellerName);
   const [whatsappTemplate, setWhatsappTemplate] = useState(
@@ -98,6 +117,8 @@ export function SettingsModal({
   useEffect(() => {
     if (!isOpen) return;
     setActiveTab(initialTab);
+    setActiveToolModalId(initialToolId || null);
+    setToolConnections(loadToolConnections(storageScope));
     setSellerName(settings.sellerName);
     setWhatsappTemplate(settings.whatsappTemplate);
     setCurrencySymbol(settings.currencySymbol);
@@ -105,11 +126,11 @@ export function SettingsModal({
     setNewProduct('');
     setProductStatus(null);
     setSaving(false);
-    if (initialTab === 'integrations') {
+    if (initialTab === 'integrations' || initialToolId) {
       void refreshIntegrationStatus();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, initialTab]);
+  }, [isOpen, initialTab, initialToolId, storageScope]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -244,113 +265,30 @@ export function SettingsModal({
     { hour: '2-digit', minute: '2-digit' },
   );
 
-  const toolCards: {
-    id: string;
-    name: string;
-    category: string;
-    description: string;
-    configured: boolean;
-    statusLabel: string;
-    icon: typeof MessageCircle;
-    actionLabel?: string;
-    actionView?: ViewMode;
-    detail?: string;
-  }[] = [
-    {
-      id: 'whatsapp',
-      name: 'WhatsApp Business Cloud API',
-      category: 'Mensagens & Atendimento',
-      description:
-        'Tokens, webhook central e números empresariais geridos exclusivamente no servidor.',
-      configured: Boolean(integrationStatus?.twilioWhatsappConfigured),
-      statusLabel: integrationStatus?.twilioWhatsappConfigured
-        ? 'Configurada'
-        : 'Não configurada',
-      icon: MessageCircle,
-      actionLabel: 'Abrir Comunicação',
-      actionView: 'comunicacao',
-      detail: integrationStatus?.configuredWhatsappNumber,
-    },
-    {
-      id: 'gmail',
-      name: 'Gmail (Google OAuth)',
-      category: 'Email Institucional',
-      description:
-        'Configuração central OAuth para sincronização de emails das escolas autorizadas.',
-      configured: false,
-      statusLabel: 'OAuth não concluído',
-      icon: Mail,
-    },
-    {
-      id: 'calendar',
-      name: 'Google Calendar (OAuth)',
-      category: 'Agenda & Visitas',
-      description:
-        'Sincronização opcional de visitas e reuniões; agenda interna do CRM ativa.',
-      configured: false,
-      statusLabel: 'Não conectado',
-      icon: Calendar,
-      actionLabel: 'Abrir Agenda',
-      actionView: 'agenda',
-    },
-    {
-      id: 'twilio_voice',
-      name: 'Telefonia (SIP / VoIP) da Twilio',
-      category: 'Voz & Chamadas',
-      description:
-        'Fornecedor de voz, receção/envio de chamadas e encaminhamento comercial.',
-      configured: Boolean(integrationStatus?.twilioVoiceConfigured),
-      statusLabel: integrationStatus?.twilioVoiceConfigured
-        ? 'Configurada'
-        : 'Não configurada',
-      icon: PhoneCall,
-      actionLabel: 'Abrir Comunicação',
-      actionView: 'comunicacao',
-      detail: integrationStatus?.configuredVoiceNumber,
-    },
-    {
-      id: 'gemini',
-      name: 'Google Gemini AI',
-      category: 'Inteligência Artificial',
-      description:
-        'Motor de IA via proxy seguro /api/ai sem exposição de chaves no navegador.',
-      configured: Boolean(integrationStatus?.geminiFallbackConfigured),
-      statusLabel: integrationStatus?.geminiFallbackConfigured
-        ? 'Configurado'
-        : 'Não configurado',
-      icon: Sparkles,
-      actionLabel: 'Abrir Agentes IA',
-      actionView: 'ai',
-    },
-    {
-      id: 'claude',
-      name: 'Anthropic Claude',
-      category: 'Inteligência Artificial',
-      description:
-        'Provedor alternativo opcional para redação e análise comercial no backend.',
-      configured: Boolean(integrationStatus?.claudeApiConfigured),
-      statusLabel: integrationStatus?.claudeApiConfigured
-        ? 'Configurado'
-        : 'Não configurado',
-      icon: Bot,
-      actionLabel: 'Abrir Agentes IA',
-      actionView: 'ai',
-    },
-    {
-      id: 'openai',
-      name: 'OpenAI',
-      category: 'Inteligência Artificial',
-      description:
-        'Provedor alternativo opcional via proxy seguro no backend.',
-      configured: Boolean(integrationStatus?.openaiApiConfigured),
-      statusLabel: integrationStatus?.openaiApiConfigured
-        ? 'Configurado'
-        : 'Não configurado',
-      icon: Bot,
-      actionLabel: 'Abrir Agentes IA',
-      actionView: 'ai',
-    },
-  ];
+  const getToolIcon = (id: ToolId) => {
+    switch (id) {
+      case 'whatsapp':
+        return MessageCircle;
+      case 'gmail':
+        return Mail;
+      case 'meta_ads':
+        return Megaphone;
+      case 'google_ads':
+        return Globe;
+      case 'tiktok_ads':
+        return Video;
+      case 'linkedin_ads':
+        return Share2;
+      case 'calendar':
+        return Calendar;
+      case 'twilio_voice':
+        return PhoneCall;
+      case 'gemini':
+        return Sparkles;
+      default:
+        return Bot;
+    }
+  };
 
   return (
     <div
@@ -447,12 +385,32 @@ export function SettingsModal({
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
-              {toolCards.map((tool) => {
-                const Icon = tool.icon;
+              {TOOL_CATALOG.map((tool) => {
+                const Icon = getToolIcon(tool.id);
+                const state = resolveToolDisplayState(
+                  tool.id,
+                  toolConnections,
+                  integrationStatus,
+                );
+                const isReady = state.status !== 'disconnected';
+                const shortcutView: ViewMode | undefined =
+                  tool.campaignChannelId
+                    ? 'campanhas'
+                    : tool.id === 'calendar'
+                      ? 'agenda'
+                      : tool.id === 'gemini' || tool.id === 'claude' || tool.id === 'openai'
+                        ? 'brain'
+                        : undefined;
+                const shortcutLabel = tool.campaignChannelId
+                  ? 'Usar em Campanhas'
+                  : tool.id === 'calendar'
+                    ? 'Abrir Agenda'
+                    : 'Abrir BRAIN';
+
                 return (
                   <article
                     key={tool.id}
-                    className="flex flex-col justify-between rounded-xl border border-[#6a381f]/20 bg-[#f9f8a4]/65 p-4 dark:border-[#ffffb3]/20 dark:bg-[#1a0e08]"
+                    className="flex flex-col justify-between rounded-xl border border-[#6a381f]/20 bg-[#f9f8a4]/65 p-4 transition-colors hover:border-[#6a381f]/45 dark:border-[#ffffb3]/20 dark:bg-[#1a0e08]"
                   >
                     <div>
                       <div className="flex items-start justify-between gap-2">
@@ -471,16 +429,18 @@ export function SettingsModal({
                         </div>
 
                         <span
-                          className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                            tool.configured
-                              ? 'bg-[#E2F4EC] text-[#166534] dark:bg-[#14352A] dark:text-[#4CC38A]'
-                              : 'bg-[#FDEADF] text-[#9A3412] dark:bg-[#3A2316] dark:text-[#FED7AA]'
+                          className={`inline-flex shrink-0 items-center gap-1 text-[10px] font-bold ${
+                            state.status === 'connected'
+                              ? 'text-[#166534] dark:text-[#4CC38A]'
+                              : state.status === 'pending_server'
+                                ? 'text-[#92400E] dark:text-[#FCD34D]'
+                                : 'text-[#9A3412] dark:text-[#FED7AA]'
                           }`}
                         >
-                          {tool.configured && (
+                          {isReady && (
                             <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                           )}
-                          {tool.statusLabel}
+                          {state.label}
                         </span>
                       </div>
 
@@ -488,28 +448,41 @@ export function SettingsModal({
                         {tool.description}
                       </p>
 
-                      {tool.detail && (
+                      {state.accountSummary && (
                         <p className="mt-1.5 font-mono-num text-[11px] font-semibold text-[#15803D] dark:text-[#4CC38A]">
-                          Número ativo: {tool.detail}
+                          Conta: {state.accountSummary}
                         </p>
                       )}
                     </div>
 
-                    {tool.actionView && onNavigateView && (
-                      <div className="mt-3 border-t border-[#6a381f]/12 pt-2.5 dark:border-[#ffffb3]/12">
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#6a381f]/12 pt-2.5 dark:border-[#ffffb3]/12">
+                      <button
+                        type="button"
+                        onClick={() => setActiveToolModalId(tool.id)}
+                        className={`inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[11px] font-bold transition-colors ${
+                          isReady
+                            ? 'border border-[#6a381f]/25 bg-[#ffffb3] text-[#6a381f] hover:bg-[#eae88e] dark:border-[#ffffb3]/25 dark:bg-[#24140b] dark:text-[#ffffb3]'
+                            : 'bg-[#6a381f] text-[#ffffb3] hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f]'
+                        }`}
+                      >
+                        <Plug className="h-3 w-3" aria-hidden="true" />
+                        <span>{isReady ? 'Gerir ligação' : 'Conectar'}</span>
+                      </button>
+
+                      {shortcutView && onNavigateView && (
                         <button
                           type="button"
                           onClick={() => {
                             onClose();
-                            onNavigateView(tool.actionView!);
+                            onNavigateView(shortcutView);
                           }}
-                          className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-bold text-[#6a381f] underline-offset-2 hover:underline dark:text-[#ffffb3]"
+                          className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-bold text-[#6a381f] underline-offset-2 hover:underline dark:text-[#ffffb3]"
                         >
-                          <span>{tool.actionLabel}</span>
+                          <span>{shortcutLabel}</span>
                           <ExternalLink className="h-3 w-3" aria-hidden="true" />
                         </button>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </article>
                 );
               })}
@@ -720,6 +693,22 @@ export function SettingsModal({
         </form>
         )}
       </div>
+
+      <ToolConnectModal
+        open={Boolean(activeToolModalId)}
+        toolId={activeToolModalId}
+        connections={toolConnections}
+        serverStatus={integrationStatus}
+        onClose={() => setActiveToolModalId(null)}
+        onSave={(conn) => {
+          const next = saveToolConnection(storageScope, conn);
+          setToolConnections(next);
+        }}
+        onDisconnect={(tid) => {
+          const next = removeToolConnection(storageScope, tid);
+          setToolConnections(next);
+        }}
+      />
     </div>
   );
 }

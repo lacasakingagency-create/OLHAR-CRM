@@ -64,12 +64,22 @@ interface ActiveCallSession {
   startedAt: number;
 }
 
+export interface CallLaunchRequest {
+  requestId: number;
+  phone: string;
+  contactLabel: string;
+  leadId?: string;
+  contactId?: string;
+}
+
 interface TelefoniaIntegradaDrawerProps {
   isOpen: boolean;
   onClose: () => void;
   onRequestOpen: () => void;
   leads: Lead[];
   storageScope: string;
+  callRequest?: CallLaunchRequest | null;
+  onCallRequestHandled?: () => void;
   onLogCallToCrm: (
     leadId: string,
     result: ContactResult,
@@ -157,6 +167,8 @@ export function TelefoniaIntegradaDrawer({
   onRequestOpen,
   leads,
   storageScope,
+  callRequest,
+  onCallRequestHandled,
   onLogCallToCrm,
 }: TelefoniaIntegradaDrawerProps) {
   const [activeTab, setActiveTab] = useState<'dialpad' | 'history'>('dialpad');
@@ -175,6 +187,7 @@ export function TelefoniaIntegradaDrawer({
   const zeroPressTimer = useRef<number | null>(null);
   const zeroLongPressed = useRef(false);
   const micStreamRef = useRef<MediaStream | null>(null);
+  const lastHandledCallRequestId = useRef<number | null>(null);
 
   useEffect(() => {
     setManualCalls(loadManualCalls(storageScope));
@@ -357,6 +370,60 @@ export function TelefoniaIntegradaDrawer({
       startedAt: Date.now(),
     });
   };
+
+  // Start an integrated call when triggered from any contact's "Ligar" button
+  useEffect(() => {
+    if (!callRequest) return;
+    if (lastHandledCallRequestId.current === callRequest.requestId) return;
+    lastHandledCallRequestId.current = callRequest.requestId;
+
+    const rawPhone = callRequest.phone.trim();
+    const clean = sanitizeTelUri(rawPhone);
+    if (clean.length < 3) {
+      setFeedback({
+        type: 'err',
+        text: 'Número de telefone inválido para iniciar chamada.',
+      });
+      onCallRequestHandled?.();
+      return;
+    }
+
+    const normalizedTel = clean.startsWith('+') ? clean : `+${clean}`;
+    const displayPhone = rawPhone.startsWith('+') ? rawPhone : `+${rawPhone}`;
+
+    stopMicStream();
+    setPhoneInput(displayPhone);
+    setFeedback(null);
+    setDtmfDigits('');
+    setActiveTab('dialpad');
+
+    if (callRequest.leadId && callRequest.contactId) {
+      setSelectedContactValue(`contact:${callRequest.leadId}:${callRequest.contactId}`);
+    } else if (callRequest.leadId) {
+      setSelectedContactValue(`lead:${callRequest.leadId}`);
+    } else {
+      setSelectedContactValue('');
+    }
+
+    onClose();
+    setActiveCall({
+      phone: displayPhone,
+      cleanTel: normalizedTel,
+      contactLabel: callRequest.contactLabel || 'Contacto do CRM',
+      leadId: callRequest.leadId,
+      phase: 'connecting',
+      minimized: false,
+      elapsedSeconds: 0,
+      isMuted: false,
+      isSpeakerOn: false,
+      isOnHold: false,
+      showInCallKeypad: false,
+      progressPct: 12,
+      micStatus: 'idle',
+      startedAt: Date.now(),
+    });
+    onCallRequestHandled?.();
+  }, [callRequest, onCallRequestHandled, onClose]);
 
   const handleMarkAnswered = async () => {
     if (!activeCall) return;

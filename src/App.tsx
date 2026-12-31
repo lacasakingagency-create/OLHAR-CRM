@@ -13,8 +13,12 @@ import { TodaySummary } from './components/TodaySummary';
 import { Toolbar } from './components/Toolbar';
 import { TopBar } from './components/TopBar';
 import { loadStoredAvatar } from './components/ProfileAvatarModal';
-import { TelefoniaIntegradaDrawer } from './components/TelefoniaIntegradaDrawer';
+import {
+  TelefoniaIntegradaDrawer,
+  type CallLaunchRequest,
+} from './components/TelefoniaIntegradaDrawer';
 import { CampanhasView } from './components/CampanhasView';
+import type { ToolId } from './features/integrations/toolConnections';
 import { DEFAULT_SETTINGS, STAGES } from './data/initialData';
 import {
   BootstrapExecutionResult,
@@ -101,7 +105,23 @@ export default function App() {
   const [newLeadStage, setNewLeadStage] = useState<Stage>('Novo lead');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'integrations'>('general');
+  const [settingsInitialToolId, setSettingsInitialToolId] = useState<ToolId | null>(null);
   const [dialerOpen, setDialerOpen] = useState(false);
+  const [callRequest, setCallRequest] = useState<CallLaunchRequest | null>(null);
+  const handleStartCall = useCallback(
+    (payload: {
+      phone: string;
+      contactLabel: string;
+      leadId?: string;
+      contactId?: string;
+    }) => {
+      setCallRequest({
+        requestId: Date.now(),
+        ...payload,
+      });
+    },
+    [],
+  );
   const [toast, setToast] = useState<string | null>(null);
   const [crmLoading, setCrmLoading] = useState(false);
   const [crmError, setCrmError] = useState<string | null>(null);
@@ -395,7 +415,10 @@ export default function App() {
       if (e.key === 'Escape') {
         if (selectedLeadId) setSelectedLeadId(null);
         else if (newLeadOpen) setNewLeadOpen(false);
-        else if (settingsOpen) setSettingsOpen(false);
+        else if (settingsOpen) {
+          setSettingsOpen(false);
+          setSettingsInitialToolId(null);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1316,6 +1339,7 @@ export default function App() {
         onOpenNewLead={() => handleOpenNewLead('Novo lead')}
         onOpenSettings={(tab) => {
           setSettingsInitialTab(tab || 'general');
+          setSettingsInitialToolId(null);
           setSettingsOpen(true);
         }}
         onOpenDialer={() => setDialerOpen(true)}
@@ -1459,6 +1483,7 @@ export default function App() {
           settings={settings}
           onSelectLead={setSelectedLeadId}
           onOpenNewLead={() => handleOpenNewLead('Novo lead')}
+          onStartCall={handleStartCall}
         />
       )}
 
@@ -1468,6 +1493,7 @@ export default function App() {
           settings={settings}
           onSelectLead={setSelectedLeadId}
           onUpdateLead={handleUpdateLead}
+          onStartCall={handleStartCall}
         />
       )}
 
@@ -1477,6 +1503,7 @@ export default function App() {
           settings={settings}
           onSelectLead={setSelectedLeadId}
           onOpenNewLead={() => handleOpenNewLead('Novo lead')}
+          onStartCall={handleStartCall}
         />
       )}
 
@@ -1502,6 +1529,7 @@ export default function App() {
           }}
           onOpenConnectTools={() => {
             setSettingsInitialTab('integrations');
+            setSettingsInitialToolId(null);
             setSettingsOpen(true);
           }}
           onNavigateView={setView}
@@ -1513,6 +1541,13 @@ export default function App() {
           leads={leads}
           settings={settings}
           storageScope={activeOrg?.id || authUser.id}
+          organizationId={activeOrg?.id}
+          userId={authUser.id}
+          onOpenConnectTool={(toolId) => {
+            setSettingsInitialTab('integrations');
+            setSettingsInitialToolId(toolId);
+            setSettingsOpen(true);
+          }}
         />
       )}
 
@@ -1569,6 +1604,7 @@ export default function App() {
         onLogContact={handleLogContact}
         onSaveContactNote={handleSaveContactNote}
         onSaveClientContact={handleSaveClientContact}
+        onStartCall={handleStartCall}
       />
 
       <NewLeadModal
@@ -1588,6 +1624,7 @@ export default function App() {
       <SettingsModal
         isOpen={settingsOpen}
         initialTab={settingsInitialTab}
+        initialToolId={settingsInitialToolId}
         organizationId={activeOrg?.id}
         authUser={authUser}
         settings={settings}
@@ -1596,7 +1633,10 @@ export default function App() {
         onRefreshRates={() => {
           void handleRefreshRates();
         }}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsInitialToolId(null);
+        }}
         onNavigateView={setView}
         onUpdateSettings={(next, feedbackMessage) =>
           persistSettingsImmediately(next, feedbackMessage)
@@ -1613,6 +1653,8 @@ export default function App() {
         onRequestOpen={() => setDialerOpen(true)}
         leads={leads}
         storageScope={activeOrg?.id || authUser.id}
+        callRequest={callRequest}
+        onCallRequestHandled={() => setCallRequest(null)}
         onLogCallToCrm={async (leadId, result, callNote) => {
           const res = await handleLogContact(leadId, 'Chamada', result, callNote, null);
           return { ok: res.ok, error: res.error };

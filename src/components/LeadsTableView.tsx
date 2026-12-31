@@ -22,6 +22,11 @@ interface LeadsTableViewProps {
   settings: CrmSettings;
   onSelectLead: (leadId: string) => void;
   onOpenNewLead: () => void;
+  onStartCall?: (payload: {
+    phone: string;
+    contactLabel: string;
+    leadId?: string;
+  }) => void;
 }
 
 type SortKey = 'name' | 'stage' | 'next' | 'value' | 'updated';
@@ -31,6 +36,7 @@ export function LeadsTableView({
   settings,
   onSelectLead,
   onOpenNewLead,
+  onStartCall,
 }: LeadsTableViewProps) {
   const [sortKey, setSortKey] = useState<SortKey>('updated');
   const [sortAsc, setSortAsc] = useState(false);
@@ -257,13 +263,28 @@ export function LeadsTableView({
                             >
                               <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
                             </a>
-                            <a
-                              href={`tel:+${phoneDigits}`}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const phone = lead.phone?.trim() || `+${phoneDigits}`;
+                                const label = lead.contact
+                                  ? `${lead.contact} — ${lead.name}`
+                                  : lead.name;
+                                if (onStartCall) {
+                                  onStartCall({
+                                    phone,
+                                    contactLabel: label,
+                                    leadId: lead.id,
+                                  });
+                                } else {
+                                  window.location.href = `tel:+${phoneDigits}`;
+                                }
+                              }}
                               aria-label={`Ligar ${lead.name}`}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#6a381f]/25 text-[#6a381f] hover:bg-[#f4f49e] dark:border-[#ffffb3]/25 dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+                              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[#6a381f]/25 text-[#6a381f] hover:bg-[#f4f49e] dark:border-[#ffffb3]/25 dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
                             >
                               <Phone className="h-3.5 w-3.5" aria-hidden="true" />
-                            </a>
+                            </button>
                           </>
                         )}
                       </div>
