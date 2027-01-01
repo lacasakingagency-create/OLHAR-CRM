@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { isBootstrapOwner } from '../../features/admin/bootstrapOwner.js';
 import {
   canAssignRole,
+  canDelegateDataScope,
   canGrantPermissions,
   computeLicenseAllowance,
   DEFAULT_ROLE_MATRIX,
@@ -52,6 +53,10 @@ import {
   mapCustomRoleRow,
   resolveUserEffectivePermissionsFromDb,
 } from './teamAuth.js';
+import {
+  evaluateSubscriptionAccess,
+  mapGlobalSettingsRow,
+} from '../subscriptions/accessGate.js';
 
 export interface TeamRouterOptions extends RouterRuntimeOptions {
   overrideAuthMode?: RuntimeEnvironmentMode;
@@ -1263,71 +1268,115 @@ export async function handleValidateInvitationToken(
   };
 }
 
-export async function handleAcceptInvitation(
-  body: unknown,
-  opts?: TeamRouterOptions,
-): Promise<ApiResponseShape> {
-  const schema = z.object({
-    token: z.string().min(10),
-    expectedOrganizationId: z.string().uuid().optional(),
+async function evaluateOrgSubscriptionForInvitedMember(
+  db: SupabaseClient,
+  orgId: string,
+  memberRole: string,
+) {
+  const [orgRes, subRes, settingsRes] = await Promise.all([
+    db.from('organizations').select('name').eq('id', orgId).maybeSingle(),
+    db.from('subscriptions').select('*').eq('organization_id', orgId).maybeSingle(),
+    db.from('subscription_global_settings').select('*').eq('id', 'default').maybeSingle(),
+  ]);
+  const organizationName = orgRes.data ? String((orgRes.data as Record<string, unknown>).name || '') : undefined;
+  const row = subRes.data as Record<string, unknown> | null;
+  const subscription: OrganizationSubscription | null = row
+    ? {
+        id: String(row.id),
+        organizationId: String(row.organization_id),
+        planCode: (row.plan_code === 'ADVANCED' ? 'ADVANCED' : 'PRO') as PlanCode,
+        status: String(row.status || 'expired') as OrganizationSubscription['status'],
+        billingCycle: row.billing_cycle === 'monthly' ? 'monthly' : 'annual',
+        currencyCode: (row.currency_code as SupportedBillingCurrency) || 'USD',
+        includedSeats: Number(row.included_seats ?? 5),
+        additionalSeats: Number(row.additional_seats ?? 0),
+        pendingRemovalSeats: Number(row.pending_removal_seats ?? 0),
+        totalSeats: Number(row.total_seats ?? 5),
+        paymentMethodType:
+          (row.payment_method_type as OrganizationSubscription['paymentMethodType']) || 'none_trial',
+        trialStartsAt: row.trial_starts_at ? String(row.trial_starts_at) : null,
+        trialEndsAt: row.trial_ends_at ? String(row.trial_ends_at) : null,
+        currentPeriodStart: row.current_period_start ? String(row.current_period_start) : null,
+        currentPeriodEnd: row.current_period_end ? String(row.current_period_end) : null,
+        cancelAtPeriodEnd: Boolean(row.cancel_at_period_end),
+        baseAmount: Number(row.base_amount ?? 0),
+        extraSeatsAmount: Number(row.extra_seats_amount ?? 0),
+        totalAmount: Number(row.total_amount ?? 0),
+        suspendedAt: row.suspended_at ? String(row.suspended_at) : null,
+        suspensionReason: row.suspension_reason ? String(row.suspension_reason) : null,
+        gracePeriodEndsAt: row.grace_period_ends_at ? String(row.grace_period_ends_at) : null,
+        createdAt: String(row.created_at || ''),
+        updatedAt: String(row.updated_at || ''),
+      }
+    : null;
+  const schemaReady = !isMissingRelation(subRes.error);
+  const accessCheck = evaluateSubscriptionAccess({
+    organizationId: orgId,
+    isSuperAdmin: false,
+    memberRole,
+    isInvitedMember: true,
+    hasBillingPermission: false,
+    schemaReady,
+    subscription,
+    globalSettings: mapGlobalSettingsRow((settingsRes.data as Record<string, unknown> | null) || null),
   });
-  const parsed = schema.safeParse(body);
-  if (!parsed.success) {
-    return { status: 400, body: { ok: false, error: 'Token de convite inválido.' } };
+  return { organizationName, accessCheck };
+}
+
+async function resolveAuthenticatedInviteUser(opts?: TeamRouterOptions): Promise<
+  | { ok: true; userId: string; userEmail: string }
+  | { ok: false; response: ApiResponseShape }
+> {
+  if (opts?.overrideAuthMode === 'isolated-test' && opts.dbOverride) {
+    const hUid = opts.headers?.['x-test-user-id'];
+    const hEmail = opts.headers?.['x-test-user-email'];
+    const userId = Array.isArray(hUid) ? hUid[0] || '' : hUid || '';
+    const userEmail = (Array.isArray(hEmail) ? hEmail[0] || '' : hEmail || '').trim().toLowerCase();
+    if (!userId || !userEmail) {
+      return {
+        ok: false,
+        response: { status: 401, body: { ok: false, error: 'Autenticação necessária.' } },
+      };
+    }
+    return { ok: true, userId, userEmail };
   }
 
   const bearer = extractBearerToken(opts?.headers);
   const cfg = getSupabaseServerConfig();
-  let userId = '';
-  let userEmail = '';
-
-  if (opts?.overrideAuthMode === 'isolated-test' && opts.dbOverride) {
-    // Allow isolated unit tests to pass verified test user headers
-    const hUid = opts.headers?.['x-test-user-id'];
-    const hEmail = opts.headers?.['x-test-user-email'];
-    userId = Array.isArray(hUid) ? hUid[0] || '' : hUid || '';
-    userEmail = (Array.isArray(hEmail) ? hEmail[0] || '' : hEmail || '').toLowerCase();
-    if (!userId || !userEmail) {
-      return { status: 401, body: { ok: false, error: 'Autenticação necessária.' } };
-    }
-  } else {
-    if (!bearer || !cfg) {
-      return {
+  if (!bearer || !cfg) {
+    return {
+      ok: false,
+      response: {
         status: 401,
         body: { ok: false, error: 'Inicie sessão ou crie conta antes de aceitar o convite.' },
-      };
-    }
-    const authClient = createClient(cfg.url, cfg.anonKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    const { data, error } = await authClient.auth.getUser(bearer);
-    if (error || !data?.user || !data.user.email) {
-      return { status: 401, body: { ok: false, error: 'Sessão inválida ou expirada.' } };
-    }
-    userId = data.user.id;
-    userEmail = data.user.email.toLowerCase();
+      },
+    };
   }
-
-  const db = getDb(opts);
-  if (!db) {
-    return { status: 503, body: { ok: false, error: 'Serviço de convites indisponível.' } };
+  const authClient = createClient(cfg.url, cfg.anonKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data, error } = await authClient.auth.getUser(bearer);
+  if (error || !data?.user || !data.user.email) {
+    return {
+      ok: false,
+      response: { status: 401, body: { ok: false, error: 'Sessão inválida ou expirada.' } },
+    };
   }
+  return { ok: true, userId: data.user.id, userEmail: data.user.email.trim().toLowerCase() };
+}
 
-  const hash = sha256Hex(parsed.data.token.trim());
-  const invRes = await db
-    .from('organization_invitations')
-    .select('*')
-    .eq('token_hash', hash)
-    .maybeSingle();
-
-  if (!invRes.data) {
-    return { status: 404, body: { ok: false, status: 'invalid', error: 'Convite inválido ou inexistente.' } };
-  }
-
-  const inv = invRes.data as Record<string, unknown>;
+async function finalizeInvitationAcceptance(params: {
+  db: SupabaseClient;
+  inv: Record<string, unknown>;
+  userId: string;
+  userEmail: string;
+  expectedOrganizationId?: string;
+}): Promise<ApiResponseShape> {
+  const { db, inv, userId, userEmail, expectedOrganizationId } = params;
   const invOrgId = String(inv.organization_id);
+  const invEmail = String(inv.email || '').trim().toLowerCase();
 
-  if (parsed.data.expectedOrganizationId && parsed.data.expectedOrganizationId !== invOrgId) {
+  if (expectedOrganizationId && expectedOrganizationId !== invOrgId) {
     return {
       status: 403,
       body: {
@@ -1338,8 +1387,51 @@ export async function handleAcceptInvitation(
     };
   }
 
+  // Verificar correspondência exata do email antes de qualquer transição (inclusive idempotência)
+  if (userEmail !== invEmail) {
+    return {
+      status: 403,
+      body: {
+        ok: false,
+        status: 'email_mismatch',
+        error: `Este convite foi enviado para ${inv.email}, mas iniciou sessão com ${userEmail}.`,
+      },
+    };
+  }
+
+  // Defesa em profundidade: nunca atribuir superadmin ou owner por convite
+  const rawInvRole = String(inv.role || 'collaborator').trim().toLowerCase();
+  if (rawInvRole === 'superadmin' || rawInvRole === 'super_admin' || rawInvRole === 'platform_admin' || rawInvRole === 'owner') {
+    return {
+      status: 403,
+      body: {
+        ok: false,
+        status: 'forbidden_role',
+        error: 'Este convite contém uma função privilegiada não permitida.',
+      },
+    };
+  }
+  const invRole = normalizeOrgRole(rawInvRole);
+
   const rawStatus = String(inv.status || 'pending');
   if (rawStatus === 'accepted') {
+    // Idempotência: se o mesmo utilizador já aceitou este convite, devolve sucesso + estado real da org
+    if (String(inv.accepted_by || '') === userId) {
+      const subState = await evaluateOrgSubscriptionForInvitedMember(db, invOrgId, invRole);
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          alreadyAccepted: true,
+          status: 'accepted',
+          organizationId: invOrgId,
+          organizationName: subState.organizationName,
+          role: invRole,
+          isInvitedMember: true,
+          subscriptionAccess: subState.accessCheck,
+        },
+      };
+    }
     return {
       status: 409,
       body: { ok: false, status: 'accepted', error: 'Este convite já foi aceite anteriormente.' },
@@ -1365,19 +1457,35 @@ export async function handleAcceptInvitation(
     };
   }
 
-  if (userEmail !== String(inv.email || '').toLowerCase()) {
-    return {
-      status: 403,
-      body: {
-        ok: false,
-        status: 'email_mismatch',
-        error: `Este convite foi enviado para ${inv.email}, mas iniciou sessão com ${userEmail}.`,
-      },
-    };
+  // Verificar se o utilizador já é membro ativo (evita dupla contagem de licença)
+  const existingMemRes = await db
+    .from('organization_members')
+    .select('id, status')
+    .eq('organization_id', invOrgId)
+    .eq('user_id', userId)
+    .maybeSingle();
+  const alreadyActiveMember =
+    Boolean(existingMemRes.data) &&
+    String((existingMemRes.data as Record<string, unknown>).status || '') === 'active';
+
+  // Controlo real de licenças antes de associar novo membro
+  if (!alreadyActiveMember) {
+    const licenses = await loadLicenseSummary(db, invOrgId, false);
+    const extraConfirmed = Boolean(inv.extra_seat_confirmed);
+    if (licenses.activeMembersCount >= licenses.totalLicensedSeats && !extraConfirmed) {
+      return {
+        status: 409,
+        body: {
+          ok: false,
+          status: 'license_limit_reached',
+          error:
+            'A organização atingiu o limite de licenças do plano atual. Peça ao administrador para adicionar uma licença adicional antes de concluir a entrada.',
+        },
+      };
+    }
   }
 
-  // Upsert organization membership
-  const invRole = String(inv.role || 'collaborator');
+  // Associar o utilizador à organização existente preservando a origem de convite (invited_by)
   const memberPayload = {
     organization_id: invOrgId,
     user_id: userId,
@@ -1385,7 +1493,7 @@ export async function handleAcceptInvitation(
     role: invRole,
     custom_role_id: inv.custom_role_id || null,
     status: 'active',
-    invited_by: inv.invited_by || null,
+    invited_by: inv.invited_by || userId,
     suspended_at: null,
     suspension_reason: null,
     removed_at: null,
@@ -1413,32 +1521,40 @@ export async function handleAcceptInvitation(
     );
   }
 
-  // Apply branch/department/team assignment if provided
+  // Apply branch/department/team assignment (avoid duplicate primary assignment on retry)
   if (inv.branch_id || inv.department_id || inv.team_id) {
-    await db.from('unit_member_assignments').insert({
-      organization_id: invOrgId,
-      user_id: userId,
-      branch_id: inv.branch_id || null,
-      department_id: inv.department_id || null,
-      team_id: inv.team_id || null,
-      unit_role:
-        invRole === 'admin'
-          ? 'org_admin'
-          : invRole === 'manager' || invRole === 'supervisor'
-            ? 'branch_manager'
-            : 'collaborator',
-      is_primary: true,
-    });
+    const existingAssign = await db
+      .from('unit_member_assignments')
+      .select('id')
+      .eq('organization_id', invOrgId)
+      .eq('user_id', userId)
+      .limit(1)
+      .maybeSingle();
+    if (!existingAssign.data) {
+      await db.from('unit_member_assignments').insert({
+        organization_id: invOrgId,
+        user_id: userId,
+        branch_id: inv.branch_id || null,
+        department_id: inv.department_id || null,
+        team_id: inv.team_id || null,
+        unit_role:
+          invRole === 'admin'
+            ? 'org_admin'
+            : invRole === 'manager' || invRole === 'supervisor'
+              ? 'branch_manager'
+              : 'collaborator',
+        is_primary: true,
+      });
+    }
   }
 
-  // Update default org on profile if empty
+  // Garantir que o perfil do convidado aponta para a organização do convite
   await db
     .from('profiles')
     .update({ default_organization_id: invOrgId })
-    .eq('id', userId)
-    .is('default_organization_id', null);
+    .eq('id', userId);
 
-  // Mark invitation accepted atomically
+  // Marcar convite como aceite atomicamente (uso único)
   await db
     .from('organization_invitations')
     .update({
@@ -1455,9 +1571,11 @@ export async function handleAcceptInvitation(
     targetUserId: userId,
     targetEmail: userEmail,
     action: 'invitation_accepted',
-    summary: `Convite aceite por ${userEmail} com função ${ROLE_LABELS[normalizeOrgRole(invRole)]}.`,
-    metadata: { invitation_id: inv.id, role: invRole },
+    summary: `Convite aceite por ${userEmail} com função ${ROLE_LABELS[invRole]} (entrada sem checkout individual).`,
+    metadata: { invitation_id: inv.id, role: invRole, is_invited_member: true },
   });
+
+  const subState = await evaluateOrgSubscriptionForInvitedMember(db, invOrgId, invRole);
 
   return {
     status: 200,
@@ -1465,9 +1583,152 @@ export async function handleAcceptInvitation(
       ok: true,
       status: 'accepted',
       organizationId: invOrgId,
+      organizationName: subState.organizationName,
       role: invRole,
+      isInvitedMember: true,
+      subscriptionAccess: subState.accessCheck,
     },
   };
+}
+
+export async function handleListMyPendingInvitations(
+  opts?: TeamRouterOptions,
+): Promise<ApiResponseShape> {
+  const authUser = await resolveAuthenticatedInviteUser(opts);
+  if (!authUser.ok) return authUser.response;
+
+  const db = getDb(opts);
+  if (!db) {
+    return { status: 200, body: { ok: true, invitations: [] } };
+  }
+
+  const invRes = await db
+    .from('organization_invitations')
+    .select('id, organization_id, full_name, email, role, status, invited_by, message, expires_at, created_at')
+    .ilike('email', authUser.userEmail)
+    .eq('status', 'pending')
+    .order('created_at', { ascending: false });
+
+  if (invRes.error || !invRes.data) {
+    return { status: 200, body: { ok: true, invitations: [] } };
+  }
+
+  const nowMs = Date.now();
+  const validRows = (invRes.data as Record<string, unknown>[]).filter((r) => {
+    if (!r.expires_at) return true;
+    return new Date(String(r.expires_at)).getTime() > nowMs;
+  });
+
+  const orgIds = Array.from(new Set(validRows.map((r) => String(r.organization_id))));
+  const orgNames = new Map<string, string>();
+  if (orgIds.length > 0) {
+    const orgsRes = await db.from('organizations').select('id, name').in('id', orgIds);
+    for (const o of (orgsRes.data as Record<string, unknown>[] | null) || []) {
+      orgNames.set(String(o.id), String(o.name || 'Organização'));
+    }
+  }
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      invitations: validRows.map((r) => {
+        const role = normalizeOrgRole(String(r.role || 'collaborator'));
+        return {
+          id: String(r.id),
+          organizationId: String(r.organization_id),
+          organizationName: orgNames.get(String(r.organization_id)) || 'Organização ABIZMAR',
+          fullName: String(r.full_name || ''),
+          email: String(r.email || ''),
+          role,
+          roleLabel: ROLE_LABELS[role],
+          message: r.message ? String(r.message) : null,
+          expiresAt: String(r.expires_at || ''),
+        };
+      }),
+    },
+  };
+}
+
+export async function handleAcceptPendingInvitationById(
+  body: unknown,
+  opts?: TeamRouterOptions,
+): Promise<ApiResponseShape> {
+  const schema = z.object({
+    invitationId: z.string().min(1),
+    expectedOrganizationId: z.string().uuid().optional(),
+  });
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return { status: 400, body: { ok: false, error: 'Identificador de convite inválido.' } };
+  }
+
+  const authUser = await resolveAuthenticatedInviteUser(opts);
+  if (!authUser.ok) return authUser.response;
+
+  const db = getDb(opts);
+  if (!db) {
+    return { status: 503, body: { ok: false, error: 'Serviço de convites indisponível.' } };
+  }
+
+  const invRes = await db
+    .from('organization_invitations')
+    .select('*')
+    .eq('id', parsed.data.invitationId)
+    .maybeSingle();
+
+  if (!invRes.data) {
+    return { status: 404, body: { ok: false, status: 'invalid', error: 'Convite inválido ou inexistente.' } };
+  }
+
+  return finalizeInvitationAcceptance({
+    db,
+    inv: invRes.data as Record<string, unknown>,
+    userId: authUser.userId,
+    userEmail: authUser.userEmail,
+    expectedOrganizationId: parsed.data.expectedOrganizationId,
+  });
+}
+
+export async function handleAcceptInvitation(
+  body: unknown,
+  opts?: TeamRouterOptions,
+): Promise<ApiResponseShape> {
+  const schema = z.object({
+    token: z.string().min(10),
+    expectedOrganizationId: z.string().uuid().optional(),
+  });
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return { status: 400, body: { ok: false, error: 'Token de convite inválido.' } };
+  }
+
+  const authUser = await resolveAuthenticatedInviteUser(opts);
+  if (!authUser.ok) return authUser.response;
+
+  const db = getDb(opts);
+  if (!db) {
+    return { status: 503, body: { ok: false, error: 'Serviço de convites indisponível.' } };
+  }
+
+  const hash = sha256Hex(parsed.data.token.trim());
+  const invRes = await db
+    .from('organization_invitations')
+    .select('*')
+    .eq('token_hash', hash)
+    .maybeSingle();
+
+  if (!invRes.data) {
+    return { status: 404, body: { ok: false, status: 'invalid', error: 'Convite inválido ou inexistente.' } };
+  }
+
+  return finalizeInvitationAcceptance({
+    db,
+    inv: invRes.data as Record<string, unknown>,
+    userId: authUser.userId,
+    userEmail: authUser.userEmail,
+    expectedOrganizationId: parsed.data.expectedOrganizationId,
+  });
 }
 
 export async function handleUpdateMember(
@@ -1565,6 +1826,31 @@ export async function handleUpdateMember(
         },
       };
     }
+  }
+
+  if (input.dataScope && !canDelegateDataScope(actorPerms, input.dataScope)) {
+    return {
+      status: 403,
+      body: {
+        error: 'Não pode atribuir um âmbito de dados superior ao seu próprio âmbito.',
+        code: 'SCOPE_ESCALATION_BLOCKED',
+      },
+    };
+  }
+
+  if (
+    targetUserId === actorId &&
+    (input.permissions !== undefined || input.dataScope !== undefined || input.customRoleId !== undefined) &&
+    !isSuper &&
+    actorPerms.role !== 'owner'
+  ) {
+    return {
+      status: 403,
+      body: {
+        error: 'Não pode alterar as suas próprias permissões ou âmbito de acesso.',
+        code: 'SELF_PERMISSION_EDIT_BLOCKED',
+      },
+    };
   }
 
   if (input.permissions !== undefined || input.dataScope !== undefined || input.customRoleId !== undefined) {
@@ -2005,4 +2291,51 @@ export async function handleDeletePermissionTemplate(
     .eq('id', templateId)
     .eq('organization_id', orgId);
   return { status: 200, body: { ok: true } };
+}
+
+const logAuditEventSchema = z.object({
+  organizationId: z.string().min(1),
+  action: z.enum([
+    'data_exported',
+    'report_exported',
+    'sensitive_resource_accessed',
+    'permission_denied',
+    'admin_action',
+  ]),
+  summary: z.string().trim().min(2).max(400),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+});
+
+export async function handleLogTeamAuditEvent(
+  body: unknown,
+  opts?: TeamRouterOptions,
+): Promise<ApiResponseShape> {
+  const parsed = logAuditEventSchema.safeParse(body);
+  if (!parsed.success) {
+    return { status: 400, body: { error: 'Evento de auditoria inválido.' } };
+  }
+  const input = parsed.data;
+  const auth = await verifyServerRequestAuth({
+    headers: opts?.headers,
+    requestedOrganizationId: input.organizationId,
+    overrideMode: opts?.overrideAuthMode,
+  });
+  if (!auth.ok) {
+    return { status: auth.status, body: { error: auth.error, code: auth.code } };
+  }
+
+  const db = getDb(opts);
+  if (!db) {
+    return { status: 503, body: { error: 'Serviço de auditoria indisponível.' } };
+  }
+
+  await writeTeamAudit(db, {
+    organizationId: auth.context.organizationId,
+    actorUserId: auth.context.authenticatedUserId,
+    action: input.action,
+    summary: input.summary,
+    metadata: input.metadata || {},
+  });
+
+  return { status: 201, body: { ok: true } };
 }

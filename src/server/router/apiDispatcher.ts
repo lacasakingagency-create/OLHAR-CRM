@@ -52,6 +52,7 @@ import {
 } from '../payments/paymentCenterRouter.js';
 import {
   handleAcceptInvitation,
+  handleAcceptPendingInvitationById,
   handleCancelInvitation,
   handleCreateInvitation,
   handleCreatePermissionTemplate,
@@ -59,6 +60,8 @@ import {
   handleDeletePermissionTemplate,
   handleGetMyPermissions,
   handleGetTeamState,
+  handleListMyPendingInvitations,
+  handleLogTeamAuditEvent,
   handleRemoveMember,
   handleResendInvitation,
   handleUpdateMember,
@@ -66,7 +69,13 @@ import {
   handleUpsertCustomRole,
   handleValidateInvitationToken,
 } from '../team/teamRouter.js';
-import { requireOrgPermission } from '../team/teamAuth.js';
+import {
+  requireAnyOrgPermission,
+  requireOrgPermission,
+  resolveBoardActionPermission,
+  resolveCommActionPermission,
+  resolveGoalsActionPermission,
+} from '../team/teamAuth.js';
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 type RouteQuery = Record<string, string | string[]>;
@@ -217,81 +226,180 @@ const API_ROUTES: Record<string, RouteDefinition> = {
   },
   '/api/ai/context': {
     allowedMethods: 'GET',
-    handle: ({ query, headers }) =>
-      handleGetContext(
-        pickParam(query.organizationId),
-        pickParam(query.userId),
-        { headers },
-      ),
+    handle: async ({ query, headers }) => {
+      const orgId = pickParam(query.organizationId);
+      const perm = await requireOrgPermission({
+        headers,
+        requestedOrganizationId: orgId,
+        module: 'brain',
+        action: 'view',
+      });
+      if (!perm.ok) return perm.response;
+      return handleGetContext(orgId, pickParam(query.userId), { headers });
+    },
   },
   '/api/ai/conversations': {
     allowedMethods: 'GET',
-    handle: ({ query, headers }) =>
-      handleGetConversations(
+    handle: async ({ query, headers }) => {
+      const orgId = pickParam(query.organizationId);
+      const perm = await requireOrgPermission({
+        headers,
+        requestedOrganizationId: orgId,
+        module: 'brain',
+        action: 'view',
+      });
+      if (!perm.ok) return perm.response;
+      return handleGetConversations(
         {
-          organizationId: pickParam(query.organizationId),
+          organizationId: orgId,
           userId: pickParam(query.userId),
           conversationId: pickParam(query.conversationId),
         },
         { headers },
-      ),
+      );
+    },
   },
   '/api/ai/audit': {
     allowedMethods: 'GET',
-    handle: ({ query, headers }) =>
-      handleGetAuditLogs(
+    handle: async ({ query, headers }) => {
+      const orgId = pickParam(query.organizationId);
+      const perm = await requireOrgPermission({
+        headers,
+        requestedOrganizationId: orgId,
+        module: 'audit',
+        action: 'view',
+      });
+      if (!perm.ok) return perm.response;
+      return handleGetAuditLogs(
         {
-          organizationId: pickParam(query.organizationId),
+          organizationId: orgId,
           userId: pickParam(query.userId),
         },
         { headers },
-      ),
+      );
+    },
   },
   '/api/ai/chat': {
     allowedMethods: 'POST',
-    handle: ({ req, headers, signal }) =>
-      handlePostChat(req.body, { headers, signal }),
+    handle: async ({ req, headers, signal }) => {
+      const bodyObj =
+        req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+      const perm = await requireOrgPermission({
+        headers,
+        requestedOrganizationId:
+          typeof bodyObj?.organizationId === 'string' ? bodyObj.organizationId : undefined,
+        module: 'brain',
+        action: 'create',
+      });
+      if (!perm.ok) return perm.response;
+      return handlePostChat(req.body, { headers, signal });
+    },
   },
   '/api/ai/transcribe': {
     allowedMethods: 'POST',
-    handle: ({ req, headers }) =>
-      handlePostTranscribe(req.body, { headers }),
+    handle: async ({ req, headers }) => {
+      const bodyObj =
+        req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+      const perm = await requireOrgPermission({
+        headers,
+        requestedOrganizationId:
+          typeof bodyObj?.organizationId === 'string' ? bodyObj.organizationId : undefined,
+        module: 'brain',
+        action: 'create',
+      });
+      if (!perm.ok) return perm.response;
+      return handlePostTranscribe(req.body, { headers });
+    },
   },
   '/api/ai/sync': {
     allowedMethods: 'POST',
-    handle: ({ req, headers }) =>
-      handlePostSyncContext(req.body, { headers }),
+    handle: async ({ req, headers }) => {
+      const bodyObj =
+        req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+      const perm = await requireOrgPermission({
+        headers,
+        requestedOrganizationId:
+          typeof bodyObj?.organizationId === 'string' ? bodyObj.organizationId : undefined,
+        module: 'brain',
+        action: 'edit',
+      });
+      if (!perm.ok) return perm.response;
+      return handlePostSyncContext(req.body, { headers });
+    },
   },
   '/api/ai/speak': {
     allowedMethods: 'POST',
-    handle: ({ req, headers }) =>
-      handlePostSpeak(req.body, { headers }),
+    handle: async ({ req, headers }) => {
+      const bodyObj =
+        req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+      const perm = await requireOrgPermission({
+        headers,
+        requestedOrganizationId:
+          typeof bodyObj?.organizationId === 'string' ? bodyObj.organizationId : undefined,
+        module: 'brain',
+        action: 'view',
+      });
+      if (!perm.ok) return perm.response;
+      return handlePostSpeak(req.body, { headers });
+    },
   },
 
   // --- Central de Comunicação ---
   '/api/communication/state': {
     allowedMethods: 'GET',
-    handle: ({ query, headers }) =>
-      handleGetCommunicationState(
+    handle: async ({ query, headers }) => {
+      const orgId = pickParam(query.organizationId);
+      const perm = await requireOrgPermission({
+        headers,
+        requestedOrganizationId: orgId,
+        module: 'communication',
+        action: 'view',
+      });
+      if (!perm.ok) return perm.response;
+      return handleGetCommunicationState(
         {
-          organizationId: pickParam(query.organizationId),
+          organizationId: orgId,
           userId: pickParam(query.userId),
           agentId: pickParam(query.agentId),
           channelType: pickParam(query.channelType),
           period: pickParam(query.period),
         },
         { headers },
-      ),
+      );
+    },
   },
   '/api/communication/action': {
     allowedMethods: 'POST',
-    handle: ({ req, headers }) =>
-      handlePostCommunicationUnifiedAction(req.body, { headers }),
+    handle: async ({ req, headers }) => {
+      const bodyObj =
+        req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+      const reqPerm = resolveCommActionPermission(req.body);
+      const perm = await requireOrgPermission({
+        headers,
+        requestedOrganizationId:
+          typeof bodyObj?.organizationId === 'string' ? bodyObj.organizationId : undefined,
+        module: reqPerm.module,
+        action: reqPerm.action,
+      });
+      if (!perm.ok) return perm.response;
+      return handlePostCommunicationUnifiedAction(req.body, { headers });
+    },
   },
   '/api/communication/agents-config': {
     allowedMethods: 'POST',
-    handle: ({ req, headers }) =>
-      handlePostCommunicationConfig(req.body, { headers }),
+    handle: async ({ req, headers }) => {
+      const bodyObj =
+        req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+      const perm = await requireOrgPermission({
+        headers,
+        requestedOrganizationId:
+          typeof bodyObj?.organizationId === 'string' ? bodyObj.organizationId : undefined,
+        module: 'communication',
+        action: 'manage',
+      });
+      if (!perm.ok) return perm.response;
+      return handlePostCommunicationConfig(req.body, { headers });
+    },
   },
   '/api/communication/send': {
     allowedMethods: 'POST',
@@ -312,13 +420,35 @@ const API_ROUTES: Record<string, RouteDefinition> = {
   },
   '/api/communication/autonomous': {
     allowedMethods: 'POST',
-    handle: ({ req, headers }) =>
-      handlePostCommunicationAutonomous(req.body, { headers }),
+    handle: async ({ req, headers }) => {
+      const bodyObj =
+        req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+      const perm = await requireOrgPermission({
+        headers,
+        requestedOrganizationId:
+          typeof bodyObj?.organizationId === 'string' ? bodyObj.organizationId : undefined,
+        module: 'communication',
+        action: 'manage',
+      });
+      if (!perm.ok) return perm.response;
+      return handlePostCommunicationAutonomous(req.body, { headers });
+    },
   },
   '/api/communication/handoff': {
     allowedMethods: 'POST',
-    handle: ({ req, headers }) =>
-      handlePostCommunicationHandoff(req.body, { headers }),
+    handle: async ({ req, headers }) => {
+      const bodyObj =
+        req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
+      const perm = await requireOrgPermission({
+        headers,
+        requestedOrganizationId:
+          typeof bodyObj?.organizationId === 'string' ? bodyObj.organizationId : undefined,
+        module: 'communication',
+        action: 'assign',
+      });
+      if (!perm.ok) return perm.response;
+      return handlePostCommunicationHandoff(req.body, { headers });
+    },
   },
 
   // --- Webhooks Twilio (rota unificada ?hook=... e rotas dedicadas) ---
@@ -415,10 +545,20 @@ const API_ROUTES: Record<string, RouteDefinition> = {
   // --- Metas e Faturamento ---
   '/api/goals/state': {
     allowedMethods: 'GET',
-    handle: ({ query, headers }) =>
-      handleGetGoalsState(
+    handle: async ({ query, headers }) => {
+      const orgId = pickParam(query.organizationId);
+      const perm = await requireAnyOrgPermission({
+        headers,
+        requestedOrganizationId: orgId,
+        requirements: [
+          { module: 'goals', action: 'view' },
+          { module: 'reports', action: 'view' },
+        ],
+      });
+      if (!perm.ok) return perm.response;
+      return handleGetGoalsState(
         {
-          organizationId: pickParam(query.organizationId),
+          organizationId: orgId,
           userId: pickParam(query.userId),
           periodStart: pickParam(query.periodStart),
           periodEnd: pickParam(query.periodEnd),
@@ -429,7 +569,8 @@ const API_ROUTES: Record<string, RouteDefinition> = {
           sellerUserId: pickParam(query.sellerUserId),
         },
         { headers },
-      ),
+      );
+    },
   },
   '/api/goals/action': {
     allowedMethods: 'POST',
@@ -438,11 +579,12 @@ const API_ROUTES: Record<string, RouteDefinition> = {
         req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
       const requestedOrgId =
         typeof bodyObj?.organizationId === 'string' ? bodyObj.organizationId : undefined;
+      const reqPerm = resolveGoalsActionPermission(req.body);
       const perm = await requireOrgPermission({
         headers,
         requestedOrganizationId: requestedOrgId,
-        module: 'goals',
-        action: 'edit',
+        module: reqPerm.module,
+        action: reqPerm.action,
       });
       if (!perm.ok) return perm.response;
       return handlePostGoalsAction(req.body, { headers });
@@ -475,11 +617,12 @@ const API_ROUTES: Record<string, RouteDefinition> = {
         req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : null;
       const requestedOrgId =
         typeof bodyObj?.organizationId === 'string' ? bodyObj.organizationId : undefined;
+      const reqPerm = resolveBoardActionPermission(req.body);
       const perm = await requireOrgPermission({
         headers,
         requestedOrganizationId: requestedOrgId,
-        module: 'board',
-        action: 'view',
+        module: reqPerm.module,
+        action: reqPerm.action,
       });
       if (!perm.ok) return perm.response;
       return handlePostBoardAction(req.body, { headers, signal });
@@ -622,6 +765,11 @@ const API_ROUTES: Record<string, RouteDefinition> = {
         { headers },
       ),
   },
+  '/api/team/audit': {
+    allowedMethods: 'POST',
+    handle: ({ req, headers }) =>
+      handleLogTeamAuditEvent(req.body, { headers }),
+  },
   '/api/team/invitations': {
     allowedMethods: 'POST',
     handle: ({ req, headers }) =>
@@ -639,6 +787,16 @@ const API_ROUTES: Record<string, RouteDefinition> = {
     allowedMethods: 'POST',
     handle: ({ req, headers }) =>
       handleAcceptInvitation(req.body, { headers }),
+  },
+  '/api/invitations/mine': {
+    allowedMethods: 'GET',
+    handle: ({ headers }) =>
+      handleListMyPendingInvitations({ headers }),
+  },
+  '/api/invitations/accept-by-id': {
+    allowedMethods: 'POST',
+    handle: ({ req, headers }) =>
+      handleAcceptPendingInvitationById(req.body, { headers }),
   },
   '/api/team/roles': {
     allowedMethods: 'POST',

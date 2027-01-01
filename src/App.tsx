@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AgendaView } from './components/AgendaView';
 import { AuthScreen } from './components/AuthScreen';
 import { WelcomeScreen } from './components/WelcomeScreen';
-import { InviteAcceptScreen } from './components/InviteAcceptScreen';
+import {
+  InviteAcceptScreen,
+  PENDING_INVITE_STORAGE_KEY,
+} from './components/InviteAcceptScreen';
 import { SubscriptionOnboardingScreen } from './components/SubscriptionOnboardingScreen';
 import { SubscriptionAccessBlockedScreen } from './components/SubscriptionAccessBlockedScreen';
 import { DashboardView } from './components/DashboardView';
@@ -41,8 +44,20 @@ import {
 } from './features/goals/services/goalsClient';
 import { PortalAdminCenter } from './features/portal/components/PortalAdminCenter';
 import { fetchSubscriptionState } from './features/subscriptions/subscriptionClient';
-import { fetchMyPermissions } from './features/team/services/teamClient';
-import { resolveEffectivePermissions } from './features/rbac/rbacEngine';
+import {
+  acceptPendingInvitationById,
+  fetchMyPendingInvitations,
+  fetchMyPermissions,
+  logTeamAuditEvent,
+  type PendingInvitationItem,
+} from './features/team/services/teamClient';
+import {
+  canViewNavItem,
+  filterRecordsByScope,
+  getAuthorizedFallbackView,
+  hasPermission,
+  resolveEffectivePermissions,
+} from './features/rbac/rbacEngine';
 import type { EffectivePermissions } from './types/rbac';
 import type { SubscriptionStatePayload } from './types/subscriptions';
 import type { EnterpriseStructureSnapshot } from './types/enterprise';
@@ -108,8 +123,18 @@ export default function App() {
   const [inviteToken, setInviteToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const raw = new URLSearchParams(window.location.search).get('invite');
-    return raw && raw.trim().length >= 10 ? raw.trim() : null;
+    if (raw && raw.trim().length >= 10) return raw.trim();
+    try {
+      const stored = window.sessionStorage.getItem(PENDING_INVITE_STORAGE_KEY);
+      return stored && stored.trim().length >= 10 ? stored.trim() : null;
+    } catch {
+      return null;
+    }
   });
+  const [pendingInvitations, setPendingInvitations] = useState<PendingInvitationItem[]>([]);
+  const [pendingInviteDismissed, setPendingInviteDismissed] = useState(false);
+  const [acceptingInviteId, setAcceptingInviteId] = useState<string | null>(null);
+  const [pendingInviteError, setPendingInviteError] = useState<string | null>(null);
   const [effectivePermissions, setEffectivePermissions] =
     useState<EffectivePermissions | null>(null);
   const [showWelcome, setShowWelcome] = useState(false);
@@ -314,12 +339,31 @@ export default function App() {
       setCrmLoading(true);
       setCrmError(null);
       const isOwnerBootstrapUser = isBootstrapOwner(authUser.id);
+
+      let discoveredPendingInvites: PendingInvitationItem[] = [];
+      if (!isOwnerBootstrapUser) {
+        try {
+          const invRes = await fetchMyPendingInvitations();
+          if (invRes.ok && Array.isArray(invRes.data?.invitations)) {
+            discoveredPendingInvites = invRes.data.invitations;
+          }
+        } catch {
+          // Segue o fluxo normal caso a rota ainda não responda
+        }
+        if (!active) return;
+      }
+
+      setPendingInvitations(discoveredPendingInvites);
+      setPendingInviteDismissed(false);
+      setPendingInviteError(null);
+
+      const hasPendingInvites = discoveredPendingInvites.length > 0;
       const workspace = await ensureUserWorkspaceOrganization(
         authUser.id,
         authUser.name,
         authUser.identifier,
         null,
-        { autoCreatePersonal: !isOwnerBootstrapUser },
+        { autoCreatePersonal: !isOwnerBootstrapUser && !hasPendingInvites },
       );
       if (!active) return;
 
@@ -340,7 +384,10 @@ export default function App() {
         await syncRemoteCrmState(authUser.id, resolvedOrg.id);
       } else {
         setCrmLoading(false);
-        if (isOwnerBootstrapUser && workspace.schemaReady && !workspace.error) {
+        if (hasPendingInvites) {
+          // Utilizador convidado sem organização própria: exibe ecrã de aceitação de convite (sem checkout)
+          setCrmError(null);
+        } else if (isOwnerBootstrapUser && workspace.schemaReady && !workspace.error) {
           setCrmError(null);
         } else {
           const msg =
@@ -710,11 +757,38 @@ export default function App() {
     return leads.filter((l) => l.next !== null && !isTerminalStage(l.stage)).length;
   }, [leads]);
 
+  const effectiveOrgPerms = isSuperAdmin || (authUser && isBootstrapOwner(authUser.id))
+    ? null
+    : effectivePermissions;
+
+  const canCreateLead = !effectiveOrgPerms || hasPermission(effectiveOrgPerms, 'crm', 'create');
+  const canEditLead = !effectiveOrgPerms || hasPermission(effectiveOrgPerms, 'crm', 'edit');
+  const canDeleteLead = !effectiveOrgPerms || hasPermission(effectiveOrgPerms, 'crm', 'delete');
+  const canExportCsv = !effectiveOrgPerms || hasPermission(effectiveOrgPerms, 'crm', 'export');
+
+  useEffect(() => {
+    if (!authUser || !effectiveOrgPerms) return;
+    if (!canViewNavItem(effectiveOrgPerms, view, false)) {
+      const nextView = getAuthorizedFallbackView(effectiveOrgPerms, false);
+      if (nextView !== view) setView(nextView);
+    }
+  }, [authUser, effectiveOrgPerms, view]);
+
+  const scopedLeads = useMemo(() => {
+    if (!authUser) return leads;
+    return filterRecordsByScope(
+      leads as Array<Lead & { ownerUserId?: string | null; createdBy?: string | null }>,
+      effectiveOrgPerms,
+      'crm',
+      authUser.id,
+    ) as Lead[];
+  }, [leads, effectiveOrgPerms, authUser]);
+
   const filteredLeads = useMemo(() => {
     const now = Date.now();
     const q = filters.search.trim().toLowerCase();
 
-    return leads.filter((lead) => {
+    return scopedLeads.filter((lead) => {
       if (q) {
         const hay = `${lead.name} ${lead.contact} ${lead.phone} ${lead.product} ${lead.generalNotes || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -739,7 +813,7 @@ export default function App() {
       }
       return true;
     });
-  }, [leads, filters]);
+  }, [scopedLeads, filters]);
 
   const availableProducts = useMemo(() => {
     return Array.from(
@@ -1314,6 +1388,15 @@ export default function App() {
     setCrmError(null);
     setCrmLoading(false);
     setSelectedLeadId(null);
+    setPendingInvitations([]);
+    setPendingInviteDismissed(false);
+    setAcceptingInviteId(null);
+    setPendingInviteError(null);
+    try {
+      window.sessionStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+    } catch {
+      // ignora erro de acesso a sessionStorage
+    }
     if (supabase && isSupabaseConfigured) {
       void supabase.auth.signOut();
     }
@@ -1463,6 +1546,11 @@ export default function App() {
         const url = new URL(window.location.href);
         url.searchParams.delete('invite');
         window.history.replaceState({}, '', url.pathname + (url.search ? url.search : '') + url.hash);
+        try {
+          window.sessionStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+        } catch {
+          // ignora erro de acesso a sessionStorage
+        }
       }
       setInviteToken(null);
     };
@@ -1484,6 +1572,113 @@ export default function App() {
     return <AuthScreen onAuthenticated={handleAuthenticated} />;
   }
 
+  const handleAcceptPendingInvite = async (invitationId: string) => {
+    setAcceptingInviteId(invitationId);
+    setPendingInviteError(null);
+    const res = await acceptPendingInvitationById({ invitationId });
+    setAcceptingInviteId(null);
+    if (!res.ok) {
+      setPendingInviteError(
+        res.error || 'Não foi possível aceitar o convite neste momento.',
+      );
+      return;
+    }
+    try {
+      window.sessionStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+    } catch {
+      // ignora erro de acesso a sessionStorage
+    }
+    setPendingInvitations([]);
+    setPendingInviteDismissed(true);
+    if (typeof window !== 'undefined') {
+      window.location.reload();
+    }
+  };
+
+  const renderPendingInvitationsScreen = () => (
+    <div className="flex min-h-dvh flex-col items-center justify-center bg-[#f4f49e] px-4 py-8 text-[#6a381f] dark:bg-[#1a0e08] dark:text-[#ffffb3]">
+      <div className="w-full max-w-lg rounded-3xl border border-[#6a381f]/20 bg-[#ffffb3] p-6 shadow-xl sm:p-8 dark:border-[#ffffb3]/20 dark:bg-[#24140b]">
+        <div className="mb-5 flex justify-center">
+          <span className="block w-[190px] overflow-hidden sm:w-[220px]">
+            <img
+              src="/assets/aistudio/file_00000000537091f4b91038e1cf6a0226_b385203b.png"
+              alt="Abizmar CRM"
+              className="-mt-[13.5%] -mb-[16%] block h-auto w-full max-w-none"
+            />
+          </span>
+        </div>
+
+        <h1 className="text-center font-display text-xl font-extrabold sm:text-2xl">
+          Tem {pendingInvitations.length === 1 ? 'um convite pendente' : `${pendingInvitations.length} convites pendentes`}
+        </h1>
+        <p className="mt-2 text-center text-sm opacity-80">
+          O acesso à organização utiliza a subscrição já existente da empresa. Não precisa de escolher plano, ativar período experimental nem inserir dados de pagamento.
+        </p>
+
+        {pendingInviteError && (
+          <div className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs font-semibold text-red-700 dark:text-red-300">
+            {pendingInviteError}
+          </div>
+        )}
+
+        <div className="mt-5 space-y-3">
+          {pendingInvitations.map((inv) => (
+            <div
+              key={inv.id}
+              className="rounded-2xl border border-[#6a381f]/20 bg-[#f4f49e]/60 p-4 dark:border-[#ffffb3]/15 dark:bg-[#1a0e08]/60"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-extrabold">{inv.organizationName}</p>
+                  <p className="text-xs opacity-75">
+                    Função atribuída: <strong>{inv.roleLabel}</strong>
+                  </p>
+                </div>
+                <span className="rounded-full bg-[#6a381f]/10 px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-[#6a381f] dark:bg-[#ffffb3]/15 dark:text-[#ffffb3]">
+                  Sem checkout
+                </span>
+              </div>
+              {inv.message && (
+                <p className="mt-2 rounded-xl bg-white/50 px-3 py-2 text-xs italic opacity-85 dark:bg-black/20">
+                  “{inv.message}”
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={acceptingInviteId === inv.id}
+                onClick={() => void handleAcceptPendingInvite(inv.id)}
+                className="mt-3 w-full cursor-pointer rounded-xl bg-[#6a381f] px-4 py-2.5 text-sm font-bold text-[#ffffb3] transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#ffffb3] dark:text-[#6a381f]"
+              >
+                {acceptingInviteId === inv.id
+                  ? 'A entrar na organização...'
+                  : 'Aceitar convite e entrar'}
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+          {activeOrg && (
+            <button
+              type="button"
+              onClick={() => setPendingInviteDismissed(true)}
+              className="cursor-pointer rounded-xl border border-[#6a381f]/25 px-4 py-2 text-xs font-bold hover:bg-[#f4f49e]/70 dark:border-[#ffffb3]/25 dark:hover:bg-[#1a0e08]"
+            >
+              Continuar em {activeOrg.name}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="cursor-pointer rounded-xl border border-[#6a381f]/25 px-4 py-2 text-xs font-bold hover:bg-[#f4f49e]/70 dark:border-[#ffffb3]/25 dark:hover:bg-[#1a0e08]"
+          >
+            Terminar sessão
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
   // Gate obrigatório centralizado de subscrição (Super Admin nunca é bloqueado)
   const isVerifiedSuperAdmin =
     isBootstrapOwner(authUser.id) ||
@@ -1491,6 +1686,15 @@ export default function App() {
     subscriptionState?.accessCheck?.accessDecision === 'superadmin_bypass';
 
   if (!isVerifiedSuperAdmin) {
+    if (
+      orgResolvedUserId === authUser.id &&
+      !activeOrg &&
+      pendingInvitations.length > 0 &&
+      !pendingInviteDismissed
+    ) {
+      return renderPendingInvitationsScreen();
+    }
+
     const waitingForGateCheck =
       superAdminCheckedUserId !== authUser.id ||
       orgResolvedUserId !== authUser.id ||
@@ -1525,7 +1729,14 @@ export default function App() {
 
     const accessCheck = subscriptionState.accessCheck;
     if (!accessCheck.workspaceAllowed) {
-      if (accessCheck.accessDecision === 'onboarding_required') {
+      if (pendingInvitations.length > 0 && !pendingInviteDismissed) {
+        return renderPendingInvitationsScreen();
+      }
+
+      if (
+        accessCheck.accessDecision === 'onboarding_required' &&
+        !accessCheck.isInvitedMember
+      ) {
         return (
           <SubscriptionOnboardingScreen
             organizationId={activeOrg?.id || authUser.id}
@@ -1654,12 +1865,22 @@ export default function App() {
               void persistSettingsImmediately(nextSettings);
             }}
             onExportCsv={() => {
+              if (!canExportCsv) return;
               exportLeadsToCsv(filteredLeads, settings);
+              if (activeOrg?.id) {
+                void logTeamAuditEvent({
+                  organizationId: activeOrg.id,
+                  action: 'data_exported',
+                  summary: `Exportação CSV de ${filteredLeads.length} leads.`,
+                  metadata: { count: filteredLeads.length, format: 'csv' },
+                });
+              }
               showToast('Ficheiro CSV exportado.');
             }}
             totalMatching={filteredLeads.length}
-            totalLeads={leads.length}
+            totalLeads={scopedLeads.length}
             settings={settings}
+            canExportCsv={canExportCsv}
           />
         </>
       )}
@@ -1716,9 +1937,12 @@ export default function App() {
           settings={settings}
           onSelectLead={setSelectedLeadId}
           onMoveStage={(leadId, newStage) => {
+            if (!canEditLead) return;
             void handleMoveStage(leadId, newStage);
           }}
           onOpenNewLeadWithStage={handleOpenNewLead}
+          canCreateLead={canCreateLead}
+          canEditLead={canEditLead}
         />
       )}
 
@@ -1749,6 +1973,7 @@ export default function App() {
           onSelectLead={setSelectedLeadId}
           onOpenNewLead={() => handleOpenNewLead('Novo lead')}
           onStartCall={handleStartCall}
+          canCreateLead={canCreateLead}
         />
       )}
 
@@ -1826,6 +2051,7 @@ export default function App() {
           authUser={authUser}
           organizationId={activeOrg?.id}
           settings={settings}
+          effectivePermissions={isVerifiedSuperAdmin ? null : effectivePermissions}
         />
       )}
 
@@ -1852,6 +2078,8 @@ export default function App() {
         onSaveContactNote={handleSaveContactNote}
         onSaveClientContact={handleSaveClientContact}
         onStartCall={handleStartCall}
+        canEditLead={canEditLead}
+        canDeleteLead={canDeleteLead}
       />
 
       <NewLeadModal

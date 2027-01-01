@@ -27,6 +27,8 @@ interface KanbanBoardProps {
   onSelectLead: (leadId: string) => void;
   onMoveStage: (leadId: string, newStage: Stage) => void;
   onOpenNewLeadWithStage: (stage: Stage) => void;
+  canCreateLead?: boolean;
+  canEditLead?: boolean;
 }
 
 export function KanbanBoard({
@@ -35,6 +37,8 @@ export function KanbanBoard({
   onSelectLead,
   onMoveStage,
   onOpenNewLeadWithStage,
+  canCreateLead = true,
+  canEditLead = true,
 }: KanbanBoardProps) {
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dragOverStage, setDragOverStage] = useState<Stage | null>(null);
@@ -70,7 +74,7 @@ export function KanbanBoard({
                 e.dataTransfer.getData('text/plain') || draggedId;
               setDragOverStage(null);
               setDraggedId(null);
-              if (leadId) {
+              if (leadId && canEditLead) {
                 onMoveStage(leadId, stage);
               }
             }}
@@ -95,15 +99,17 @@ export function KanbanBoard({
                 <span className="font-mono-num text-xs font-semibold text-[#6a381f]/80 dark:text-[#ffffb3]/80">
                   {items.length}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => onOpenNewLeadWithStage(stage)}
-                  aria-label={`Adicionar lead em ${stage}`}
-                  title={`Adicionar lead em ${stage}`}
-                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#6a381f]/75 transition-colors hover:bg-[#ffffb3] hover:text-[#6a381f] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:text-[#ffffb3]/75 dark:hover:bg-[#2f1b0f] dark:hover:text-[#ffffb3]"
-                >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
+                {canCreateLead && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenNewLeadWithStage(stage)}
+                    aria-label={`Adicionar lead em ${stage}`}
+                    title={`Adicionar lead em ${stage}`}
+                    className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-[#6a381f]/75 transition-colors hover:bg-[#ffffb3] hover:text-[#6a381f] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:text-[#ffffb3]/75 dark:hover:bg-[#2f1b0f] dark:hover:text-[#ffffb3]"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
               </div>
             </div>
 

@@ -53,6 +53,8 @@ export function evaluateSubscriptionAccess(params: {
   organizationId: string;
   isSuperAdmin: boolean;
   memberRole: string | null;
+  isInvitedMember?: boolean;
+  hasBillingPermission?: boolean;
   schemaReady: boolean;
   subscription: OrganizationSubscription | null;
   globalSettings?: GlobalSubscriptionSettings;
@@ -68,7 +70,11 @@ export function evaluateSubscriptionAccess(params: {
   const settings = params.globalSettings || DEFAULT_GLOBAL_SUBSCRIPTION_SETTINGS;
   const nowMs = params.nowMs ?? Date.now();
   const normalizedRole = (memberRole || '').toLowerCase();
-  const isOrgAdmin = normalizedRole === 'owner' || normalizedRole === 'admin';
+  const isInvitedMember = Boolean(params.isInvitedMember);
+  const isFounderOwner = normalizedRole === 'owner' && !isInvitedMember;
+  const isNonInvitedAdmin = (normalizedRole === 'owner' || normalizedRole === 'admin') && !isInvitedMember;
+  const canManageBilling =
+    isSuperAdmin || isFounderOwner || (!isInvitedMember && normalizedRole === 'admin') || Boolean(params.hasBillingPermission);
 
   // Regra absoluta: Super Admin tem acesso total e sem restrições de subscrição
   if (isSuperAdmin) {
@@ -84,6 +90,7 @@ export function evaluateSubscriptionAccess(params: {
       planCode: subscription?.planCode ?? null,
       trialEndsAt: subscription?.trialEndsAt ?? null,
       gracePeriodEndsAt: subscription?.gracePeriodEndsAt ?? null,
+      isInvitedMember: false,
     };
   }
 
@@ -92,7 +99,7 @@ export function evaluateSubscriptionAccess(params: {
       workspaceAllowed: false,
       isSuperAdmin: false,
       memberRole,
-      canManageBilling: isOrgAdmin,
+      canManageBilling,
       accessDecision: 'schema_pending',
       gateReason:
         'O schema de subscrições (migrations 0014 e 0015) ainda não está disponível no Supabase.',
@@ -101,10 +108,13 @@ export function evaluateSubscriptionAccess(params: {
       planCode: null,
       trialEndsAt: null,
       gracePeriodEndsAt: null,
+      isInvitedMember,
     };
   }
 
-  const blockDecision = isOrgAdmin
+  // REGRA DEFINITIVA: utilizadores convidados (mesmo com função "admin") NUNCA vão para
+  // checkout individual / ativação de trial — apenas fundadores sem convite recebem onboarding_required.
+  const blockDecision = isNonInvitedAdmin
     ? 'onboarding_required'
     : 'org_blocked_collaborator';
 
@@ -113,16 +123,17 @@ export function evaluateSubscriptionAccess(params: {
       workspaceAllowed: false,
       isSuperAdmin: false,
       memberRole,
-      canManageBilling: isOrgAdmin,
+      canManageBilling,
       accessDecision: blockDecision,
-      gateReason: isOrgAdmin
+      gateReason: isNonInvitedAdmin
         ? 'A organização ainda não possui uma subscrição válida. Escolha um plano e ative o período experimental.'
-        : 'O acesso desta organização está bloqueado até que o administrador regularize a subscrição.',
+        : 'O acesso à organização está temporariamente indisponível porque a empresa ainda não possui uma subscrição ativa. Contacte o administrador da organização.',
       organizationId,
       subscriptionStatus: null,
       planCode: null,
       trialEndsAt: null,
       gracePeriodEndsAt: null,
+      isInvitedMember,
     };
   }
 
@@ -132,7 +143,7 @@ export function evaluateSubscriptionAccess(params: {
       workspaceAllowed: false,
       isSuperAdmin: false,
       memberRole,
-      canManageBilling: isOrgAdmin,
+      canManageBilling,
       accessDecision: blockDecision,
       gateReason:
         subscription.suspensionReason ||
@@ -142,6 +153,7 @@ export function evaluateSubscriptionAccess(params: {
       planCode: subscription.planCode,
       trialEndsAt: subscription.trialEndsAt,
       gracePeriodEndsAt: subscription.gracePeriodEndsAt ?? null,
+      isInvitedMember,
     };
   }
 
@@ -150,7 +162,7 @@ export function evaluateSubscriptionAccess(params: {
       workspaceAllowed: true,
       isSuperAdmin: false,
       memberRole,
-      canManageBilling: isOrgAdmin,
+      canManageBilling,
       accessDecision: 'active',
       gateReason: 'Subscrição ativa.',
       organizationId,
@@ -158,6 +170,7 @@ export function evaluateSubscriptionAccess(params: {
       planCode: subscription.planCode,
       trialEndsAt: subscription.trialEndsAt,
       gracePeriodEndsAt: subscription.gracePeriodEndsAt ?? null,
+      isInvitedMember,
     };
   }
 
@@ -174,7 +187,7 @@ export function evaluateSubscriptionAccess(params: {
         workspaceAllowed: true,
         isSuperAdmin: false,
         memberRole,
-        canManageBilling: isOrgAdmin,
+        canManageBilling,
         accessDecision: 'trialing',
         gateReason: 'Período experimental válido.',
         organizationId,
@@ -182,6 +195,7 @@ export function evaluateSubscriptionAccess(params: {
         planCode: subscription.planCode,
         trialEndsAt: subscription.trialEndsAt,
         gracePeriodEndsAt: subscription.gracePeriodEndsAt ?? null,
+        isInvitedMember,
       };
     }
     if (graceEndMs > nowMs) {
@@ -189,7 +203,7 @@ export function evaluateSubscriptionAccess(params: {
         workspaceAllowed: true,
         isSuperAdmin: false,
         memberRole,
-        canManageBilling: isOrgAdmin,
+        canManageBilling,
         accessDecision: 'grace_period',
         gateReason: 'Período de tolerância ativo após o término do trial.',
         organizationId,
@@ -197,21 +211,24 @@ export function evaluateSubscriptionAccess(params: {
         planCode: subscription.planCode,
         trialEndsAt: subscription.trialEndsAt,
         gracePeriodEndsAt: subscription.gracePeriodEndsAt ?? null,
+        isInvitedMember,
       };
     }
     return {
       workspaceAllowed: false,
       isSuperAdmin: false,
       memberRole,
-      canManageBilling: isOrgAdmin,
+      canManageBilling,
       accessDecision: blockDecision,
-      gateReason:
-        'O período experimental da organização terminou. Os dados estão preservados — regularize a subscrição para continuar.',
+      gateReason: isInvitedMember
+        ? 'O acesso à organização está temporariamente indisponível porque o período experimental expirou. Contacte o administrador da organização.'
+        : 'O período experimental da organização terminou. Os dados estão preservados — regularize a subscrição para continuar.',
       organizationId,
       subscriptionStatus: 'expired',
       planCode: subscription.planCode,
       trialEndsAt: subscription.trialEndsAt,
       gracePeriodEndsAt: subscription.gracePeriodEndsAt ?? null,
+      isInvitedMember,
     };
   }
 
@@ -221,7 +238,7 @@ export function evaluateSubscriptionAccess(params: {
         workspaceAllowed: true,
         isSuperAdmin: false,
         memberRole,
-        canManageBilling: isOrgAdmin,
+        canManageBilling,
         accessDecision: 'grace_period',
         gateReason: 'Pagamento em atraso — período de tolerância autorizado.',
         organizationId,
@@ -229,21 +246,24 @@ export function evaluateSubscriptionAccess(params: {
         planCode: subscription.planCode,
         trialEndsAt: subscription.trialEndsAt,
         gracePeriodEndsAt: subscription.gracePeriodEndsAt ?? null,
+        isInvitedMember,
       };
     }
     return {
       workspaceAllowed: false,
       isSuperAdmin: false,
       memberRole,
-      canManageBilling: isOrgAdmin,
+      canManageBilling,
       accessDecision: blockDecision,
-      gateReason:
-        'Pagamento em atraso fora do período de tolerância. Regularize para restabelecer o acesso.',
+      gateReason: isInvitedMember
+        ? 'O acesso à organização está temporariamente indisponível devido a pagamento em atraso. Contacte o administrador da organização.'
+        : 'Pagamento em atraso fora do período de tolerância. Regularize para restabelecer o acesso.',
       organizationId,
       subscriptionStatus: 'past_due',
       planCode: subscription.planCode,
       trialEndsAt: subscription.trialEndsAt,
       gracePeriodEndsAt: subscription.gracePeriodEndsAt ?? null,
+      isInvitedMember,
     };
   }
 
@@ -253,7 +273,7 @@ export function evaluateSubscriptionAccess(params: {
         workspaceAllowed: true,
         isSuperAdmin: false,
         memberRole,
-        canManageBilling: isOrgAdmin,
+        canManageBilling,
         accessDecision: 'pending_allowed',
         gateReason: 'Pagamento pendente de confirmação com acesso provisório autorizado.',
         organizationId,
@@ -261,21 +281,24 @@ export function evaluateSubscriptionAccess(params: {
         planCode: subscription.planCode,
         trialEndsAt: subscription.trialEndsAt,
         gracePeriodEndsAt: subscription.gracePeriodEndsAt ?? null,
+        isInvitedMember,
       };
     }
     return {
       workspaceAllowed: false,
       isSuperAdmin: false,
       memberRole,
-      canManageBilling: isOrgAdmin,
+      canManageBilling,
       accessDecision: blockDecision,
-      gateReason:
-        'Pagamento pendente de confirmação pelo servidor/gateway. Um pagamento pendente não é considerado confirmado.',
+      gateReason: isInvitedMember
+        ? 'O acesso à organização está temporariamente indisponível enquanto o pagamento da empresa aguarda confirmação. Contacte o administrador da organização.'
+        : 'Pagamento pendente de confirmação pelo servidor/gateway. Um pagamento pendente não é considerado confirmado.',
       organizationId,
       subscriptionStatus: 'pending_payment',
       planCode: subscription.planCode,
       trialEndsAt: subscription.trialEndsAt,
       gracePeriodEndsAt: subscription.gracePeriodEndsAt ?? null,
+      isInvitedMember,
     };
   }
 
@@ -284,17 +307,22 @@ export function evaluateSubscriptionAccess(params: {
     workspaceAllowed: false,
     isSuperAdmin: false,
     memberRole,
-    canManageBilling: isOrgAdmin,
+    canManageBilling,
     accessDecision: blockDecision,
     gateReason:
       subscription.status === 'cancelled'
-        ? 'A subscrição foi cancelada. Os dados empresariais permanecem preservados.'
-        : 'A subscrição expirou. Regularize o plano para retomar o acesso.',
+        ? isInvitedMember
+          ? 'O acesso à organização está temporariamente indisponível porque a subscrição foi cancelada. Contacte o administrador da organização.'
+          : 'A subscrição foi cancelada. Os dados empresariais permanecem preservados.'
+        : isInvitedMember
+          ? 'O acesso à organização está temporariamente indisponível porque a subscrição expirou. Contacte o administrador da organização.'
+          : 'A subscrição expirou. Regularize o plano para retomar o acesso.',
     organizationId,
     subscriptionStatus: subscription.status,
     planCode: subscription.planCode,
     trialEndsAt: subscription.trialEndsAt,
     gracePeriodEndsAt: subscription.gracePeriodEndsAt ?? null,
+    isInvitedMember,
   };
 }
 
@@ -325,6 +353,49 @@ function isMissingRelation(
     err.code === 'PGRST205' ||
     /does not exist|schema cache/i.test(err.message || '')
   );
+}
+
+export async function resolveMemberInvitationAndBillingFlags(
+  db: SupabaseClient,
+  organizationId: string,
+  userId: string,
+  memberRow?: Record<string, unknown> | null,
+): Promise<{ isInvitedMember: boolean; hasBillingPermission: boolean }> {
+  let isInvitedMember = Boolean(memberRow && memberRow.invited_by);
+  let hasBillingPermission = false;
+
+  const [acceptedInvRes, overrideRes] = await Promise.all([
+    isInvitedMember
+      ? Promise.resolve({ data: null })
+      : db
+          .from('organization_invitations')
+          .select('id')
+          .eq('organization_id', organizationId)
+          .eq('accepted_by', userId)
+          .eq('status', 'accepted')
+          .limit(1)
+          .maybeSingle(),
+    db
+      .from('member_permission_overrides')
+      .select('permissions_json')
+      .eq('organization_id', organizationId)
+      .eq('user_id', userId)
+      .maybeSingle(),
+  ]);
+
+  if (!isInvitedMember && acceptedInvRes?.data) {
+    isInvitedMember = true;
+  }
+
+  const permsJson = (overrideRes?.data as Record<string, unknown> | null)?.permissions_json as
+    | Record<string, Record<string, boolean>>
+    | undefined
+    | null;
+  if (permsJson?.billing && (permsJson.billing.manage === true || permsJson.billing.edit === true)) {
+    hasBillingPermission = true;
+  }
+
+  return { isInvitedMember, hasBillingPermission };
 }
 
 /**
@@ -392,7 +463,7 @@ export async function enforceWorkspaceSubscriptionGate(params: {
     db.from('subscription_global_settings').select('*').eq('id', 'default').maybeSingle(),
     db
       .from('organization_members')
-      .select('role')
+      .select('role, invited_by')
       .eq('organization_id', orgId)
       .eq('user_id', userId)
       .eq('status', 'active')
@@ -444,10 +515,15 @@ export async function enforceWorkspaceSubscriptionGate(params: {
       }
     : null;
 
+  const memberRow = (memberRes.data as Record<string, unknown> | null) || null;
+  const flags = await resolveMemberInvitationAndBillingFlags(db, orgId, userId, memberRow);
+
   const access = evaluateSubscriptionAccess({
     organizationId: orgId,
     isSuperAdmin: false,
-    memberRole: memberRes.data ? String((memberRes.data as Record<string, unknown>).role) : null,
+    memberRole: memberRow ? String(memberRow.role) : null,
+    isInvitedMember: flags.isInvitedMember,
+    hasBillingPermission: flags.hasBillingPermission,
     schemaReady: true,
     subscription,
     globalSettings: mapGlobalSettingsRow(
@@ -464,6 +540,7 @@ export async function enforceWorkspaceSubscriptionGate(params: {
           error: access.gateReason,
           code: 'SUBSCRIPTION_REQUIRED',
           accessDecision: access.accessDecision,
+          isInvitedMember: access.isInvitedMember,
           organizationId: orgId,
         },
       },

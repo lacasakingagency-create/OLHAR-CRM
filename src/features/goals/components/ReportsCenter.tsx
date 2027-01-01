@@ -13,17 +13,25 @@ import {
   type ReportId,
 } from '../utils/reportExporter';
 
+import { hasPermission } from '../../rbac/rbacEngine';
+import { logTeamAuditEvent } from '../../team/services/teamClient';
+import type { EffectivePermissions } from '../../../types/rbac';
+
 interface ReportsCenterProps {
   authUser: AuthUser;
   organizationId?: string;
   settings: CrmSettings;
+  effectivePermissions?: EffectivePermissions | null;
 }
 
 export function ReportsCenter({
   authUser,
   organizationId,
   settings,
+  effectivePermissions = null,
 }: ReportsCenterProps) {
+  const canExportReports =
+    !effectivePermissions || hasPermission(effectivePermissions, 'reports', 'export');
   const [selectedReport, setSelectedReport] = useState<ReportId>('monthly_billing');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -86,22 +94,46 @@ export function ReportsCenter({
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Atualizar</span>
           </button>
-          <button
-            type="button"
-            onClick={() => exportReportToPdf(dataset)}
-            className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#6a381f] px-3.5 text-xs font-semibold text-[#ffffb3] hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f]"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Exportar PDF</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => exportReportToExcel(dataset)}
-            className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#6a381f]/30 bg-[#f4f49e] px-3.5 text-xs font-semibold text-[#6a381f] hover:bg-[#e7e78a] dark:border-[#ffffb3]/30 dark:bg-[#2f1b0f] dark:text-[#ffffb3]"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5" />
-            <span>Exportar Excel</span>
-          </button>
+          {canExportReports && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  exportReportToPdf(dataset);
+                  if (organizationId) {
+                    void logTeamAuditEvent({
+                      organizationId,
+                      action: 'report_exported',
+                      summary: `Relatório "${dataset.title}" exportado em PDF.`,
+                      metadata: { reportId: selectedReport, format: 'pdf' },
+                    });
+                  }
+                }}
+                className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg bg-[#6a381f] px-3.5 text-xs font-semibold text-[#ffffb3] hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Exportar PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  exportReportToExcel(dataset);
+                  if (organizationId) {
+                    void logTeamAuditEvent({
+                      organizationId,
+                      action: 'report_exported',
+                      summary: `Relatório "${dataset.title}" exportado em Excel.`,
+                      metadata: { reportId: selectedReport, format: 'excel' },
+                    });
+                  }
+                }}
+                className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg border border-[#6a381f]/30 bg-[#f4f49e] px-3.5 text-xs font-semibold text-[#6a381f] hover:bg-[#e7e78a] dark:border-[#ffffb3]/30 dark:bg-[#2f1b0f] dark:text-[#ffffb3]"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                <span>Exportar Excel</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 

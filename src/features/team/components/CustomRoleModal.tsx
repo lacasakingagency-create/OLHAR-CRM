@@ -4,9 +4,9 @@ import {
   clonePermissionMatrix,
   DEFAULT_ROLE_MATRIX,
   DEFAULT_ROLE_SCOPES,
+  getModuleActionLabel,
   hasPermission,
   INVITABLE_ROLES,
-  RBAC_ACTION_LABELS,
   RBAC_MODULES,
   ROLE_DESCRIPTIONS,
   ROLE_LABELS,
@@ -228,7 +228,7 @@ export function CustomRoleModal({
                           } ${!allowed ? 'cursor-not-allowed opacity-40' : ''}`}
                         >
                           {checked && <Check className="h-3 w-3" />}
-                          {RBAC_ACTION_LABELS[action]}
+                          {getModuleActionLabel(mod.id, action)}
                         </button>
                       );
                     })}

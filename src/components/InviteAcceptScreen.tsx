@@ -14,6 +14,8 @@ import {
 } from '../features/team/services/teamClient';
 import type { PublicInvitationValidation } from '../types/rbac';
 
+export const PENDING_INVITE_STORAGE_KEY = 'abizmar_pending_invite_token';
+
 interface InviteAcceptScreenProps {
   token: string;
   onAccepted: (organizationId: string) => void;
@@ -35,6 +37,17 @@ export function InviteAcceptScreen({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [orgBlockedMsg, setOrgBlockedMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      if (typeof window !== 'undefined' && token) {
+        window.sessionStorage.setItem(PENDING_INVITE_STORAGE_KEY, token);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [token]);
 
   useEffect(() => {
     let cancelled = false;
@@ -66,6 +79,16 @@ export function InviteAcceptScreen({
     };
   }, [token]);
 
+  const clearStoredToken = () => {
+    try {
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   const completeAcceptance = async () => {
     setBusy(true);
     setError(null);
@@ -78,10 +101,19 @@ export function InviteAcceptScreen({
       setError(res.error || 'Não foi possível aceitar o convite.');
       return;
     }
+    clearStoredToken();
+    const subAccess = res.data.subscriptionAccess;
+    if (subAccess && !subAccess.workspaceAllowed) {
+      setOrgBlockedMsg(
+        subAccess.gateReason ||
+          'A sua conta foi associada à organização, mas o acesso está temporariamente indisponível. Contacte o administrador da organização.',
+      );
+      return;
+    }
     setSuccessMsg(
       `Bem-vindo à organização ${res.data.organizationName || validation?.organizationName || 'ABIZMAR'}!`,
     );
-    setTimeout(() => onAccepted(res.data!.organizationId), 900);
+    setTimeout(() => onAccepted(res.data!.organizationId), 700);
   };
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
@@ -100,10 +132,15 @@ export function InviteAcceptScreen({
     setBusy(true);
     try {
       if (mode === 'signup') {
+        const redirectTo =
+          typeof window !== 'undefined'
+            ? `${window.location.origin}/?invite=${encodeURIComponent(token)}`
+            : undefined;
         const { data, error: signUpErr } = await supabase.auth.signUp({
           email: email.trim().toLowerCase(),
           password,
           options: {
+            emailRedirectTo: redirectTo,
             data: { full_name: fullName.trim() || validation?.fullName || '' },
           },
         });
@@ -115,7 +152,7 @@ export function InviteAcceptScreen({
         if (!data.session) {
           setBusy(false);
           setSuccessMsg(
-            'Conta criada! Confirme o seu email e depois clique novamente neste link de convite para ativar o acesso.',
+            'Conta criada! Confirme o seu email — ao voltar, entrará diretamente na organização sem checkout individual.',
           );
           return;
         }
@@ -178,10 +215,39 @@ export function InviteAcceptScreen({
               </div>
               <button
                 type="button"
-                onClick={onDismiss}
+                onClick={() => {
+                  clearStoredToken();
+                  onDismiss();
+                }}
                 className="w-full rounded-xl bg-[#6A381F] py-2.5 text-xs font-bold text-[#FFFFB3]"
               >
                 Ir para o ABIZMAR
+              </button>
+            </div>
+          ) : orgBlockedMsg ? (
+            <div className="space-y-4 text-center py-2">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                <AlertTriangle className="h-6 w-6" />
+              </div>
+              <div className="space-y-1.5">
+                <h2 className="text-base font-bold text-[#6A381F]">
+                  Acesso à organização temporariamente indisponível
+                </h2>
+                <p className="text-xs leading-relaxed text-stone-600">{orgBlockedMsg}</p>
+                <p className="text-[11px] font-medium text-stone-500">
+                  A sua conta foi associada com sucesso e não precisa de escolher plano nem
+                  efetuar qualquer pagamento individual.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  clearStoredToken();
+                  onDismiss();
+                }}
+                className="w-full rounded-xl bg-[#6A381F] py-2.5 text-xs font-bold text-[#FFFFB3]"
+              >
+                Entendi
               </button>
             </div>
           ) : successMsg ? (

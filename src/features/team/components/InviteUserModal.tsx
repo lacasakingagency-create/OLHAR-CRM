@@ -15,9 +15,9 @@ import {
   clonePermissionMatrix,
   DEFAULT_ROLE_MATRIX,
   DEFAULT_ROLE_SCOPES,
+  getModuleActionLabel,
   hasPermission,
   INVITABLE_ROLES,
-  RBAC_ACTION_LABELS,
   RBAC_MODULES,
   ROLE_DESCRIPTIONS,
   ROLE_LABELS,
@@ -569,7 +569,7 @@ export function InviteUserModal({
                                 : 'border-stone-200 bg-stone-50 text-stone-600'
                             } ${!allowed ? 'opacity-40 cursor-not-allowed' : ''}`}
                           >
-                            {RBAC_ACTION_LABELS[action]}
+                            {getModuleActionLabel(mod.id, action)}
                           </button>
                         );
                       })}

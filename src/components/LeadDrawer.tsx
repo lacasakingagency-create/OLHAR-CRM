@@ -75,6 +75,8 @@ interface LeadDrawerProps {
     leadId?: string;
     contactId?: string;
   }) => void;
+  canEditLead?: boolean;
+  canDeleteLead?: boolean;
 }
 
 export function LeadDrawer({
@@ -88,6 +90,8 @@ export function LeadDrawer({
   onSaveContactNote,
   onSaveClientContact,
   onStartCall,
+  canEditLead = true,
+  canDeleteLead = true,
 }: LeadDrawerProps) {
   const [channel, setChannel] = useState<Channel>('Chamada');
   const [selectedResult, setSelectedResult] = useState<ContactResult>('Atendeu');
@@ -528,24 +532,28 @@ export function LeadDrawer({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onClick={isEditing ? () => setIsEditing(false) : startEdit}
-              aria-label={isEditing ? 'Cancelar edição' : 'Editar dados do lead'}
-              title={isEditing ? 'Cancelar edição' : 'Editar dados do lead'}
-              className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#6a381f]/75 transition-colors hover:bg-[#f4f49e] hover:text-[#6a381f] dark:text-[#ffffb3]/75 dark:hover:bg-[#2f1b0f] dark:hover:text-[#ffffb3]"
-            >
-              <Edit3 className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(!confirmDelete)}
-              aria-label="Eliminar lead"
-              title="Eliminar lead"
-              className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#6a381f]/75 transition-colors hover:bg-[#FDEADF] hover:text-[#C2410C] dark:text-[#ffffb3]/75 dark:hover:bg-[#3A2316] dark:hover:text-[#FB923C]"
-            >
-              <Trash2 className="h-4 w-4" aria-hidden="true" />
-            </button>
+            {canEditLead && (
+              <button
+                type="button"
+                onClick={isEditing ? () => setIsEditing(false) : startEdit}
+                aria-label={isEditing ? 'Cancelar edição' : 'Editar dados do lead'}
+                title={isEditing ? 'Cancelar edição' : 'Editar dados do lead'}
+                className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#6a381f]/75 transition-colors hover:bg-[#f4f49e] hover:text-[#6a381f] dark:text-[#ffffb3]/75 dark:hover:bg-[#2f1b0f] dark:hover:text-[#ffffb3]"
+              >
+                <Edit3 className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
+            {canDeleteLead && (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(!confirmDelete)}
+                aria-label="Eliminar lead"
+                title="Eliminar lead"
+                className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-lg text-[#6a381f]/75 transition-colors hover:bg-[#FDEADF] hover:text-[#C2410C] dark:text-[#ffffb3]/75 dark:hover:bg-[#3A2316] dark:hover:text-[#FB923C]"
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}

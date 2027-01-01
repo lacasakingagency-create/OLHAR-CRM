@@ -12,6 +12,7 @@ interface ToolbarProps {
   totalMatching: number;
   totalLeads: number;
   settings: CrmSettings;
+  canExportCsv?: boolean;
 }
 
 export function Toolbar({
@@ -24,6 +25,7 @@ export function Toolbar({
   onExportCsv,
   totalMatching,
   totalLeads,
+  canExportCsv = true,
 }: ToolbarProps) {
   const hasActiveFilters =
     filters.search.trim() !== '' ||
@@ -121,15 +123,17 @@ export function Toolbar({
       </div>
 
       <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={onExportCsv}
-          title="Exportar leads filtrados para CSV"
-          className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3.5 py-2 text-sm font-medium text-[#6a381f] transition-colors hover:bg-[#f4f49e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#24140b] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
-        >
-          <Download className="h-4 w-4" aria-hidden="true" />
-          <span className="hidden sm:inline">Exportar CSV</span>
-        </button>
+        {canExportCsv && (
+          <button
+            type="button"
+            onClick={onExportCsv}
+            title="Exportar leads filtrados para CSV"
+            className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-[#6a381f]/25 bg-[#ffffb3] px-3.5 py-2 text-sm font-medium text-[#6a381f] transition-colors hover:bg-[#f4f49e] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6a381f] dark:border-[#ffffb3]/25 dark:bg-[#24140b] dark:text-[#ffffb3] dark:hover:bg-[#2f1b0f]"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            <span className="hidden sm:inline">Exportar CSV</span>
+          </button>
+        )}
 
         <button
           type="button"

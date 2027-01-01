@@ -4,8 +4,8 @@ import {
   clonePermissionMatrix,
   DEFAULT_ROLE_MATRIX,
   DEFAULT_ROLE_SCOPES,
+  getModuleActionLabel,
   hasPermission,
-  RBAC_ACTION_LABELS,
   RBAC_MODULES,
   ROLE_LABELS,
 } from '../../rbac/rbacEngine';
@@ -263,7 +263,7 @@ export function PermissionsEditorModal({
                         onClick={() => toggle(mod.id, action)}
                         title={
                           allowed
-                            ? `${mod.label} — ${RBAC_ACTION_LABELS[action]}`
+                            ? `${mod.label} — ${getModuleActionLabel(mod.id, action)}`
                             : 'Não pode conceder uma permissão que não possui.'
                         }
                         className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
@@ -281,7 +281,7 @@ export function PermissionsEditorModal({
                         >
                           {checked && <Check className="h-2.5 w-2.5" />}
                         </span>
-                        {RBAC_ACTION_LABELS[action]}
+                        {getModuleActionLabel(mod.id, action)}
                       </button>
                     );
                   })}

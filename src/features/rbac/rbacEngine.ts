@@ -109,6 +109,81 @@ export const RBAC_ACTION_LABELS: Record<RbacAction, string> = {
   view_own: 'Ver apenas os próprios',
 };
 
+export const RBAC_MODULE_ACTION_LABELS: Partial<
+  Record<RbacModule, Partial<Record<RbacAction, string>>>
+> = {
+  crm: {
+    view: 'Visualizar CRM',
+    create: 'Criar leads e contactos',
+    edit: 'Editar leads e funil',
+    delete: 'Eliminar registos',
+    assign: 'Atribuir responsáveis',
+    export: 'Exportar CRM (CSV)',
+    view_all: 'Ver todos os registos',
+    view_team: 'Ver dados da equipa',
+    view_own: 'Ver apenas os próprios',
+  },
+  communication: {
+    view: 'Visualizar conversas',
+    create: 'Responder mensagens',
+    edit: 'Editar conversas e notas',
+    assign: 'Atribuir conversas',
+    approve: 'Utilizar agentes IA',
+    manage: 'Administrar canais',
+  },
+  brain: {
+    view: 'Utilizar BRAIN',
+    create: 'Criar conversas',
+    edit: 'Executar tarefas',
+    assign: 'Utilizar agentes',
+    approve: 'Aprovar ações IA',
+    manage: 'Gerir agentes',
+  },
+  board: {
+    view: 'Consultar quadros',
+    create: 'Criar quadros',
+    edit: 'Editar quadros',
+    delete: 'Eliminar quadros',
+    assign: 'Partilhar quadros',
+    export: 'Exportar quadros',
+    manage: 'Gerir colaboradores',
+  },
+  reports: {
+    view: 'Visualizar relatórios',
+    view_own: 'Consultar relatórios pessoais',
+    view_team: 'Consultar relatórios da equipa',
+    view_all: 'Consultar relatórios globais da organização',
+    export: 'Exportar relatórios',
+  },
+  goals: {
+    view: 'Consultar metas',
+    create: 'Criar metas e receitas',
+    edit: 'Editar metas e receitas',
+    delete: 'Eliminar registos financeiros',
+    approve: 'Aprovar comissões',
+    export: 'Exportar metas',
+    manage: 'Administrar metas e comissões',
+  },
+  audit: {
+    view: 'Consultar auditoria',
+    export: 'Exportar logs de auditoria',
+  },
+};
+
+export function getModuleActionLabel(module: RbacModule, action: RbacAction): string {
+  return RBAC_MODULE_ACTION_LABELS[module]?.[action] || RBAC_ACTION_LABELS[action];
+}
+
+export const DATA_SCOPE_RANK: Record<DataScope, number> = {
+  own: 1,
+  team: 2,
+  all: 3,
+};
+
+export function ROLE_LABELS_OR_DEFAULT(role: string): string {
+  return ROLE_LABELS[normalizeOrgRole(role)] || role;
+}
+
 export const ROLE_LABELS: Record<RbacRoleCode, string> = {
   owner: 'Proprietário / Admin',
   admin: 'Administrador',
@@ -778,6 +853,62 @@ export function canViewBrainSection(
     default:
       return true;
   }
+}
+
+export function getAuthorizedFallbackView(
+  perms: EffectivePermissions | null | undefined,
+  isSuperAdmin = false,
+): ViewMode {
+  const candidates: ViewMode[] = [
+    'funil',
+    'hoje',
+    'dashboard',
+    'comunicacao',
+    'brain',
+    'metas',
+    'relatorios',
+    'campanhas',
+    'empresas',
+  ];
+  for (const candidate of candidates) {
+    if (canViewNavItem(perms, candidate, isSuperAdmin)) {
+      return candidate;
+    }
+  }
+  return 'brain';
+}
+
+export function canDelegateDataScope(
+  actor: EffectivePermissions,
+  requestedScope: DataScope,
+): boolean {
+  if (actor.isSuperAdmin || actor.role === 'owner' || actor.role === 'admin') {
+    return true;
+  }
+  return DATA_SCOPE_RANK[requestedScope] <= DATA_SCOPE_RANK[actor.dataScope];
+}
+
+export function filterRecordsByScope<
+  T extends { ownerUserId?: string | null; createdBy?: string | null },
+>(
+  records: T[],
+  perms: EffectivePermissions | null | undefined,
+  module: RbacModule,
+  currentUserId: string,
+  teamUserIds?: Set<string> | null,
+): T[] {
+  if (!perms || perms.isSuperAdmin || perms.role === 'owner' || perms.role === 'admin') {
+    return records;
+  }
+  const scope = getModuleScope(perms, module);
+  if (scope === 'all') return records;
+  return records.filter((rec) => {
+    const ownerId = rec.ownerUserId || rec.createdBy || null;
+    if (!ownerId) return true;
+    if (ownerId === currentUserId) return true;
+    if (scope === 'team' && teamUserIds && teamUserIds.has(ownerId)) return true;
+    return false;
+  });
 }
 
 export function computeLicenseAllowance(params: {

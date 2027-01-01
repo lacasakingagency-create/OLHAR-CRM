@@ -151,20 +151,50 @@ export async function validateInvitationToken(
   return requestJson(`/api/invitations/validate?token=${encodeURIComponent(token)}`);
 }
 
+export interface PendingInvitationItem {
+  id: string;
+  organizationId: string;
+  organizationName: string;
+  fullName: string;
+  email: string;
+  role: string;
+  roleLabel: string;
+  message: string | null;
+  expiresAt: string;
+}
+
+export interface AcceptInvitationResponse {
+  ok: boolean;
+  alreadyAccepted?: boolean;
+  organizationId: string;
+  organizationName?: string;
+  role: string;
+  isInvitedMember?: boolean;
+  subscriptionAccess?: import('../../../types/subscriptions').SubscriptionAccessCheckResult;
+  error?: string;
+}
+
 export async function acceptInvitationToken(payload: {
   token: string;
   expectedOrganizationId?: string;
-}): Promise<
-  ApiResult<{
-    ok: boolean;
-    organizationId: string;
-    organizationName?: string;
-    role: string;
-    alreadyMember?: boolean;
-    error?: string;
-  }>
-> {
+}): Promise<ApiResult<AcceptInvitationResponse>> {
   return requestJson('/api/invitations/accept', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchMyPendingInvitations(): Promise<
+  ApiResult<{ ok: boolean; invitations: PendingInvitationItem[] }>
+> {
+  return requestJson('/api/invitations/mine');
+}
+
+export async function acceptPendingInvitationById(payload: {
+  invitationId: string;
+  expectedOrganizationId?: string;
+}): Promise<ApiResult<AcceptInvitationResponse>> {
+  return requestJson('/api/invitations/accept-by-id', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -269,4 +299,21 @@ export async function deletePermissionTemplate(
     `/api/team/templates/${encodeURIComponent(templateId)}?organizationId=${encodeURIComponent(organizationId)}`,
     { method: 'DELETE' },
   );
+}
+
+export async function logTeamAuditEvent(payload: {
+  organizationId: string;
+  action:
+    | 'data_exported'
+    | 'report_exported'
+    | 'sensitive_resource_accessed'
+    | 'permission_denied'
+    | 'admin_action';
+  summary: string;
+  metadata?: Record<string, unknown>;
+}): Promise<ApiResult<{ ok: boolean }>> {
+  return requestJson('/api/team/audit', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }

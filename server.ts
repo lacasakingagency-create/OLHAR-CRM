@@ -56,6 +56,7 @@ import {
 } from './src/server/payments/paymentCenterRouter.js';
 import {
   handleAcceptInvitation,
+  handleAcceptPendingInvitationById,
   handleCancelInvitation,
   handleCreateInvitation,
   handleCreatePermissionTemplate,
@@ -63,6 +64,8 @@ import {
   handleDeletePermissionTemplate,
   handleGetMyPermissions,
   handleGetTeamState,
+  handleListMyPendingInvitations,
+  handleLogTeamAuditEvent,
   handleRemoveMember,
   handleResendInvitation,
   handleUpdateMember,
@@ -70,7 +73,13 @@ import {
   handleUpsertCustomRole,
   handleValidateInvitationToken,
 } from './src/server/team/teamRouter.js';
-import { requireOrgPermission } from './src/server/team/teamAuth.js';
+import {
+  requireAnyOrgPermission,
+  requireOrgPermission,
+  resolveBoardActionPermission,
+  resolveCommActionPermission,
+  resolveGoalsActionPermission,
+} from './src/server/team/teamAuth.js';
 
 const SUBSCRIPTION_GATED_API_PATHS = new Set<string>([
   '/ai/context',
@@ -195,6 +204,16 @@ async function startServer() {
       typeof req.query.organizationId === 'string'
         ? req.query.organizationId
         : undefined;
+    const perm = await requireOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: orgId,
+      module: 'brain',
+      action: 'view',
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const userId =
       typeof req.query.userId === 'string' ? req.query.userId : undefined;
     const out = await handleGetContext(orgId, userId, {
@@ -204,12 +223,23 @@ async function startServer() {
   });
 
   app.get('/api/ai/conversations', async (req, res) => {
+    const orgId =
+      typeof req.query.organizationId === 'string'
+        ? req.query.organizationId
+        : undefined;
+    const perm = await requireOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: orgId,
+      module: 'brain',
+      action: 'view',
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const out = await handleGetConversations(
       {
-        organizationId:
-          typeof req.query.organizationId === 'string'
-            ? req.query.organizationId
-            : undefined,
+        organizationId: orgId,
         userId:
           typeof req.query.userId === 'string' ? req.query.userId : undefined,
         conversationId:
@@ -223,12 +253,23 @@ async function startServer() {
   });
 
   app.get('/api/ai/audit', async (req, res) => {
+    const orgId =
+      typeof req.query.organizationId === 'string'
+        ? req.query.organizationId
+        : undefined;
+    const perm = await requireOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: orgId,
+      module: 'audit',
+      action: 'view',
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const out = await handleGetAuditLogs(
       {
-        organizationId:
-          typeof req.query.organizationId === 'string'
-            ? req.query.organizationId
-            : undefined,
+        organizationId: orgId,
         userId:
           typeof req.query.userId === 'string' ? req.query.userId : undefined,
       },
@@ -238,6 +279,20 @@ async function startServer() {
   });
 
   app.post('/api/ai/chat', async (req, res) => {
+    const requestedOrgId =
+      req.body && typeof req.body.organizationId === 'string'
+        ? req.body.organizationId
+        : undefined;
+    const perm = await requireOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: requestedOrgId,
+      module: 'brain',
+      action: 'create',
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const controller = new AbortController();
     res.on('close', () => {
       if (!res.writableEnded) controller.abort();
@@ -250,28 +305,81 @@ async function startServer() {
   });
 
   app.post('/api/ai/transcribe', async (req, res) => {
+    const requestedOrgId =
+      req.body && typeof req.body.organizationId === 'string'
+        ? req.body.organizationId
+        : undefined;
+    const perm = await requireOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: requestedOrgId,
+      module: 'brain',
+      action: 'create',
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const out = await handlePostTranscribe(req.body, { headers: req.headers });
     sendApiResponse(res, out);
   });
 
   app.post('/api/ai/sync', async (req, res) => {
+    const requestedOrgId =
+      req.body && typeof req.body.organizationId === 'string'
+        ? req.body.organizationId
+        : undefined;
+    const perm = await requireOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: requestedOrgId,
+      module: 'brain',
+      action: 'edit',
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const out = await handlePostSyncContext(req.body, { headers: req.headers });
     sendApiResponse(res, out);
   });
 
   app.post('/api/ai/speak', async (req, res) => {
+    const requestedOrgId =
+      req.body && typeof req.body.organizationId === 'string'
+        ? req.body.organizationId
+        : undefined;
+    const perm = await requireOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: requestedOrgId,
+      module: 'brain',
+      action: 'view',
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const out = await handlePostSpeak(req.body, { headers: req.headers });
     sendApiResponse(res, out);
   });
 
   // --- AI COMMUNICATION ENGINE Routes ---
   app.get('/api/communication/state', async (req, res) => {
+    const orgId =
+      typeof req.query.organizationId === 'string'
+        ? req.query.organizationId
+        : undefined;
+    const perm = await requireOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: orgId,
+      module: 'communication',
+      action: 'view',
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const out = await handleGetCommunicationState(
       {
-        organizationId:
-          typeof req.query.organizationId === 'string'
-            ? req.query.organizationId
-            : undefined,
+        organizationId: orgId,
         userId:
           typeof req.query.userId === 'string' ? req.query.userId : undefined,
         agentId:
@@ -289,6 +397,21 @@ async function startServer() {
   });
 
   app.post('/api/communication/action', async (req, res) => {
+    const requestedOrgId =
+      req.body && typeof req.body.organizationId === 'string'
+        ? req.body.organizationId
+        : undefined;
+    const reqPerm = resolveCommActionPermission(req.body);
+    const perm = await requireOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: requestedOrgId,
+      module: reqPerm.module,
+      action: reqPerm.action,
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const out = await handlePostCommunicationUnifiedAction(req.body, {
       headers: req.headers,
     });
@@ -296,6 +419,20 @@ async function startServer() {
   });
 
   app.post('/api/communication/agents-config', async (req, res) => {
+    const requestedOrgId =
+      req.body && typeof req.body.organizationId === 'string'
+        ? req.body.organizationId
+        : undefined;
+    const perm = await requireOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: requestedOrgId,
+      module: 'communication',
+      action: 'manage',
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const out = await handlePostCommunicationConfig(req.body, {
       headers: req.headers,
     });
@@ -324,6 +461,20 @@ async function startServer() {
   });
 
   app.post('/api/communication/autonomous', async (req, res) => {
+    const requestedOrgId =
+      req.body && typeof req.body.organizationId === 'string'
+        ? req.body.organizationId
+        : undefined;
+    const perm = await requireOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: requestedOrgId,
+      module: 'communication',
+      action: 'manage',
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const out = await handlePostCommunicationAutonomous(req.body, {
       headers: req.headers,
     });
@@ -331,6 +482,20 @@ async function startServer() {
   });
 
   app.post('/api/communication/handoff', async (req, res) => {
+    const requestedOrgId =
+      req.body && typeof req.body.organizationId === 'string'
+        ? req.body.organizationId
+        : undefined;
+    const perm = await requireOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: requestedOrgId,
+      module: 'communication',
+      action: 'assign',
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const out = await handlePostCommunicationHandoff(req.body, {
       headers: req.headers,
     });
@@ -438,12 +603,25 @@ async function startServer() {
 
   // --- METAS, FATURAMENTO & PORTAL Routes ---
   app.get('/api/goals/state', async (req, res) => {
+    const orgId =
+      typeof req.query.organizationId === 'string'
+        ? req.query.organizationId
+        : undefined;
+    const perm = await requireAnyOrgPermission({
+      headers: req.headers,
+      requestedOrganizationId: orgId,
+      requirements: [
+        { module: 'goals', action: 'view' },
+        { module: 'reports', action: 'view' },
+      ],
+    });
+    if (!perm.ok) {
+      sendApiResponse(res, perm.response);
+      return;
+    }
     const out = await handleGetGoalsState(
       {
-        organizationId:
-          typeof req.query.organizationId === 'string'
-            ? req.query.organizationId
-            : undefined,
+        organizationId: orgId,
         userId:
           typeof req.query.userId === 'string' ? req.query.userId : undefined,
         periodStart:
@@ -483,11 +661,12 @@ async function startServer() {
       req.body && typeof req.body.organizationId === 'string'
         ? req.body.organizationId
         : undefined;
+    const reqPerm = resolveGoalsActionPermission(req.body);
     const perm = await requireOrgPermission({
       headers: req.headers,
       requestedOrganizationId: requestedOrgId,
-      module: 'goals',
-      action: 'edit',
+      module: reqPerm.module,
+      action: reqPerm.action,
     });
     if (!perm.ok) {
       sendApiResponse(res, perm.response);
@@ -522,11 +701,12 @@ async function startServer() {
       req.body && typeof req.body.organizationId === 'string'
         ? req.body.organizationId
         : undefined;
+    const reqPerm = resolveBoardActionPermission(req.body);
     const perm = await requireOrgPermission({
       headers: req.headers,
       requestedOrganizationId: requestedOrgId,
-      module: 'board',
-      action: 'view',
+      module: reqPerm.module,
+      action: reqPerm.action,
     });
     if (!perm.ok) {
       sendApiResponse(res, perm.response);
@@ -717,6 +897,13 @@ async function startServer() {
     sendApiResponse(res, out);
   });
 
+  app.post('/api/team/audit', async (req, res) => {
+    const out = await handleLogTeamAuditEvent(req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
   app.post('/api/team/invitations', async (req, res) => {
     const out = await handleCreateInvitation(req.body, {
       headers: req.headers,
@@ -750,6 +937,20 @@ async function startServer() {
 
   app.post('/api/invitations/accept', async (req, res) => {
     const out = await handleAcceptInvitation(req.body, {
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.get('/api/invitations/mine', async (req, res) => {
+    const out = await handleListMyPendingInvitations({
+      headers: req.headers,
+    });
+    sendApiResponse(res, out);
+  });
+
+  app.post('/api/invitations/accept-by-id', async (req, res) => {
+    const out = await handleAcceptPendingInvitationById(req.body, {
       headers: req.headers,
     });
     sendApiResponse(res, out);

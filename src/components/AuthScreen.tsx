@@ -42,10 +42,19 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
     setSubmitting(true);
     try {
       if (mode === 'register') {
+        const pendingInvite =
+          typeof window !== 'undefined'
+            ? new URLSearchParams(window.location.search).get('invite')
+            : null;
+        const emailRedirectTo =
+          typeof window !== 'undefined' && pendingInvite
+            ? `${window.location.origin}/?invite=${encodeURIComponent(pendingInvite)}`
+            : undefined;
         const { data, error: signUpError } = await supabase.auth.signUp({
           email: cleanIdentifier,
           password,
           options: {
+            emailRedirectTo,
             data: {
               full_name: name.trim() || cleanIdentifier.split('@')[0],
             },

@@ -1736,20 +1736,50 @@ export async function handlePostCreateCheckoutSession(
     return { status: 503, body: { error: 'Base de dados Supabase indisponível no servidor.' } };
   }
 
-  // Verificar papel owner/admin (ou Super Admin)
+  // Verificar papel owner/admin fundador ou autorização explícita de faturação (ou Super Admin)
   const scoped = createScopedDb(auth.context.userJwt);
   const superAdmin = await isVerifiedSuperAdmin(auth.context.authenticatedUserId, scoped);
   if (!superAdmin) {
     const { data: m } = await db
       .from('organization_members')
-      .select('role')
+      .select('role, invited_by')
       .eq('organization_id', auth.context.organizationId)
       .eq('user_id', auth.context.authenticatedUserId)
       .eq('status', 'active')
       .maybeSingle();
-    const role = String((m as Record<string, unknown> | null)?.role || '').toLowerCase();
-    if (role !== 'owner' && role !== 'admin') {
-      return { status: 403, body: { error: 'Apenas o administrador da organização pode iniciar pagamentos.' } };
+    const memberRow = (m as Record<string, unknown> | null) || null;
+    const role = String(memberRow?.role || '').toLowerCase();
+    const isInvited = Boolean(memberRow?.invited_by);
+
+    let hasBillingPermission = false;
+    if (isInvited) {
+      const { data: ov } = await db
+        .from('member_permission_overrides')
+        .select('permissions_json')
+        .eq('organization_id', auth.context.organizationId)
+        .eq('user_id', auth.context.authenticatedUserId)
+        .maybeSingle();
+      const permsJson = (ov as Record<string, unknown> | null)?.permissions_json as
+        | Record<string, Record<string, boolean>>
+        | undefined
+        | null;
+      hasBillingPermission = Boolean(
+        permsJson?.billing && (permsJson.billing.manage === true || permsJson.billing.edit === true),
+      );
+    }
+
+    const canCheckout =
+      (!isInvited && (role === 'owner' || role === 'admin')) || hasBillingPermission;
+    if (!canCheckout) {
+      return {
+        status: 403,
+        body: {
+          error: isInvited
+            ? 'Utilizadores convidados não realizam checkout individual. Contacte o administrador da organização.'
+            : 'Apenas o administrador da organização pode iniciar pagamentos.',
+          code: isInvited ? 'INVITED_MEMBER_CHECKOUT_BLOCKED' : 'ORG_ADMIN_REQUIRED',
+        },
+      };
     }
   }
 

@@ -27,6 +27,7 @@ interface LeadsTableViewProps {
     contactLabel: string;
     leadId?: string;
   }) => void;
+  canCreateLead?: boolean;
 }
 
 type SortKey = 'name' | 'stage' | 'next' | 'value' | 'updated';
@@ -37,6 +38,7 @@ export function LeadsTableView({
   onSelectLead,
   onOpenNewLead,
   onStartCall,
+  canCreateLead = true,
 }: LeadsTableViewProps) {
   const [sortKey, setSortKey] = useState<SortKey>('updated');
   const [sortAsc, setSortAsc] = useState(false);
@@ -84,13 +86,15 @@ export function LeadsTableView({
           <p className="mx-auto mt-1 max-w-md text-sm text-[#6a381f]/75 dark:text-[#ffffb3]/75">
             Ajuste os filtros ativos ou adicione um novo lead para iniciar o acompanhamento comercial.
           </p>
-          <button
-            type="button"
-            onClick={onOpenNewLead}
-            className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center rounded-lg bg-[#6a381f] px-4 py-2 text-sm font-semibold text-[#ffffb3] hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f]"
-          >
-            Criar primeiro lead
-          </button>
+          {canCreateLead && (
+            <button
+              type="button"
+              onClick={onOpenNewLead}
+              className="mt-4 inline-flex min-h-[44px] cursor-pointer items-center rounded-lg bg-[#6a381f] px-4 py-2 text-sm font-semibold text-[#ffffb3] hover:bg-[#532a16] dark:bg-[#ffffb3] dark:text-[#6a381f]"
+            >
+              Criar primeiro lead
+            </button>
+          )}
         </div>
       </main>
     );

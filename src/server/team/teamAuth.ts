@@ -221,3 +221,162 @@ export async function requireOrgPermission(params: {
     organizationId: auth.context.organizationId,
   };
 }
+
+export async function requireAnyOrgPermission(params: {
+  headers?: Record<string, string | string[] | undefined>;
+  requestedOrganizationId?: string;
+  requirements: Array<{ module: RbacModule; action: RbacAction }>;
+  overrideAuthMode?: RuntimeEnvironmentMode;
+}): Promise<
+  | { ok: true; permissions: EffectivePermissions; userId: string; organizationId: string }
+  | { ok: false; response: ApiResponseShape }
+> {
+  const auth = await verifyServerRequestAuth({
+    headers: params.headers,
+    requestedOrganizationId: params.requestedOrganizationId,
+    overrideMode: params.overrideAuthMode,
+  });
+
+  if (!auth.ok) {
+    return {
+      ok: false,
+      response: { status: auth.status, body: { error: auth.error, code: auth.code } },
+    };
+  }
+
+  let perms: EffectivePermissions | null = null;
+  if (auth.context.authMode !== 'supabase-auth') {
+    perms = resolveEffectivePermissions({
+      organizationId: auth.context.organizationId,
+      userId: auth.context.authenticatedUserId,
+      rawRole: normalizeOrgRole(auth.context.orgContext.role),
+    });
+  } else {
+    const adminDb = getSupabaseAdminClient();
+    if (!adminDb) {
+      return {
+        ok: false,
+        response: {
+          status: 503,
+          body: {
+            error: 'Serviço de autorização temporariamente indisponível.',
+            code: 'RBAC_UNAVAILABLE',
+          },
+        },
+      };
+    }
+    perms = await resolveUserEffectivePermissionsFromDb({
+      db: adminDb,
+      organizationId: auth.context.organizationId,
+      userId: auth.context.authenticatedUserId,
+    });
+  }
+
+  if (!perms) {
+    return {
+      ok: false,
+      response: {
+        status: 403,
+        body: {
+          error: 'Utilizador não possui associação ativa nesta organização.',
+          code: 'ORG_MEMBER_INACTIVE',
+        },
+      },
+    };
+  }
+
+  const allowed = params.requirements.some((req) =>
+    hasPermission(perms, req.module, req.action),
+  );
+  if (!allowed) {
+    const desc = params.requirements.map((r) => `${r.module}.${r.action}`).join(' ou ');
+    return {
+      ok: false,
+      response: {
+        status: 403,
+        body: {
+          error: `Acesso negado: a sua função não tem permissão (${desc}).`,
+          code: 'RBAC_FORBIDDEN',
+        },
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    permissions: perms,
+    userId: auth.context.authenticatedUserId,
+    organizationId: auth.context.organizationId,
+  };
+}
+
+export function resolveCommActionPermission(body: unknown): {
+  module: RbacModule;
+  action: RbacAction;
+} {
+  const act =
+    body && typeof body === 'object' && typeof (body as Record<string, unknown>).action === 'string'
+      ? String((body as Record<string, unknown>).action).toLowerCase()
+      : '';
+  if (
+    act.includes('config') ||
+    act.includes('channel') ||
+    act.includes('autonomous') ||
+    act.includes('provider') ||
+    act.includes('webhook')
+  ) {
+    return { module: 'communication', action: 'manage' };
+  }
+  if (act.includes('handoff') || act.includes('assign') || act.includes('transfer')) {
+    return { module: 'communication', action: 'assign' };
+  }
+  if (act.includes('approve')) {
+    return { module: 'communication', action: 'approve' };
+  }
+  if (
+    act.includes('send') ||
+    act.includes('reply') ||
+    act.includes('message') ||
+    act.includes('call')
+  ) {
+    return { module: 'communication', action: 'create' };
+  }
+  return { module: 'communication', action: 'view' };
+}
+
+export function resolveGoalsActionPermission(body: unknown): {
+  module: RbacModule;
+  action: RbacAction;
+} {
+  const act =
+    body && typeof body === 'object' && typeof (body as Record<string, unknown>).action === 'string'
+      ? String((body as Record<string, unknown>).action).toLowerCase()
+      : '';
+  if (act.includes('delete') || act.includes('remove')) {
+    return { module: 'goals', action: 'delete' };
+  }
+  if (act.includes('export')) {
+    return { module: 'reports', action: 'export' };
+  }
+  if (act.includes('approve')) {
+    return { module: 'goals', action: 'approve' };
+  }
+  if (act.includes('create')) {
+    return { module: 'goals', action: 'create' };
+  }
+  return { module: 'goals', action: 'edit' };
+}
+
+export function resolveBoardActionPermission(body: unknown): {
+  module: RbacModule;
+  action: RbacAction;
+} {
+  const act =
+    body && typeof body === 'object' && typeof (body as Record<string, unknown>).action === 'string'
+      ? String((body as Record<string, unknown>).action).toLowerCase()
+      : '';
+  if (act.includes('delete')) return { module: 'board', action: 'delete' };
+  if (act.includes('share') || act.includes('assign')) return { module: 'board', action: 'assign' };
+  if (act.includes('generate') || act.includes('create')) return { module: 'board', action: 'create' };
+  return { module: 'board', action: 'edit' };
+}

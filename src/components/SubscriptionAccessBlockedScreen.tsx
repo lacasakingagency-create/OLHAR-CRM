@@ -23,19 +23,27 @@ export function SubscriptionAccessBlockedScreen({
   const isCancelled = accessCheck.subscriptionStatus === 'cancelled';
   const isExpired = accessCheck.subscriptionStatus === 'expired';
 
+  const isInvitedBlocked =
+    Boolean(accessCheck.isInvitedMember) ||
+    accessCheck.accessDecision === 'org_blocked_collaborator';
+
   const heading = isSchemaPending
     ? 'Validação de subscrição temporariamente indisponível'
-    : isPendingPayment
-      ? 'Pagamento pendente de confirmação'
-      : isCancelled
-        ? 'Subscrição da organização cancelada'
-        : isExpired
-          ? 'Período de subscrição expirado'
-          : 'Acesso da organização bloqueado';
+    : isInvitedBlocked
+      ? 'Acesso à organização temporariamente indisponível'
+      : isPendingPayment
+        ? 'Pagamento pendente de confirmação'
+        : isCancelled
+          ? 'Subscrição da organização cancelada'
+          : isExpired
+            ? 'Período de subscrição expirado'
+            : 'Acesso da organização bloqueado';
 
   const guidance = isSchemaPending
     ? 'As tabelas centrais de subscrições (migrations 0014 e 0015) ou o serviço de validação no servidor ainda não responderam. Assim que estiver disponível, tente novamente.'
-    : 'Apenas o administrador da organização ou o Super Admin da plataforma podem regularizar o plano e restabelecer o acesso. Todos os dados empresariais permanecem preservados em segurança.';
+    : isInvitedBlocked
+      ? 'Entrou através de um convite de equipa — não precisa de escolher um plano, ativar período experimental nem efetuar pagamento individual. Contacte o administrador da organização para regularizar o acesso da empresa.'
+      : 'Apenas o administrador da organização ou o Super Admin da plataforma podem regularizar o plano e restabelecer o acesso. Todos os dados empresariais permanecem preservados em segurança.';
 
   const statusLabel = isSchemaPending
     ? 'Pendente no servidor'

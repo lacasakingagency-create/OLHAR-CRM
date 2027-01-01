@@ -128,6 +128,7 @@ export interface SubscriptionAccessCheckResult {
   planCode: PlanCode | null;
   trialEndsAt: string | null;
   gracePeriodEndsAt: string | null;
+  isInvitedMember?: boolean;
 }
 
 export interface BankTransferAccount {

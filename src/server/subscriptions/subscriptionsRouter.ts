@@ -39,6 +39,7 @@ import {
 import {
   evaluateSubscriptionAccess,
   mapGlobalSettingsRow,
+  resolveMemberInvitationAndBillingFlags,
 } from './accessGate.js';
 import {
   getPaymentGatewayStatuses,
@@ -353,7 +354,7 @@ export async function handleGetSubscriptionState(
           .maybeSingle(),
         db
           .from('organization_members')
-          .select('role')
+          .select('role, invited_by')
           .eq('organization_id', orgId)
           .eq('user_id', userId)
           .eq('status', 'active')
@@ -455,10 +456,32 @@ export async function handleGetSubscriptionState(
     }));
   }
 
+  let isInvitedMember = false;
+  let hasBillingPermission = false;
+  if (db && !isSuperAdmin) {
+    const { data: myMemberRow } = await db
+      .from('organization_members')
+      .select('role, invited_by')
+      .eq('organization_id', orgId)
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .maybeSingle();
+    const flags = await resolveMemberInvitationAndBillingFlags(
+      db,
+      orgId,
+      userId,
+      (myMemberRow as Record<string, unknown> | null) || null,
+    );
+    isInvitedMember = flags.isInvitedMember;
+    hasBillingPermission = flags.hasBillingPermission;
+  }
+
   const accessCheck = evaluateSubscriptionAccess({
     organizationId: orgId,
     isSuperAdmin,
     memberRole,
+    isInvitedMember,
+    hasBillingPermission,
     schemaReady: catalog.schemaReady,
     subscription,
     globalSettings: catalog.globalSettings,
@@ -625,17 +648,37 @@ export async function handlePostSubscriptionAction(
   if (!isSuperAdmin) {
     const { data: myMember } = await db
       .from('organization_members')
-      .select('role')
+      .select('role, invited_by')
       .eq('organization_id', orgId)
       .eq('user_id', userId)
       .eq('status', 'active')
       .maybeSingle();
-    const role = String((myMember as Record<string, unknown> | null)?.role || '').toLowerCase();
-    if (role !== 'owner' && role !== 'admin') {
+    const memberRow = (myMember as Record<string, unknown> | null) || null;
+    const role = String(memberRow?.role || '').toLowerCase();
+    const flags = await resolveMemberInvitationAndBillingFlags(db, orgId, userId, memberRow);
+
+    if (input.action === 'start_trial' && flags.isInvitedMember) {
       return {
         status: 403,
         body: {
-          error: 'Apenas o administrador da organização pode gerir o plano e a faturação.',
+          error:
+            'Utilizadores convidados não podem ativar um período experimental ou criar uma segunda subscrição. O acesso depende da subscrição da organização.',
+          code: 'INVITED_MEMBER_CANNOT_START_TRIAL',
+        },
+      };
+    }
+
+    const canManage =
+      (role === 'owner' && !flags.isInvitedMember) ||
+      (role === 'admin' && !flags.isInvitedMember) ||
+      flags.hasBillingPermission;
+
+    if (!canManage) {
+      return {
+        status: 403,
+        body: {
+          error:
+            'Apenas o proprietário ou administrador autorizado da organização pode gerir o plano e a faturação.',
           code: 'ORG_ADMIN_REQUIRED',
         },
       };
